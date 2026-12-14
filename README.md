@@ -1,0 +1,202 @@
+# FPWIN-MCP
+
+**v0.2.0 · Panasonic FPWIN Pro 7.7.4.0 · Python 3.11+ · MCP stdio**
+
+FPWIN-MCP 让工程师通过 MCP 客户端检查离线工程、比较多台设备的标准库，并将审核过的修改另存为独立副本。每个客户端进程维护一个工程快照。服务不监听网络端口，不接管正在运行的 FPWIN Pro，也不连接 PLC。
+
+[快速安装](#快速安装) · [连接客户端](#连接客户端) · [典型工作流](#典型工作流) · [工具索引](#工具索引) · [验证与限制](#验证与限制) · [开发和发布](#开发和发布)
+
+## 能力范围
+
+| 输入 | 可读取与比较 | 可写入新副本 |
+| --- | --- | --- |
+| `.pro` 原生工程 | PLC 型号、任务中的程序顺序、对象、声明、库引用、ST 本体、LD 网络 | 工程内已有 ST 本体、已有 LD 的单个网络。修改后的压缩正文必须放得进原记录 |
+| `.asc` 导出文件 | 支持的 PRG、FB、FUN、DUT、GVL 及其声明和代码 | ST 本体、单个 LD 网络、已有 GVL 变量的固定地址 |
+| `.zip` 导入包 | 逐个读取包内 ASC，保留其余成员 | 与 ASC 相同，按原成员路径重新封装 |
+| `lib/*.sul` 配套库 | 读取工程缓存中的库对象，核对独立库文件的 SHA-256 | 另存工程时原样复制库文件。禁止改写库缓存和 `.sul` |
+
+**交付边界**　服务只处理文件，不能新增、删除或重排对象，不能修改二进制工程的声明或任务。原生副本保留源工程的编译缓存。每份副本都应在 FPWIN Pro 中打开或导入，执行“编译全部”，再按现场流程复核。MCP 没有在线读写、下载、强制 I/O 或控制运动的工具。
+
+## 快速安装
+
+推荐使用 Windows x64 和 CPython 3.12。将分发包解压到有写权限的目录，在含有 `install.py` 的目录打开 PowerShell。目录可以包含中文及空格。
+
+| 分发件 | 适用场景 | 依赖来源 |
+| --- | --- | --- |
+| `FPWIN-MCP-0.2.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| `FPWIN-MCP-0.2.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| `fpwin_mcp-0.2.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+
+首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
+
+```powershell
+py -3.12 .\install.py --root "D:\PLC\标准化" --read-only
+```
+
+需要另存副本时，指定一个单独的输出目录。`--root` 可重复传入。相对工程路径以第一个根目录为基准。
+
+```powershell
+py -3.12 .\install.py --root "D:\PLC\标准化" --root "D:\PLC\发布包" --output "D:\PLC\复核副本"
+```
+
+如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
+
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **17** 个，副本模式为 **23** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+
+## 连接客户端
+
+1. Codex 使用 `fpwin.local.toml` 中的 `[mcp_servers.fpwin]` 配置。使用 JSON 的客户端可将 `fpwin.local.json` 中的 `mcpServers.fpwin` 条目合并到现有配置。保留其他服务条目，避免重复定义 `fpwin`。
+2. 在客户端重新加载 MCP 服务，确认 `fpwin` 可用。每个专家使用自己的本地配置和进程。配置中包含本机绝对路径，换电脑或移动目录后需要重新生成。
+3. 调用 `get_project_status` 确认 `mode`、`roots` 和 `output`，再使用 `list_projects` 查找文件。打开前请先在 IDE 中保存工程，优先使用关闭的离线副本。
+
+可独立复查安装或重新输出配置。下列命令使用虚拟环境的解释器，工作目录为项目根目录。
+
+```powershell
+$python = ".\.venv\Scripts\python.exe"
+& $python -I -X utf8 -m fpwin_mcp --root "D:\PLC\标准化" --read-only --doctor
+& $python -I -X utf8 -m fpwin_mcp --root "D:\PLC\标准化" --output "D:\PLC\复核副本" --config toml
+& $python -I -X utf8 -m fpwin_mcp --root "D:\PLC\标准化" --output "D:\PLC\复核副本" --config json
+```
+
+`--doctor` 验证初始化、工具发现及状态读取。省略 `--doctor` 和 `--config` 时会运行 stdio 服务，终端等待客户端输入属于正常现象。`--read-only` 模式也可显式指定 `--output` 来复核历史副本。
+
+### 升级与移除
+
+升级前结束当前 MCP 会话并保留需要的副本。将新版本解压到独立目录，按原来的根目录及模式重新运行安装程序，更新客户端条目。若需回退，重新指向上一版虚拟环境。移除时先从客户端移除 `fpwin` 条目，确认 `projects/`、`work/` 和自定义输出目录中没有待保留的工程，再清理本地安装目录。
+
+## 典型工作流
+
+### 比较统一库和多台整机
+
+将统一库作为当前工程，可以在一次调用中对比最多八份其他文件。工具使用对象类型和名称配对，摘要包含语言、返回类型、声明、变量注释和完整本体。对象内部编号不参与摘要。换行、空白或注释变化也可能导致差异。
+
+| 步骤 | 工具 | 示例参数 |
+| --- | --- | --- |
+| 1 | `open_project` | `{"path":"标准库.zip"}` |
+| 2 | `compare_libraries` | `{"other_paths":["上板.zip","下板.zip","收板.zip"],"kind":"FB","differences_only":true}` |
+| 3 | `get_object_diff` | `{"name":"FB_Count","other_path":"下板.zip"}` |
+| 4 | `open_project` | `{"path":"下板.zip"}` |
+| 5 | `get_call_graph` | `{"name":"FB_Count"}` |
+| 6 | `validate_project` | `{}` |
+
+`same` 表示定义一致，`missing` 表示至少一个项目缺少该对象，`different` 表示已有定义之间存在差异。`sha256` 数组与返回的 `paths` 顺序一致，缺项为 `null`。若同时存在缺项和定义差异，状态为 `different`。选择 `kind="ALL"` 可同时比较 FB、FUN 和 DUT。检查整机接线、GVL 和任务时另用 `compare_project`。
+
+### 修改一处 ST 注释并另存
+
+下面的尖括号表示前一步的实际返回值。`expected_sha256` 来自本体或单个网络，`diff_sha256` 来自当前草稿的完整差异，二者不可互换。
+
+| 步骤 | 工具 | 示例参数 |
+| --- | --- | --- |
+| 1 | `open_project` | `{"path":"样机.pro"}` |
+| 2 | `get_pou_code` | `{"name":"Main"}` |
+| 3 | `replace_pou_text` | `{"name":"Main","old":"(* 旧注释 *)","new":"(* 已复核 *)","expected_sha256":"<步骤 2 的 sha256>"}` |
+| 4 | `preview_changes` | `{"offset":0,"limit":12000}` |
+| 5 | `validate_project` | `{}` |
+| 6 | `save_project` | `{"name":"样机_复核01","diff_sha256":"<步骤 4 的 diff_sha256>"}` |
+| 7 | `verify_saved_project` | `{"path":"<步骤 6 的 path>"}` |
+
+- `old` 必须在目标范围内唯一。完整替换 ST 时先按 `next_line` 读完全部代码，避免将分页片段作为完整本体传回。
+- 修改 LD 时先调用 `list_ladder_networks`、`get_ladder_network`。替换文字时传入 `number` 及该网络的摘要。完整替换网络时应保留 `NET_WORK` 到 `END_NET_WORK` 的全部内容。
+- 修改 ASC 或 ZIP 中的固定地址时，先用 `get_variables` 获得旧值。`set_variable_address` 接受 `name`、`variable`、`expected_address` 和 `new_address`。新地址使用 IEC 格式，由工程师根据点表或分配表确定。服务会拒绝已识别的地址重叠。
+- 预览显示 `truncated=true` 时按 `next_offset` 继续读取。每次修改后需重新预览。`discard_changes` 撤销当前连接的全部草稿。未保存时拒绝切换或关闭工程，进程退出会丢失草稿。
+
+### 保存与复核
+
+保存前重新核对输入文件和依赖库。服务在输出目录的临时子目录中写入、回读并核对声明、程序和配套库，通过后再发布至新目录。副本名只能包含 1 至 64 个汉字、字母、数字、短横线或下划线，不带路径或扩展名。已有目录不会被覆盖。成功后当前会话转向新副本。
+
+```text
+复核副本/
+└── 样机_复核01/
+    ├── 样机_复核01.pro
+    ├── lib/                 # 仅原生工程引用外部库时出现
+    └── review.json
+```
+
+`review.json` 记录源文件、副本、变更、对象和配套库的摘要，以及任务和 PLC 信息，不保存程序正文。它包含工程对象名称，仍应按工程资料管理。使用 Pro7 编译并保存后，可再次调用 `verify_saved_project`。
+
+| 返回字段 | 复核内容 |
+| --- | --- |
+| `same_binary` | 整个文件的 SHA-256 是否一致 |
+| `same_objects`、`changed_objects` | 已解析的声明、程序、返回类型或对象名称是否变化 |
+| `same_libraries` | 外部库引用及文件摘要是否变化 |
+| `same_metadata` | PLC、任务中的程序顺序、版本是否变化 |
+
+若文件摘要变化而对象一致，仍需检查工具未解析的内容。若对象有变化，请与源工程或保留的编译前副本做 `get_object_diff` 比对。清单用于复核，不提供防篡改签名，也不能还原丢失的代码。需要回退时重新打开保留的源工程。
+
+## 工具索引
+
+| 分类 | 工具 | 用途 |
+| --- | --- | --- |
+| 会话 | `list_projects`、`open_project`、`get_project_status`、`close_project` | 列出候选文件、打开快照、查看状态、关闭 |
+| 对象 | `list_objects`、`get_variables` | 按种类、名称、变量、地址或注释检索。`io_only=true` 仅列出物理 I/O |
+| 程序 | `get_pou_code`、`search_code` | 分页读取 ST/LD，按字面量查找行和网络 |
+| 梯形图 | `list_ladder_networks`、`get_ladder_network` | 读取标题、网络文本及网络摘要 |
+| 比较 | `compare_project`、`compare_libraries`、`get_object_diff` | 整机差异、多库定义比较、单对象差异 |
+| 检查 | `validate_project`、`get_call_graph` | 地址、声明、实例、引脚及静态调用关系 |
+| 复核 | `preview_changes`、`verify_saved_project` | 查看草稿差异、复核已保存副本 |
+| 编辑¹ | `set_pou_code`、`set_ladder_network`、`replace_pou_text`、`set_variable_address` | 暂存正文、网络、唯一文字替换或固定地址变更 |
+| 提交¹ | `discard_changes`、`save_project` | 放弃草稿或另存为新副本 |
+
+¹ 只在副本模式下注册。对象名重名时，可用 `list_objects` 返回的 `id` 组成 `#123` 指定对象。行号和网络编号从 1 开始，列表和差异的 `offset` 从 0 开始。列表每页最多 500 条，代码每页最多 5000 行，差异每页最多 50000 字符。
+
+## 验证与限制
+
+- **格式**　当前针对 `7.7.4.0` 的已验证记录布局和 ASC 子集。ASC 支持 UTF-8、带 BOM 的 UTF-16LE/BE。ZIP 支持未加密的 Store 或 Deflate，最多 256 个成员，单个成员不超过 16 MiB，解压合计不超过 64 MiB。单个输入文件上限为 128 MiB。服务不会将输入 ZIP 解压到工程目录。
+- **静态检查**　`invalid_address`、`address_overlap`、`odd_double_word`、`unknown_word_span` 分别提示地址未识别、占用重叠、双字起始地址为奇数和字长无法判定。还检查外部变量、FB 实例、可识别的 LD 引脚和调用目标。未知类型、对齐、别名、设备地址范围及运行时行为仍需人工复核。
+- **调用图**　从全部 PRG 出发，解析识别到的 ST 直接调用和 LD 块。`unreachable_fb` 仅表示未从这些入口识别到可达路径。ASC 缺少原生任务信息，库引用和动态行为也可能导致漏报。
+- **保护原件**　仅开放指定根目录和输出目录。`.pro` 只接受本地相对引用 `lib/*.sul`。配套库缺失时仍可查阅缓存，但会拒绝保存。把工程内的注释和文本视为待审数据。客户端可接收代码与路径，接入前应确认使用范围。
+- **验收**　自动化测试覆盖合成工程、协议握手、只读隔离、写入与重读、过期摘要、路径限制、库变化和清单复核。静态检查通过不代表编译通过。`compiled_by_mcp` 始终为 `false`。
+
+### 常见问题
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 找不到 `fpwin_mcp` 或客户端启动后退出 | 重新运行安装程序，检查配置中是否指向项目自己的 `.venv`，再运行 `--doctor` |
+| 工具只有 17 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
+| 无法打开或版本不符 | 检查是否为受支持的工程、导出文件或导入包。`list_projects` 会显示扩展名匹配的候选 ZIP |
+| 压缩后超出原记录 | 保留预览差异，改用 ASC 导入或在 Pro7 内编辑。不要手动扩展二进制记录 |
+| 工程、库或差异摘要已变化 | 先保留差异，再重新打开最新文件，按最新内容重新应用并预览 |
+| 复核清单与副本不对应 | 使用 `save_project` 返回的原始副本路径，确保同目录有对应的 `review.json` |
+
+## 开发和发布
+
+```text
+fpwin_mcp/
+├── __main__.py       # 命令行、配置输出、握手自检
+├── server.py         # MCP 工具与会话锁
+├── project.py        # 原生记录、对象解析、定长回写
+├── asc.py            # ASC 语法、ZIP 成员和文本区间修改
+├── analysis.py       # 声明摘要、地址检查、调用关系
+└── workspace.py      # 目录限制、草稿、差异、保存和复核
+tests/                # 合成数据与 stdio 集成测试
+examples/verify.py    # 使用自有离线工程的端到端验证
+install.py            # 项目本地安装
+release.py            # 从干净 Git 提交创建分发件
+```
+
+开发依赖需另行安装。在项目根目录执行以下命令。
+
+```powershell
+py -3.12 -m venv .venv
+$python = ".\.venv\Scripts\python.exe"
+& $python -m pip install -e ".[dev]"
+& $python -m unittest discover -s tests -t . -v
+& $python -m ruff check .
+& $python -m ruff format --check .
+```
+
+使用自己的离线工程验证时，选择一个可编辑的 ST 程序以及包含非空网络标题的 LD 程序。以下脚本仅在新副本增加验证注释和网络标题后缀，并检查源文件、重读结果与差异。每次使用新的副本名。
+
+```powershell
+& $python .\examples\verify.py "D:\PLC\样机\样机.pro" ".\work" "验收01" --st "Main" --ld "Ladder"
+```
+
+发布前提交源码与测试，保持 Git 工作区干净。`release.py` 从当前提交构建源码 ZIP、wheel 和 `dist/SHA256SUMS`。`--offline` 额外收集当前解释器和平台适用的依赖。已有本地依赖目录时可追加 `--wheels .\dist\wheels`。离线安装包中的第三方依赖保留各自的许可文件。
+
+```powershell
+& $python -m pip install "setuptools>=68" wheel
+& $python .\release.py --offline
+Get-FileHash .\dist\*.zip -Algorithm SHA256
+```
+
+仅提交源码、文档与合成测试数据。请勿提交现场工程、配套库、用户配置、运行目录或生成的分发包。

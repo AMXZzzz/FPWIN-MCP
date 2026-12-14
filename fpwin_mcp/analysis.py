@@ -1,0 +1,217 @@
+"""Static checks only. No compiler, controller connection, or device state."""
+
+from __future__ import annotations
+
+import collections
+import json
+import re
+
+from .asc import clean
+from .project import address, check, digest, networks
+
+LD_CALL = re.compile(r"B\(B_FB,(\w+)!,(\w+),[^\r\n]*?,,([^;\r\n]*)\);")
+
+
+def hash_json(value):
+    return digest(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode())
+
+
+def declaration(item, comments=True):
+    ignored = {"id"} if comments else {"id", "comment"}
+    return [{k: v for k, v in row.items() if k not in ignored} for row in item["variables"]]
+
+
+def fingerprint(item, text):
+    return hash_json([item.get("language"), item.get("return_type"), declaration(item), text])
+
+
+def inventory(project, sources, kind=""):
+    return [
+        {
+            "name": obj["name"],
+            "kind": obj["kind"],
+            "id": k,
+            "library": obj["library"],
+            "sha256": fingerprint(obj, sources.get(k)),
+        }
+        for k, obj in project.entries.items()
+        if not kind or kind.upper() == obj["kind"]
+    ]
+
+
+def calls(project, sources):
+    """Direct calls, with FB instances resolved using the caller's declarations."""
+    targets = collections.defaultdict(list)
+    for k, obj in project.entries.items():
+        if obj["kind"] in ("FB", "FUN"):
+            targets[obj["name"].casefold()].append(k)
+    result = []
+    for k, text in sources.items():
+        item = project.entries[k]
+        declared = {v["name"].casefold(): v["type"] for v in item["variables"]}
+        if item["language"] == "LD":
+            for number, net in enumerate(networks(text), 1):
+                for fb, inst, _ in LD_CALL.findall(net[0]):
+                    if fb.casefold() in targets or fb.upper().startswith("FB_"):
+                        result.append(
+                            dict(
+                                caller=item["name"],
+                                caller_id=k,
+                                callee=fb,
+                                instance=inst,
+                                network=number,
+                                targets=targets.get(fb.casefold(), []),
+                            )
+                        )
+                for fun in re.findall(r"B\(B_F,(\w+)!,", net[0]):
+                    if fun.casefold() in targets:
+                        result.append(
+                            dict(
+                                caller=item["name"],
+                                caller_id=k,
+                                callee=fun,
+                                instance="",
+                                network=number,
+                                targets=targets[fun.casefold()],
+                            )
+                        )
+        else:
+            for match in re.finditer(r"\b(\w+)\s*\(", clean(text, True)):
+                word = match[1].casefold()
+                name = declared.get(word, match[1])
+                if name.casefold() not in targets and not name.upper().startswith(("FB_", "FUN_")):
+                    continue
+                result.append(
+                    dict(
+                        caller=item["name"],
+                        caller_id=k,
+                        callee=name,
+                        instance=match[1] if word in declared else "",
+                        line=text.count("\n", 0, match.start()) + 1,
+                        targets=targets.get(name.casefold(), []),
+                    )
+                )
+    return result
+
+
+def word_count(typ, duts, seen=()):
+    typ = re.sub(r"\s+", "", typ.upper())
+    if typ in ("INT", "UINT", "WORD"):
+        return 1
+    if typ in ("DINT", "UDINT", "DWORD", "REAL"):
+        return 2
+    if len(seen) > 16:
+        return None
+    if m := re.fullmatch(r"ARRAY\[(\d+)\.\.(\d+)\]OF(.+)", typ):
+        count = int(m[2]) - int(m[1]) + 1
+        inner = word_count(m[3], duts, (*seen, typ))
+        return inner * count if inner and 0 < count <= 65536 else None
+    if typ in duts and typ not in seen:
+        lengths = [word_count(v["type"], duts, (*seen, typ)) for v in duts[typ]]
+        if lengths and all(lengths):
+            return sum(lengths)
+    return None
+
+
+def footprints(project):
+    """Yield physical bit identities and half-open word intervals without large expansions."""
+    duts = {o["name"].upper(): o["variables"] for o in project.entries.values() if o["kind"] == "DUT"}
+    for obj in project.entries.values():
+        for row in obj["variables"]:
+            loc = row["address"]
+            if not loc:
+                continue
+            item = dict(
+                owner=obj["name"], name=row["name"], variable_id=row["id"], address=loc, fp=address(loc)
+            )
+            if not item["fp"]:
+                yield item, "invalid", 0, 0
+            elif loc.startswith(("%MW", "%MD")):
+                start = int(loc.rsplit(".", 1)[1])
+                length = word_count(row["type"], duts)
+                yield item, "DT" if length else "unknown", start, start + (length or 1)
+            else:
+                yield item, item["fp"], 0, 1
+
+
+def address_issues(project):
+    used = collections.defaultdict(list)
+    for row, space, start, end in footprints(project):
+        if space == "invalid":
+            yield row | {"level": "error", "code": "invalid_address"}
+            continue
+        if space == "unknown":
+            yield row | {"level": "warning", "code": "unknown_word_span"}
+            space = "DT"
+        if row["address"].startswith("%MD") and start % 2:
+            yield row | {"level": "warning", "code": "odd_double_word"}
+        for lo, hi, other in used[space]:
+            if lo < end and start < hi:
+                yield row | {"level": "error", "code": "address_overlap", "other": other}
+        used[space].append((start, end, row))
+
+
+def validate(project, sources, library_status):
+    issues = list(address_issues(project))
+    for path, h in library_status.items():
+        if not h:
+            issues.append(dict(level="error", code="library_unavailable", library=path))
+    globs = collections.defaultdict(list)
+    for obj in project.entries.values():
+        if obj["kind"] == "GVL":
+            for v in obj["variables"]:
+                globs[v["name"].casefold()].append(v["type"])
+    for key, src in sources.items():
+        obj = project.entries[key]
+        varmap = {v["name"].casefold(): v["type"].casefold() for v in obj["variables"]}
+        for v in obj["variables"]:
+            if not v["scope"].startswith("VAR_EXTERNAL"):
+                continue
+            expected = globs.get(v["name"].casefold(), [])
+            if not expected or not any(
+                re.sub(r"\s+", "", t.casefold()) == re.sub(r"\s+", "", v["type"].casefold())
+                for t in expected
+            ):
+                issues.append(
+                    dict(level="warning", code="external_unresolved", owner=obj["name"], name=v["name"])
+                )
+        if obj["language"] != "LD":
+            continue
+        for num, block in enumerate(networks(src), 1):
+            for fb, inst, raw in LD_CALL.findall(block[0]):
+                where = dict(owner=obj["name"], network=num, instance=inst, fb=fb)
+                if varmap.get(inst.casefold()) != fb.casefold():
+                    issues.append(where | dict(level="warning", code="instance_type"))
+                defs = [
+                    o
+                    for o in project.entries.values()
+                    if o["kind"] == "FB" and o["name"].casefold() == fb.casefold()
+                ]
+                if len(defs) != 1:
+                    continue
+                expected = []
+                for pin in defs[0]["variables"]:
+                    scope = pin["scope"]
+                    if scope.startswith(("VAR_INPUT", "VAR_IN_OUT")):
+                        expected.append(("B", pin["name"].casefold()))
+                    if scope.startswith(("VAR_OUTPUT", "VAR_IN_OUT")):
+                        expected.append(("A", pin["name"].casefold()))
+                actual = [(d, name.casefold()) for d, name in re.findall(r"\?([AB])([^?]+)", raw)]
+                # Pro7 can supply an implicit enable pair even when absent from the declaration.
+                enable = {("B", "en"), ("A", "eno")}
+                if not enable.intersection(expected) and enable.issubset(actual):
+                    actual = [pin for pin in actual if pin not in enable]
+                if collections.Counter(expected) != collections.Counter(actual):
+                    issues.append(where | dict(level="warning", code="pin_set"))
+    for edge in calls(project, sources):
+        if len(edge["targets"]) != 1:
+            issues.append(edge | dict(level="warning", code="unresolved_call"))
+    return issues
+
+
+def assert_valid_location(loc):
+    check(
+        isinstance(loc, str) and len(loc) <= 64 and address(loc),
+        "请使用 IEC 地址，例如 %IX0.0、%QX1.10、%MX0.250.1、%MW5.32500、%MD5.32700",
+    )
+    check(all(0 <= int(n) <= 65535 for n in re.findall(r"\d+", loc)), "地址数值超限")

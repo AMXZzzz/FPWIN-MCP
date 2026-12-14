@@ -1,11 +1,13 @@
 """Run a real stdio client against one offline ST + LD project, without overwriting it."""
+
 from __future__ import annotations
+
 import argparse
 import asyncio
-from hashlib import sha256
 import json
-from pathlib import Path
 import sys
+from hashlib import sha256
+from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -14,8 +16,20 @@ from mcp.client.stdio import stdio_client
 async def verify(project, output, label, st, ld):
     original = project.read_bytes()
     server = StdioServerParameters(
-        command=sys.executable, cwd=Path(__file__).resolve().parents[1],
-        args=["-X", "utf8", "-B", "-m", "fpwin_mcp", "--root", str(project.parent), "--output", str(output)])
+        command=sys.executable,
+        cwd=Path(__file__).resolve().parents[1],
+        args=[
+            "-X",
+            "utf8",
+            "-B",
+            "-m",
+            "fpwin_mcp",
+            "--root",
+            str(project.parent),
+            "--output",
+            str(output),
+        ],
+    )
     async with stdio_client(server) as streams, ClientSession(*streams) as client:
         init = await client.initialize()
         print("MCP", init.protocolVersion, init.serverInfo.name)
@@ -35,6 +49,10 @@ async def verify(project, output, label, st, ld):
         print(status["plc"], status["counts"], status["networks"], "LD networks")
         assert status["sha256"] == sha256(original).hexdigest()
         assert (await call("get_project_status"))["project"] == str(project)
+        assert len(tools) == 23
+        assert not (await call("validate_project"))["compiled"]
+        assert (await call("get_call_graph"))["programs"] == status["counts"]["PRG"]
+        assert not (await call("compare_libraries", other_paths=[str(project)]))["items"]
         items = (await call("list_objects"))["items"]
         print("I/O", (await call("get_variables", io_only=True))["total"])
         assert not (await call("compare_project", other_path=str(project)))["differences"]
@@ -53,7 +71,13 @@ async def verify(project, output, label, st, ld):
         for entry in items:
             if entry["library"] and entry.get("language") == "ST":
                 lib = await call("get_pou_code", name=entry["name"])
-                error = await call("set_pou_code", fail=True, name=entry["name"], code=edited, expected_sha256=lib["sha256"])
+                error = await call(
+                    "set_pou_code",
+                    fail=True,
+                    name=entry["name"],
+                    code=edited,
+                    expected_sha256=lib["sha256"],
+                )
                 assert "只读" in error
                 break
         nets = (await call("list_ladder_networks", name=ld))["items"]
@@ -70,16 +94,20 @@ async def verify(project, output, label, st, ld):
         preview = await call("preview_changes")
         print(preview["diff"][:950])
         assert not preview["truncated"]
-        await call("save_project", fail=True, name=label, diff_sha256="0"*64)
+        await call("save_project", fail=True, name=label, diff_sha256="0" * 64)
         await call("save_project", fail=True, name="../bad", diff_sha256=preview["diff_sha256"])
         saved = await call("save_project", name=label, diff_sha256=preview["diff_sha256"])
         assert saved["sha256"] == sha256(Path(saved["path"]).read_bytes()).hexdigest()
         assert project.read_bytes() == original
+        review = await call("verify_saved_project", path=saved["path"])
+        assert all(review[k] for k in ("same_binary", "same_objects", "same_libraries", "same_metadata"))
         await call("open_project", path=saved["path"])
         assert (await call("get_pou_code", name=st, max_lines=5000))["code"] == edited
         assert (await call("get_ladder_network", name=ld, number=n))["title"] == title + " MCP_LD_01"
         delta = (await call("compare_project", other_path=str(project)))["differences"]
         assert len(delta) == 2 and all(x["different"] == ["source"] for x in delta)
+        assert "MCP_ST_01" in (await call("get_object_diff", name=st, other_path=str(project)))["diff"]
+        assert (await call("close_project"))["project"] is None
         print("PASS", json.dumps(saved, ensure_ascii=False))
 
 

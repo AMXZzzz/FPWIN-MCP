@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fpwin-mcp"
-version = "0.1.0"
-description = "Offline MCP server for local Panasonic Control FPWIN Pro 7.7.4.0 projects"
+dynamic = ["version"]
+description = "Offline inspection, comparison and copy-only edits for FPWIN Pro 7 projects and ASC packages"
 requires-python = ">=3.11"
 dependencies = ["mcp>=1.26,<2"]
 readme = "README.md"
@@ -15,3 +15,16 @@ fpwin-mcp = "fpwin_mcp.__main__:main"
 
 [tool.setuptools]
 packages = ["fpwin_mcp"]
+
+[tool.setuptools.dynamic]
+version = {attr = "fpwin_mcp.__version__"}
+
+[project.optional-dependencies]
+dev = ["ruff>=0.11", "build>=1.2"]
+
+[tool.ruff]
+line-length = 105
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
