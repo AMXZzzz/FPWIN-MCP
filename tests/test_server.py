@@ -13,6 +13,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from tests.samples import ST, archive, asc, native
+from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
@@ -28,6 +29,15 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "get_manual_status",
+    "list_plc_types",
+    "search_manual",
+    "get_manual_topic",
+    "get_instruction",
+    "get_system_variable",
+    "get_system_register",
+    "check_instruction_support",
+    "check_plc_compatibility",
     "get_plc_configuration",
     "get_system_registers",
     "get_communication_parameters",
@@ -84,6 +94,72 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     return result.structuredContent
 
             yield call
+
+    async def test_manual_unavailable(self):
+        self.cli += ["--manual-index", str(self.root / "missing.sqlite3")]
+        async with self.client(True) as call:
+            self.assertFalse((await call("get_manual_status"))["ready"])
+            await call("search_manual", query="GR7", fail=True)
+            await call("open_project", path="doc.fpx", fail=True)
+            await call("open_project", path="main.asc")
+            self.assertEqual((await call("list_projects"))["total"], 3)
+        self.assertFalse((self.root / "missing.sqlite3").exists())
+
+    async def test_local_manual_stdio(self):
+        path = self.root.parent / "索引.sqlite3"
+        make_help(self.root)
+        make_gr7(self.root)
+        args = ["--manual-index", str(path)]
+
+        def cli(*opts):
+            return json.loads(
+                check_output(
+                    [sys.executable, "-X", "utf8", "-B", "-m", "fpwin_mcp", *args, *opts],
+                    cwd=ROOT,
+                    encoding="utf-8",
+                )
+            )
+
+        self.assertTrue(
+            cli("--build-index", "--help-dir", str(self.root), "--gr7-dir", str(self.root))["ready"]
+        )
+        self.assertEqual(cli("--index-status")["languages"]["zh"]["topics"], 4)
+        self.cli += args
+        (self.root / "unit.pro").write_bytes(native(hardware={"source": "F999_DEMO(n:=1);\r\n"}))
+        async with self.client(True) as call:
+            self.assertTrue((await call("get_manual_status"))["ready"])
+            hit = (await call("search_manual", query=".fpx", product="gr7"))["items"][0]
+            self.assertEqual((await call("get_manual_topic", topic_id=hit["topic_id"]))["pdf_page"], 3)
+            self.assertEqual((await call("list_plc_types", query="FP-XH"))["total"], 2)
+            self.assertEqual(
+                (await call("search_manual", query="波特率"))["items"][0]["topic_id"], TOPIC
+            )
+            self.assertIn(
+                "n < 5", (await call("get_manual_topic", topic_id=TOPIC, section="st"))["text"]
+            )
+            self.assertEqual((await call("get_instruction", name="F999"))["total"], 2)
+            var = await call("get_system_variable", name="sys_bIsFirstScan", plc=FP7)
+            self.assertEqual(var["items"][0]["support"]["addresses"], ["SR13"])
+            await call("open_project", path="unit.pro")
+            field = await call("get_system_register", field_id="330")
+            self.assertFalse(field["field"]["editable"])
+            self.assertEqual(field["field"]["value"], "1")
+            self.assertEqual(
+                (await call("check_instruction_support", name="F999_DEMO"))["status"], "excluded"
+            )
+            self.assertEqual((await call("check_plc_compatibility", plc=ET))["counts"], {"available": 1})
+            await call("open_project", path="bundle.zip")
+            await call("check_plc_compatibility", fail=True)
+            self.assertFalse((await call("check_plc_compatibility", plc=FP7))["compiled"])
+        async with self.client() as call:
+            await call("open_project", path="unit.pro")
+            before = await call("get_pou_code", name="Main")
+            await call(
+                "set_pou_code", name="Main", code="F999_BACKUP();\r\n", expected_sha256=before["sha256"]
+            )
+            self.assertEqual((await call("check_plc_compatibility"))["counts"], {"available": 1})
+            await call("discard_changes")
+            self.assertEqual((await call("check_plc_compatibility"))["counts"], {"excluded": 1})
 
     async def test_read_only(self):
         async with self.client(read_only=True) as call:

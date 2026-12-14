@@ -35,4 +35,10 @@ projects/
 *.ini
 *.log
 *.asc
+*.fpx
+*.fp
+*.sqlite*
+*.db
+*.mdb
+OfflineHelp/
 review.json

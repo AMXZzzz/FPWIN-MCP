@@ -167,6 +167,11 @@ class Workspace:
     def _resolve(self, filename):
         fn = str(filename)
         p = Path(fn)
+        check(
+            p.suffix.casefold() != ".fpx",
+            "GR7 .fpx 尚不支持原生读写。Pro7 可通过 项目 > 新建 > 从文件 导入到 GR/GR7 编辑器。"
+            "先用 search_manual 查询 GR7，核对 t-0000036458 中的转换限制。",
+        )
         win = PureWindowsPath(fn)
         check(
             fn

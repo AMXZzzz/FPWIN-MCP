@@ -5,16 +5,21 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
 from . import __version__
+from .manual import index_status
+from .manual_index import build_index, default_index, discover, discover_gr7
 from .server import create_server
 from .workspace import Workspace
 
 
-def client_config(ws):
+def client_config(ws, manual_index=None):
     args = ["-I", "-X", "utf8", "-m", "fpwin_mcp"]
+    if manual_index:
+        args.extend(["--manual-index", str(manual_index)])
     for root in ws.roots:
         args.extend(["--root", str(root)])
     if ws.output:
@@ -32,6 +37,9 @@ async def doctor(config):
         init = await client.initialize()
         tools = await client.list_tools()
         status = await client.call_tool("get_project_status", {})
+        knowledge = await client.call_tool("get_manual_status", {})
+        if knowledge.isError or not knowledge.structuredContent:
+            raise RuntimeError("无法读取离线帮助状态")
         if status.isError or init.serverInfo.name != "fpwin" or not status.structuredContent:
             raise RuntimeError("MCP 握手或状态读取失败")
         return dict(
@@ -40,16 +48,27 @@ async def doctor(config):
             version=__version__,
             tools=[item.name for item in tools.tools],
             status=status.structuredContent,
+            manual=knowledge.structuredContent,
         )
 
 
 def main():
     parser = argparse.ArgumentParser(description="FPWIN-MCP | offline stdio server")
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
-    parser.add_argument("--root", type=Path, required=True, action="append", help="离线工程目录，可重复")
+    parser.add_argument("--root", type=Path, action="append", help="离线工程目录，可重复")
+    parser.add_argument(
+        "--manual-index", type=Path, default=default_index(), help="本机帮助 SQLite 索引路径"
+    )
+    parser.add_argument("--help-dir", type=Path, help="建库时指定 Pro7 安装目录或 OfflineHelp 路径")
+    parser.add_argument("--gr7-dir", type=Path, help="建库时指定 GR7 操作指南所在的目录")
+    parser.add_argument("--if-present", action="store_true", help="自动建库时若未安装 Pro7 则跳过")
     parser.add_argument("--output", type=Path, help="副本输出目录，写入模式必需")
     parser.add_argument("--read-only", action="store_true", help="隐藏所有修改和保存工具")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--build-index", action="store_true", help="从本机离线帮助原子重建索引，无需指定工程目录"
+    )
+    mode.add_argument("--index-status", action="store_true", help="显示本机索引状态")
     mode.add_argument(
         "--config", choices=("json", "toml"), help="打印已安装服务的客户端配置，不修改全局配置"
     )
@@ -57,11 +76,25 @@ def main():
         "--doctor", action="store_true", help="启动已安装的 stdio 子进程，验证握手和工具列表"
     )
     args = parser.parse_args()
+    path = args.manual_index.expanduser().absolute()
+    if not args.build_index and (args.help_dir or args.gr7_dir or args.if_present):
+        parser.error("--help-dir、--gr7-dir 和 --if-present 仅用于 --build-index")
     try:
+        if args.build_index or args.index_status:
+            if args.build_index:
+                auto = not (args.help_dir or args.gr7_dir)
+                folders = discover(args.help_dir) if auto or args.help_dir else {}
+                guides = discover_gr7(args.gr7_dir) if auto or args.gr7_dir else {}
+                if folders or guides or not args.if_present:
+                    build_index(path, folders, guides)
+            print(json.dumps(index_status(path), indent=2, ensure_ascii=False))
+            return
+        if not args.root:
+            parser.error("启动工程服务时需要 --root")
         ws = Workspace(args.root, args.output, args.read_only)
-    except (ValueError, OSError) as e:
+    except (ValueError, OSError, sqlite3.Error) as e:
         parser.error(str(e))
-    config = client_config(ws)
+    config = client_config(ws, path)
     if args.config == "json":
         print(json.dumps({"mcpServers": {"fpwin": config}}, indent=2, ensure_ascii=False))
     elif args.config == "toml":
@@ -71,7 +104,7 @@ def main():
     elif args.doctor:
         print(json.dumps(asyncio.run(doctor(config)), indent=2, ensure_ascii=False))
     else:
-        create_server(ws).run(transport="stdio")
+        create_server(ws, path).run(transport="stdio")
 
 
 if __name__ == "__main__":

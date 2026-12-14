@@ -41,14 +41,24 @@ def main():
     cli.add_argument("--root", action="append", type=Path, help="Existing project directory, repeatable")
     cli.add_argument("--output", type=Path, help="Destination for new copies, defaults to work/")
     cli.add_argument("--read-only", action="store_true", help="Hide editing and saving tools")
+    cli.add_argument("--help-dir", type=Path, help="Local Pro7 or OfflineHelp directory")
+    cli.add_argument("--gr7-dir", type=Path, help="Local GR7 directory containing the PDF guides")
+    cli.add_argument(
+        "--skip-index", action="store_true", help="Keep an existing index or skip manual discovery"
+    )
+    cli.add_argument("--manual-index", type=Path, help="Custom local SQLite index file")
     cli.add_argument("--source", action="store_true", help="Install from source even with a wheelhouse")
     args = cli.parse_args()
+    if args.skip_index and (args.help_dir or args.gr7_dir):
+        cli.error("--skip-index cannot be combined with manual sources")
     if sys.version_info < (3, 11):  # noqa: UP036 - this script runs before pip checks Requires-Python
         cli.error("Python 3.11 or later is required")
     if not args.root:
         args.root = [HERE / "projects"]
         args.root[0].mkdir(exist_ok=True)
     params = []
+    if args.manual_index:
+        params.extend(["--manual-index", str(args.manual_index.expanduser().absolute())])
     for p in args.root:
         if not p.is_dir():
             cli.error(f"Missing project directory {p}")
@@ -77,11 +87,28 @@ def main():
     def invoke(*opts):
         return subprocess.check_output([*run, "fpwin_mcp", *params, *opts], cwd=HERE, encoding="utf-8")
 
+    if not args.skip_index:
+        options = []
+        for flag, folder in (("--help-dir", args.help_dir), ("--gr7-dir", args.gr7_dir)):
+            if folder:
+                options.extend([flag, str(folder.expanduser().resolve())])
+        invoke("--build-index", *(options or ["--if-present"]))
     info = json.loads(invoke("--doctor"))
-    expected_count = 22 if args.read_only else 32
+    expected_count = 31 if args.read_only else 41
     if info["version"] != __version__ or len(info["tools"]) != expected_count:
         raise SystemExit("Unexpected version or incomplete tool list")
     print(f"FPWIN-MCP {info['version']} | {info['status']['mode']} | {len(info['tools'])} tools")
+    manual = info["manual"]
+    if manual["ready"]:
+        print("Local index", manual["path"])
+        for lang, meta in manual["languages"].items():
+            print(
+                f"{lang} {meta['version']} | {meta['topics']} topics | {len(meta['missing_topics'])} missing details"
+            )
+        for lang, meta in manual.get("gr7", {}).items():
+            print(f"GR7 {lang} {meta['version']} | {meta['indexed_pages']}/{meta['pages']} pages")
+    else:
+        print("Offline manual unavailable. Use --help-dir or --gr7-dir with install.py.")
     for fmt in ("toml", "json"):
         path = HERE / f"fpwin.local.{fmt}"
         path.write_text(invoke("--config", fmt), encoding="utf-8", newline="\n")

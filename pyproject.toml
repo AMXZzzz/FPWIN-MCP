@@ -5,9 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fpwin-mcp"
 dynamic = ["version"]
-description = "Offline inspection, comparison and copy-only edits for FPWIN Pro 7 projects and ASC packages"
+description = "Offline FPWIN Pro 7 project analysis, copy-only edits, manual search and PLC compatibility checks"
 requires-python = ">=3.11"
-dependencies = ["mcp>=1.26,<2", "zopfli>=0.2.3,<1"]
+dependencies = ["mcp>=1.26,<2", "zopfli>=0.2.3,<1", "pypdf>=6.21.4,<7", "fonttools>=4.60,<5"]
 readme = "README.md"
 
 [project.scripts]
