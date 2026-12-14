@@ -4,3 +4,9 @@
 *.pro binary
 *.sul binary
 *.zip binary
+*.png binary
+docs/index.html export-ignore
+docs/en export-ignore
+docs/assets export-ignore
+docs/sitemap.xml export-ignore
+docs/.nojekyll export-ignore

@@ -280,3 +280,21 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(obj, toml)
         self.assertIn(str(self.root), obj["args"])
         self.assertIn("--read-only", obj["args"])
+
+    def test_demo_uses_generated_data(self):
+        result = json.loads(
+            check_output(
+                [sys.executable, "-X", "utf8", "-B", "-m", "fpwin_mcp", "--demo"],
+                cwd=ROOT,
+                encoding="utf-8",
+            )
+        )
+        self.assertEqual(result["server"], "fpwin")
+        self.assertEqual(result["mode"], "read-only")
+        self.assertTrue(result["synthetic"])
+        self.assertEqual(result["counts"], {"different": 1})
+        self.assertEqual(result["changes"], ["-    value := value + 1;", "+    value := value + 2;"])
+        self.assertEqual(
+            (result["function_block"], result["caller"], result["network"], result["instance"]),
+            ("FB_Count", "Main", 1, "counter"),
+        )

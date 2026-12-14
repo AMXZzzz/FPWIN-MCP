@@ -5,10 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fpwin-mcp"
 dynamic = ["version"]
-description = "Offline FPWIN Pro 7 project analysis, copy-only edits, manual search and PLC compatibility checks"
+description = "MCP server for Panasonic FPWIN Pro 7 PLC projects, Structured Text and ladder logic review, and local Pro7/GR7 manual search"
+keywords = ["panasonic", "fpwin", "plc", "mcp", "ladder logic", "structured text", "industrial automation"]
 requires-python = ">=3.11"
 dependencies = ["mcp>=1.26,<2", "zopfli>=0.2.3,<1", "pypdf>=6.21.4,<7", "fonttools>=4.60,<5"]
 readme = "README.md"
+
+[project.urls]
+Homepage = "https://amxzzzz.github.io/FPWIN-MCP/"
+Repository = "https://github.com/AMXZzzz/FPWIN-MCP"
+Documentation = "https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md"
+Issues = "https://github.com/AMXZzzz/FPWIN-MCP/issues"
+Changelog = "https://github.com/AMXZzzz/FPWIN-MCP/releases"
 
 [project.scripts]
 fpwin-mcp = "fpwin_mcp.__main__:main"

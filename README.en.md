@@ -1,0 +1,87 @@
+# FPWIN-MCP · Panasonic PLC project review
+
+[**简体中文**](README.md) · [Project site](https://amxzzzz.github.io/FPWIN-MCP/en/) · [Releases](https://github.com/AMXZzzz/FPWIN-MCP/releases/latest) · [Report an issue](CONTRIBUTING.md)
+
+**FPWIN-MCP** is a local Model Context Protocol (MCP) server for Panasonic FPWIN Pro 7. Use a stdio client such as Codex to compare PLC projects, find the Structured Text (ST) change inside a function block and trace the ladder logic (LD) network that calls it.
+
+[![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
+
+**v0.4.1 · Python 3.11+ · MCP stdio · 31 tools in read-only mode · 41 in copy mode**
+
+## Demo
+
+Open PowerShell on Windows with Git and Python 3.12 installed. The source installer uses the configured package index. Once installed, the demo runs locally without FPWIN, a PLC, a model account or a customer project.
+
+```powershell
+git clone https://github.com/AMXZzzz/FPWIN-MCP.git
+Set-Location FPWIN-MCP
+py -3.12 .\install.py --read-only --skip-index
+& .\.venv\Scripts\python.exe -I -m fpwin_mcp --demo
+```
+
+The demo generates two ASC files in a temporary directory and starts a read-only MCP session. It compares the libraries, reads the diff and follows the call graph to the `counter` instance in `Main`, network 1.
+
+```diff
+-    value := value + 1;
++    value := value + 2;
+```
+
+The files are removed when the demo exits. You should see `"different": 1` and `"function_block": "FB_Count"`. The command does not open a project from your workstation.
+
+## Connect
+
+1. Re-run the installer with an existing folder. Replace the example path below with your own. Repeat `--root` for multiple folders.
+2. Copy the generated `[mcp_servers.fpwin]` section from `fpwin.local.toml` into your Codex configuration, or merge `mcpServers.fpwin` from `fpwin.local.json` into a compatible JSON client. The installer never edits a client's global settings.
+3. Reload the service. Try `get_project_status`, `list_projects` and `open_project`. Both configuration files contain absolute local paths. Generate new ones on each machine.
+
+```powershell
+py -3.12 .\install.py --read-only --root "D:\PLC\Projects"
+$python = ".\.venv\Scripts\python.exe"
+& $python -I -X utf8 -m fpwin_mcp --root "D:\PLC\Projects" --read-only --doctor
+```
+
+Try these requests with your own file names.
+
+- “Compare the function blocks in Line_B.asc against Reference.asc. Show only the differences and the networks that call the changed blocks.”
+- “Open Line_A.pro in read-only mode. List the PLC model, task order and serial settings. Separate PC connection parameters from PLC configuration.”
+- “Check this project against FP-XH C60ET. List the instruction exceptions and system variables whose addresses change.”
+
+Each stdio process has its own project snapshot. The service opens local files and sends selected results to the client. Check your client's data policies before sharing PLC code with an external model.
+
+## Formats
+
+| Input | Inspection | Changes saved to a new copy |
+| --- | --- | --- |
+| FPWIN Pro 7 `.pro` | Verified 7.7.4.0 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | Existing ST bodies, individual LD networks and selected settings on two verified FP-XH layouts |
+| `.asc` and ZIP exports | PRG, FB, FUN, DUT and GVL, declarations and code | Existing ST bodies, LD networks and supported fixed GVL addresses |
+| `lib/*.sul` | Inspect cached definitions and compare file digests | Companion files are copied unchanged |
+| GR7 `.fpx` | Search the GR7 guides and Pro7 import documentation | Native project parsing, conversion and editing are unavailable |
+
+Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html) into its GR/GR7 editor. Read the [conversion restrictions](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html) before migrating.
+
+## Manuals
+
+The installer detects local Pro7 HTML help and GR7 PDF guides. Use `--skip-index` to skip discovery. No vendor manuals or generated databases are redistributed. For custom installations, explicitly include each source you want to keep in the rebuilt index.
+
+```powershell
+& $python -I -X utf8 -m fpwin_mcp --build-index --help-dir "D:\Panasonic\Control FPWIN Pro 7" --gr7-dir "D:\Panasonic\FPWIN GR7"
+& $python -I -X utf8 -m fpwin_mcp --index-status
+```
+
+Call `get_manual_status` first. For English results set `language` to `en`. Try `search_manual` with `{"query":".fpx","product":"gr7","language":"en"}`, then pass the returned `topic_id` and `language` to `get_manual_topic`. GR7-only installations can search the guides. Model checks require the Pro7 tables.
+
+## Compatibility
+
+Use `list_plc_types` to identify a specific target. Try `check_instruction_support` with `{"name":"F385_Positioning_WriteData_Backup","plc":"FP-XH C60ET"}`. After opening a project, call `check_plc_compatibility` with `{"plc":"FP-XH C60ET","issues_only":true}`. ASC and ZIP files require an explicit target. A blank table cell or unknown call needs review.
+
+The reference Pro7 7.7.4.0 help installation contains 1,188 instructions, 2,180 system variables or constants and 44 model entries. The table does not determine which binary layouts can be edited. Static checks cannot confirm hardware compatibility or runtime behavior.
+
+## Saving a copy
+
+For write access install with `--root "D:\PLC\Projects" --output "D:\PLC\Review"` and reload the new client settings. Read the current object and digest, stage the change, inspect `preview_changes`, call `save_project` with its `diff_sha256`, then use `verify_saved_project`. Keep the original and perform a full build in Pro7 before deployment. The server cannot compile, download to a controller or drive outputs.
+
+Hardware writes are restricted to known fields in two FP-XH layouts. Changing the workstation baud rate does not set the PLC baud rate. PLC-side baud rate codes and internal PMX positioning parameters remain read-only. Model migration requires a matching target template created in Pro7.
+
+[Tool reference in Chinese](README.md#工具索引) · [Configuration details](docs/plc-configuration.md) · [Development and tests](CONTRIBUTING.md)
+
+FPWIN-MCP is an independent community project. It is not affiliated with Panasonic.

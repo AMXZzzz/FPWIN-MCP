@@ -66,6 +66,11 @@ def main():
     parser.add_argument("--read-only", action="store_true", help="隐藏所有修改和保存工具")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
+        "--demo",
+        action="store_true",
+        help="Run a read-only MCP diff on two generated files / 用合成工程演示只读比较",
+    )
+    mode.add_argument(
         "--build-index", action="store_true", help="从本机离线帮助原子重建索引，无需指定工程目录"
     )
     mode.add_argument("--index-status", action="store_true", help="显示本机索引状态")
@@ -79,6 +84,11 @@ def main():
     path = args.manual_index.expanduser().absolute()
     if not args.build_index and (args.help_dir or args.gr7_dir or args.if_present):
         parser.error("--help-dir、--gr7-dir 和 --if-present 仅用于 --build-index")
+    if args.demo:
+        from .demo import run_demo
+
+        print(json.dumps(asyncio.run(run_demo()), indent=2, ensure_ascii=False))
+        return
     try:
         if args.build_index or args.index_status:
             if args.build_index:

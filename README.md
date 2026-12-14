@@ -1,14 +1,40 @@
-# FPWIN-MCP
+# FPWIN-MCP · 松下 PLC 工程审阅
 
-**v0.4.0 · Panasonic FPWIN Pro 7.7.4.0 · Python 3.11+ · MCP stdio**
+[**English**](README.en.md) · [项目主页](https://amxzzzz.github.io/FPWIN-MCP/) · [下载与版本记录](https://github.com/AMXZzzz/FPWIN-MCP/releases/latest) · [功能支持表](docs/status.md) · [反馈问题](CONTRIBUTING.md)
 
-FPWIN-MCP 让工程师通过 MCP 客户端检查离线工程、比较多台设备的标准库，并将审核过的修改另存为独立副本。每个客户端进程维护一个工程快照。服务不监听网络端口，不接管正在运行的 FPWIN Pro，也不连接 PLC。
+**FPWIN-MCP** 是面向 Panasonic FPWIN Pro 7 的本地 Model Context Protocol（MCP）服务。用 Codex 或其他支持 stdio 的客户端比较松下 PLC 工程，查看结构化文本（ST）的改动，定位调用该功能块的梯形图（LD）网络。
+
+**Panasonic PLC MCP server** for local .pro, ASC and ZIP project comparison, Structured Text diffs, ladder logic call tracing and offline Pro7 / GR7 manual search. [Try the English quick start →](README.en.md#demo)
+
+[![对比两个合成 ASC 工程，定位 FB_Count 的步长差异和 Main 中的梯形图调用](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-zh.png)](https://amxzzzz.github.io/FPWIN-MCP/)
+
+**v0.4.1 · Python 3.11+ · MCP stdio · 31 个只读模式工具 · 41 个副本模式工具**
+
+## 先试用，再接入工程
+
+在安装了 Git 和 Python 3.12 的 Windows 电脑上打开 PowerShell。首次从源码安装需要联网。演示无需 PLC、FPWIN 软件、客户工程或模型账号。
+
+```powershell
+git clone https://github.com/AMXZzzz/FPWIN-MCP.git
+Set-Location FPWIN-MCP
+py -3.12 .\install.py --read-only --skip-index
+& .\.venv\Scripts\python.exe -I -m fpwin_mcp --demo
+```
+
+`--demo` 在临时目录中生成两份 ASC，启动只读 MCP 会话，调用 `compare_libraries`、`get_object_diff` 和 `get_call_graph`。输出会显示 `FB_Count` 的一处变化，以及调用方 `Main`、网络 `1` 和实例 `counter`。
+
+```diff
+-    value := value + 1;
++    value := value + 2;
+```
+
+演示结束后自动清理临时文件。接入自己的项目时，按[快速安装](#快速安装)重新指定 `--root`，再将生成的配置加入客户端。服务只访问本机文件和索引，不连接 PLC。客户端会收到查询结果，使用云端模型前请核对项目的数据共享要求。
 
 [快速安装](#快速安装) · [连接客户端](#连接客户端) · [典型工作流](#典型工作流) · [工具索引](#工具索引) · [验证与限制](#验证与限制) · [开发和发布](#开发和发布)
 
 ## 能力范围
 
-**0.4.0 新增本机知识库与机型核对**　从电脑上已安装的 Pro7 帮助和 GR7 操作指南建立索引。可检索参数、代码示例和 GR7 手册页，按子型号核对指令、系统变量与地址变动。见[本机建库与检索](docs/offline-manual.md)和[功能支持表](docs/status.md)。
+**本机知识库与机型核对**　从电脑上已安装的 Pro7 帮助和 GR7 操作指南建立索引。可检索参数、代码示例和 GR7 手册页，按子型号核对指令、系统变量与地址变动。见[本机建库与检索](docs/offline-manual.md)和[功能支持表](docs/status.md)。
 
 **PLC 配置工具**　可区分电脑连接与 PLC 端口参数，读取系统配置，检查保持区变化，重排已有任务中的程序，并通过同一应用的目标机型模板迁移程序。完整调用示例和适用范围见 [PLC 配置操作指南](docs/plc-configuration.md)。
 
@@ -25,13 +51,15 @@ GR7 的 `.fpx` 可按[松下官方流程](https://infohub.industry.panasonic.eu/
 
 ## 快速安装
 
+[GitHub Releases](https://github.com/AMXZzzz/FPWIN-MCP/releases/latest) 提供版本和源码。下表列出构建脚本支持的包类型，可下载的文件以对应发布页为准。
+
 推荐使用 Windows x64 和 CPython 3.12。将分发包解压到有写权限的目录，在含有 `install.py` 的目录打开 PowerShell。目录可以包含中文及空格。
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| `FPWIN-MCP-0.4.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| `FPWIN-MCP-0.4.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| `fpwin_mcp-0.4.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| `FPWIN-MCP-0.4.1-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| `FPWIN-MCP-0.4.1-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| `fpwin_mcp-0.4.1-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
 
@@ -200,6 +228,7 @@ $python = ".\.venv\Scripts\python.exe"
 ```text
 fpwin_mcp/
 ├── __main__.py       # 命令行、配置输出、握手自检
+├── demo.py           # 无设备的本地 stdio 对比演示
 ├── server.py         # MCP 工具与会话锁
 ├── project.py        # 原生记录、对象解析、定长回写
 ├── asc.py            # ASC 语法、ZIP 成员和文本区间修改
@@ -241,3 +270,5 @@ Get-FileHash .\dist\*.zip -Algorithm SHA256
 ```
 
 仅提交源码、文档与合成测试数据。请勿提交现场工程、配套库、厂商手册、生成的索引、用户配置、运行目录或分发包。
+
+FPWIN-MCP 由社区独立维护，与松下无隶属关系。产品名称用于标识兼容的软件和文件格式。
