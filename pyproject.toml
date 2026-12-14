@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fpwin-mcp"
+version = "0.1.0"
+description = "Offline MCP server for local Panasonic Control FPWIN Pro 7.7.4.0 projects"
+requires-python = ">=3.11"
+dependencies = ["mcp>=1.26,<2"]
+readme = "README.md"
+
+[project.scripts]
+fpwin-mcp = "fpwin_mcp.__main__:main"
+
+[tool.setuptools]
+packages = ["fpwin_mcp"]

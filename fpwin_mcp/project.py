@@ -1,0 +1,240 @@
+"""Offline reader for the sampled FPWIN Pro 7.7.4.0 project layout."""
+from __future__ import annotations
+
+import hashlib
+import re
+import struct
+import zlib
+from dataclasses import dataclass
+
+VERSION = "7.7.4.0"
+MAX_DATA = 16 * 1024 * 1024
+KINDS = {15: "PRG", 16: "FB", 17: "FUN", 12: "DUT", 13: "GVL"}
+NET = re.compile(r"^[ \t]*NET_WORK[ \t]*\r?\n.*?^[ \t]*END_NET_WORK[ \t]*(?=\r?$)", re.M | re.S)
+TITLE = re.compile(r"^[ \t]*NETWORK_TITLE[ \t]*:=[ \t]*(.*?)[ \t]*;[ \t]*\r?$", re.M)
+
+
+def check(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def uint(data, pos=0):
+    return struct.unpack_from("<I", data, pos)[0]
+
+
+def string(data, pos=0):
+    end = pos + 4 + 2 * uint(data, pos)
+    check(end <= len(data), "字符串长度越界")
+    return data[pos + 4:end].decode("utf-16le"), end
+
+
+def ids(data, pos=0):
+    n = uint(data, pos)
+    check(n <= (len(data) - pos - 4) // 4, "引用列表超出记录长度")
+    return struct.unpack_from(f"<{n}I", data, pos + 4)
+
+
+def address(loc):
+    m = re.fullmatch(r"%(IX|QX|MX)(\d+)\.(?:(\d+)\.)?(\d+)", loc)
+    if m:
+        kind, word, middle, bit = m.groups()
+        if (kind == "MX") == bool(middle) and int(bit) < 16:
+            number = int(middle or word)
+            return {"IX": "X", "QX": "Y", "MX": "R"}[kind] + (str(number) if number else "") + format(int(bit), "X")
+    m = re.fullmatch(r"%M([WD])5\.(\d+)", loc)
+    return (("DT" if m[1] == "W" else "DDT") + m[2]) if m else ""
+
+
+@dataclass(frozen=True)
+class Record:
+    offset: int
+    capacity: int
+    data: bytes
+
+    def unpack(self, start):
+        expected = uint(self.data, start - 4)
+        check(expected <= MAX_DATA, "记录解压长度超限")
+        stream = zlib.decompressobj()
+        raw = stream.decompress(self.data[start:], expected + 1)
+        check(stream.eof and len(raw) == expected and not stream.unused_data, f"压缩记录长度不符 @{self.offset}")
+        return raw
+
+
+def records(data):
+    # FAFA marks used records. Ignore free slots (FCFC) and matches inside data.
+    for hit in re.finditer(rb"(?=\xfa\xfa)", data):
+        pos = hit.start()
+        if pos + 18 > len(data):
+            continue
+        size, used, table, prev = struct.unpack_from("<IIII", data, pos + 2)
+        if table not in (2, 4, 6) or not (4 <= used <= size - 18) or pos + size > len(data):
+            continue
+        if prev and data[prev:prev + 2] not in (b"\xfa\xfa", b"\xfc\xfc"):
+            continue
+        yield table, Record(pos, size, data[pos + 18:pos + 18 + used])
+
+
+def networks(source):
+    matches = list(NET.finditer(source))
+    check(len(matches) == source.count("END_NET_WORK"), "梯形图网络分隔不完整")
+    return matches
+
+
+def network_title(block):
+    match = TITLE.search(block)
+    return match[1] if match else ""
+
+
+class Project:
+    def __init__(self, binary: bytes):
+        self.binary = binary
+        self.sha256 = digest(binary)
+        self.version = self._attribute(b"Pro!Vers:")
+        check(self.version == VERSION, f"暂只支持 {VERSION}，读到 {self.version}")
+        self.plc = self._attribute(b"PLC!Type:")
+        self.objects, self.contents, self.decls = {}, {}, {}
+        self.tasks, self.libraries, self.entries, self.sources = {}, {}, {}, {}
+        for table, rec in records(binary):
+            raw = rec.data
+            key = uint(raw)
+            if not key:
+                continue
+            if table == 2 and len(raw) >= 27:
+                name = string(raw, 23)[0]
+                check(key not in self.objects, f"对象编号重复 {key}")
+                self.objects[key] = (name, uint(raw, 4), uint(raw, 8))
+            elif table == 4 and len(raw) >= 18 and uint(raw, 8) in (50, 51, 52, 53):
+                check(key not in self.decls, f"声明编号重复 {key}")
+                self.decls[key] = rec
+            elif (table == 6 and len(raw) >= 18 and not uint(raw, 4)
+                  and struct.unpack_from("<i", raw, 8)[0] == 12 - len(raw) and raw[16] == 0x78):
+                check(key not in self.contents, f"正文编号重复 {key}")
+                self.contents[key] = rec
+        roots = [k for k, (_, parent, kind) in self.objects.items() if not parent and kind == 0]
+        check(len(roots) == 1, "无法确定工程根目录")
+        root = roots[0]
+        for k, (_, parent, kind) in self.objects.items():
+            if kind == 24:
+                self.libraries[k] = string(self.content(k), 32)[0]
+        for folder, (_, owner, kind) in self.objects.items():
+            if kind not in (3, 4, 18, 42) or (owner != root and owner not in self.libraries):
+                continue
+            for key in ids(self.content(folder)):
+                name, parent, typ = self.objects[key]
+                check(parent == folder, f"目录引用不一致 {key}")
+                if kind == 18:
+                    self._task(key, name)
+                else:
+                    check(typ in KINDS, f"未知对象类型 {typ}")
+                    self._entry(key, name, typ, self.libraries.get(owner, ""))
+        expected = {k for k, (_, _, t) in self.objects.items() if t in KINDS}
+        check(self.entries and set(self.entries) == expected, "存在未解析或未归属的工程对象")
+
+    def _attribute(self, key):
+        values = set(re.findall(re.escape(key) + rb"\0([^\0]{1,256})", self.binary))
+        check(len(values) == 1, "文件头缺失或不唯一 " + key.decode())
+        return values.pop().decode("ascii")
+
+    def content(self, key):
+        check(key in self.contents, f"找不到正文 {key}")
+        return self.contents[key].unpack(16)
+
+    def _task(self, key, name):
+        task, pos = self.content(key), 4
+        for _ in range(3):
+            _, pos = string(task, pos)
+        programs = []
+        for row in ids(task, pos + 4):
+            rec = self.decls[row]
+            check(uint(rec.data, 4) == key and uint(rec.data, 8) == 53, "任务引用不一致")
+            value = string(rec.unpack(18))[0]
+            if value:
+                programs.append(value)
+        if programs:
+            self.tasks[name] = programs
+
+    def _variables(self, key):
+        values = []
+        for row in ids(self.content(key), 84 if self.objects[key][2] == 12 else 4):
+            rec = self.decls[row]
+            typ = uint(rec.data, 8)
+            check(uint(rec.data, 4) == key and typ in (50, 51, 52), f"变量归属不符 {row}")
+            raw = rec.unpack(18)
+            name, p = string(raw)
+            _, p = string(raw, p + 4)
+            p += 2
+            fields = []
+            while p < len(raw):
+                field, p = string(raw, p)
+                fields.append(field)
+            if not name:
+                continue
+            check(len(fields) == {50: 4, 51: 5, 52: 3}[typ], f"未知变量格式 {name}")
+            loc = fields[3] if typ == 51 else ""
+            values.append(dict(id=row, name=name, type=fields[1], initial=fields[2],
+                               scope=fields[-1] if typ != 52 else "STRUCT",
+                               address=loc, fp=address(loc), comment=fields[0].strip()))
+        return values
+
+    def _entry(self, key, name, typ, library):
+        item = dict(id=key, name=name, kind=KINDS[typ], library=library, editable=False)
+        header = key
+        if typ in (15, 16, 17):
+            data = self.content(key)
+            header, body = struct.unpack_from("<II", data, 84)
+            check(self.objects[header][1:] == (key, 11) and self.objects[body][1] == key, "程序关联不一致")
+            raw = self.content(body)
+            if self.objects[body][2] == 26:
+                source, pos = string(raw)
+                check(pos == len(raw) - 1, "未知 ST 结尾")
+                lang = "ST"
+            else:
+                source = raw.decode("utf-16le")
+                check(self.objects[body][2] == 6 and source.strip().startswith("BODY")
+                      and "NWTYPELD" in source and source.strip().endswith("END_BODY"), "未知梯形图格式")
+                lang = "LD"
+                item["networks"] = len(networks(source))
+            check("\0" not in source, "代码含空字符")
+            self.sources[key] = source
+            item.update(language=lang, body_id=body, header_id=header,
+                        return_type=string(data, 108)[0] if typ == 17 else "", editable=not library)
+        item["variables"] = self._variables(header)
+        self.entries[key] = item
+
+    def find(self, name):
+        matches = [v for k, v in self.entries.items() if name == f"#{k}" or v["name"].casefold() == name.casefold()]
+        check(len(matches) == 1, f"对象 {name} 不存在或有重名，可用 #编号 指定")
+        return matches[0]
+
+    def render(self, changes):
+        """Replace only stored body data in a new buffer. Keep all index offsets fixed."""
+        output = bytearray(self.binary)
+        for key, source in changes.items():
+            item = self.entries[key]
+            check(item["editable"], "不支持直接修改外部库或声明")
+            block = self.contents[item["body_id"]]
+            raw = source.encode("utf-16le")
+            if item["language"] == "ST":
+                raw = struct.pack("<I", len(raw)//2) + raw + block.unpack(16)[-1:]
+            check(len(raw) <= MAX_DATA, "正文过大")
+            packed = zlib.compress(raw, 9)
+            room = block.capacity - 34
+            check(len(packed) <= room, f"{item['name']} 压缩后需 {len(packed)} 字节，原记录仅容纳 {room} 字节。请使用 Pro7 对象导入。")
+            pos = block.offset
+            struct.pack_into("<I", output, pos + 6, 16 + len(packed))
+            struct.pack_into("<iI", output, pos + 26, -4 - len(packed), len(raw))
+            output[pos + 34:pos + 34 + len(packed)] = packed
+        return bytes(output)
+
+    def verify(self, binary, changes):
+        other = Project(binary)
+        check(len(binary) == len(self.binary) and other.entries == self.entries
+              and other.objects == self.objects and other.tasks == self.tasks
+              and other.sources == self.sources | changes and other.libraries == self.libraries
+              and other.plc == self.plc, "保存后复读结果与预期不一致")
+        return other.sha256

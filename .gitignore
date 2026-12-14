@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+work/
+projects/
+*.local.*
+*.pro
+*.sul
+*.bak
+*.ini
+*.log
+*.asc
