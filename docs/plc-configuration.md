@@ -1,0 +1,134 @@
+# PLC 配置操作指南
+
+适用于 FPWIN-MCP 0.3.0 和 FPWIN Pro 7.7.4.0 的离线 `.pro` 工程。首次使用建议先用 `--read-only` 检查文件。`.asc` 和导入 ZIP 缺少完整的原生硬件配置，配置工具会拒绝这些输入。
+
+## 先确定要改哪一端
+
+| 目的 | 读取工具 | 暂存工具 |
+| --- | --- | --- |
+| 更改 Pro7 使用的电脑端串口号、波特率、自动选择开关、连接目标 | `get_communication_parameters(side="connection")` | `set_communication_parameters` |
+| 检查 PLC 串口、站号、IP 或用户连接 | `get_communication_parameters(side="system")` | `set_system_registers` |
+| 查看保持区、扫描时间、高速计数、脉冲输出等已保存的字段 | `get_system_registers` | 只写返回 `editable=true` 的字段 |
+| 调整任务内已有程序的调用顺序 | `get_plc_configuration` | `set_task_order` |
+| 将同一应用适配到另一机型 | `inspect_plc_migration` | `stage_plc_migration` |
+
+两端的参数单独存储。更改电脑连接参数不会自动改变 PLC 的串口或以太网配置。所有页面展示工程文件中的值，无法据此判断当前物理连接、设备实际参数或选项是否生效。关于电脑连接参数可参阅[松下 Pro7 入门指南](https://mediap.industry.panasonic.eu/assets/download-files/import/mn_fpwinpro7_guide_pid_en.pdf#page=28)。
+
+### 支持的记录布局
+
+当前配置写入范围限于以下两种实测类型，并且工程内部的类型记录必须与文件头对应。
+
+| Pro7 目标型号 | 内部机型代码 |
+| --- | ---: |
+| `FP-XH 32k C30T/P,C40T,C60T/P` | 2102 |
+| `FP-XH 32k C40ET,C60ET` | 2100 |
+
+`get_plc_configuration` 返回 `known_layout`、`problems`、`config_sha256`、任务、保持区和原生记录摘要。遇到未核实的型号或异常布局时不开放配置编辑。`blocks` 中 PMX、EtherNet/IP 专有数据仅做摘要比较，尚未解析它们的内部参数。
+
+## 读取与修改
+
+下面的参数使用 JSON。尖括号代表上一次调用返回的实际字段。示例数值仅解释调用方法，现场数值应来自工程师确认的配置表。
+
+1. 用 `open_project` 打开离线工程。用 `get_plc_configuration` 确认型号、任务、保持区和待查问题。
+2. 调用下列读取工具查看目标项目中实际存在的字段。读取参数可按 `offset` 和 `next_offset` 分页。`group` 按前缀筛选。
+3. 只传要修改的字段。`changes` 的键取返回的 `id`，键和值都用字符串。同一调用中的字段一起暂存，任一项失败时保留原草稿。
+4. 每次写入使用最新的 `config_sha256`。后续以返回的新值继续，不要将程序正文摘要、工程文件摘要或差异摘要混用。
+
+### 电脑端串口
+
+调用 `get_communication_parameters` 时传入
+
+```json
+{"side":"connection","group":"serial"}
+```
+
+确认串口编号、自动选择开关和速率后，向 `set_communication_parameters` 传入
+
+```json
+{
+  "changes": {
+    "SerialComPortNumber": "2",
+    "SerialBaudRate": "9600",
+    "SerialAutoBaudRate": "0"
+  },
+  "expected_sha256": "<最新 config_sha256>"
+}
+```
+
+仅改速率不会自动关闭自动选择。`automatic_settings` 列出仍为 1 的自动选项。连接类型、网络路由和其他未核实项保持原值。`SerialParity` 表示存储代码，含义应在 Pro7 中核对。
+
+### PLC 侧配置
+
+使用 `get_system_registers` 可查所有已支持的系统记录，也可仅查看可编辑项。
+
+```json
+{"group":"COM1","editable_only":true}
+```
+
+`id` 是 Pro7 文件中的字段标识符。`row_id` 是当前文件的内部记录编号。这两个编号都不能作为 PLC 硬件手册中的系统寄存器号直接使用。串口分组依据已核对的 FP-XH 工程字段布局，写入前应按工程中的名称和原值确认。`#数字` 表示原始枚举值，无法直接换算成波特率、协议或其他物理参数。
+
+确认返回的 `330` 对应待改站号后，可向 `set_system_registers` 传入
+
+```json
+{
+  "changes": {"330":"2"},
+  "expected_sha256": "<最新 config_sha256>"
+}
+```
+
+| 分组 | 本版开放的内容 |
+| --- | --- |
+| `COM0`、`COM1`、`COM2`、`COM3` | 已识别的站号。COM1、COM2 的模式仅开放各自已在工程中观察到的原始选项。PLC 端波特率等未核实枚举只读 |
+| `ethernet` | 工程中已有的 IPv4 地址、连续子网掩码、网关和 DNS 地址 |
+| `ethernet.system1`、`ethernet.user1` 等 | 已识别的源端口、目标端口、目标 IPv4。连接是否启用、自动获取地址及配置保留策略需另外核对 |
+| `memory` | `106` 为内部继电器保持起始字，`107` 为数据寄存器保持起始地址。仅处理已经确认容量代码且存在一致镜像的记录 |
+
+`rule` 是本工具允许的输入范围，仍需核对具体 CPU、端口、协议和硬件限制。现有记录标志位原样保留。工具不推断设备的完整枚举表，也不改变未选中的关联开关。
+
+**保持区变更**会同步更新系统字段和 PLC 类型记录中的对应起点，并在回读时核对两处。`retention_impact` 报告穿过变化边界的已识别固定地址声明。`becomes_hold` 表示进入保持区，`becomes_non_hold` 表示退出保持区。列表不能覆盖全部直接寻址、编译器动态分配、未知长度或外部库运行状态。可结合[松下 FP-XH 产品规格](https://device.panasonic.cn/ac/c/fasys/plc/plc/fp-xh/spec/index.jsp)与 Pro7 的内存分配结果复核。
+
+### 任务顺序
+
+`set_task_order` 只接受一个既有任务内完整、非重复的程序排列。空行和其他任务保持原样。读取 `get_plc_configuration.tasks` 并沿用真实名称。以下示例假设该任务仅有这两个程序。
+
+```json
+{
+  "task":"Programs",
+  "programs":["Main","Next"],
+  "expected_sha256":"<最新 config_sha256>"
+}
+```
+
+## 机型迁移
+
+已在 Pro7 为同一应用准备另一机型的原生工程时，工具可以使用该工程作为模板，将当前应用最新的 ST、LD 程序本体移入其中。模板提供 PLC 型号、系统配置、电脑连接、硬件及编译设置。源工程和模板均保持原样。
+
+1. 打开源 `.pro`，先处理当前草稿。调用 `inspect_plc_migration`，传入 `{"target_path":"目标模板.pro"}`。
+2. 阅读两边的 `current`、`target`、物理 I/O、字段差异、任务与保持区影响。用 `compare_plc_configuration` 加同一路径可逐项查看差异。目标中缺少字段不代表硬件一定不支持该功能。
+3. 只有 `template_plan.template_compatible=true` 时才能迁移。程序对象集合、声明、语言、返回类型、LD 网络数量、任务顺序、配套库和库缓存均需匹配。检查还会试算压缩空间。`blockers` 说明哪里不兼容。
+4. 使用目标路径和本次 `template_plan.migration_sha256` 调用 `stage_plc_migration`。
+
+```json
+{
+  "target_path":"目标模板.pro",
+  "expected_sha256":"<template_plan.migration_sha256>"
+}
+```
+
+5. 核对 `preview_changes`。机型和配置部分列出原应用到目标模板的差异，程序差异以目标模板为基准。暂存后可继续调整目标配置，`compare_plc_configuration` 留空时比较原应用和最终草稿。
+6. 按下节另存。`discard_changes` 放弃整次迁移并回到源工程。保存前后均校验源应用、模板和配套库。清单中 `migration.application_sha256` 和 `migration.template_sha256` 分别记录两个输入，`source_sha256` 指向实际写入所依据的模板。
+
+没有兼容模板时，请在 Pro7 离线模式下完成 PLC 类型转换和编译选项适配。直接替换文件头型号会遗漏机型相关的系统配置。不同整机仅可比较，不能当作彼此的通用迁移模板。
+
+## 保存与验证
+
+- 先用 `compare_plc_configuration` 核对变更，再运行 `validate_project` 和 `preview_changes`。预览较长时按 `next_offset` 继续阅读。
+- 调用 `save_project` 时传入新副本名及最新的 `diff_sha256`。服务在新目录回读副本、确认程序对象和配置变更，并生成 `review.json`。
+- 原生记录长度有上限。普通压缩放不下时，工具会尝试更紧凑且兼容 zlib 的压缩。仍放不下就拒绝整批修改并报告所需字节数。程序不会截断内容、擅自替换数值或移动原生索引。
+- 读取时可查看 `compressed_bytes` 和 `capacity_bytes`。`shared_record=true` 表示这些参数存放在同一条记录中，不能将它们的剩余空间加总。即使文本长度相同，压缩后也可能多占字节。
+- 先对保存路径执行 `verify_saved_project`，再在 Pro7 打开副本，逐项核对连接参数、系统寄存器、保持范围、任务和硬件型号，执行“编译全部”。保存关闭后可再次复核。`changed_settings` 为发生变化的字段键，`changed_blocks` 为原生块编号。块变化可能包含 Pro7 维护的其他元数据。
+- 新清单的版本号为 2。旧版清单仍可读取，缺少配置快照时 `same_configuration` 等字段返回 `null`。清单仅存配置摘要，工程文件和 MCP 工具输出仍可能包含网络地址等内部信息。
+
+## 本版的验证范围
+
+自动化测试使用合成数据覆盖配置解析、两端隔离、非法输入、过期摘要、容量不足、保持区镜像、模板迁移、混合编辑、撤销、保存和清单复核。两种真实 FP-XH 工程均验证了文件读写和重读。模板迁移的成功路径使用合成工程验证。真实工程之间验证了不兼容时的拒绝行为。本版本未在原生 IDE 中完成配置修改后的编译验收，也未连接 PLC。

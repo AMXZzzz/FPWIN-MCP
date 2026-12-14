@@ -83,7 +83,7 @@ def archive(parts=None):
     return output.getvalue()
 
 
-def native(lib=None, room=200):
+def native(lib=None, room=200, hardware=None):
     def string(s):
         raw = s.encode("utf-16le")
         return pack("<I", len(raw) // 2) + raw
@@ -112,4 +112,107 @@ def native(lib=None, room=200):
     ]
     if lib:
         out += [obj(6, 1, 24, "external"), content(6, bytes(32) + string(lib))]
+    if hardware is not None:
+        alt = hardware.get("ethernet", False)
+        profile = "FP-XH 32k C40ET,C60ET" if alt else "FP-XH 32k C30T/P,C40T,C60T/P"
+        out[0] = out[0].replace(b"Mock", profile.encode())
+        out[6] = content(2, pack("<III", 2, 3, 7))
+        out[9] = content(5, string(hardware.get("source", "a := 1;\r\n")) + b"\x01", room)
+        out.extend(
+            [
+                obj(7, 2, 15, "Next"),
+                obj(8, 7, 11, "header"),
+                obj(9, 7, 26, "body"),
+                content(7, bytes(84) + pack("<II", 8, 9)),
+                content(8, bytes(8)),
+                content(9, string("b := 2;\r\n") + b"\x01", room),
+                obj(10, 1, 18, "Tasks"),
+                obj(11, 10, 14, "Programs"),
+                content(10, pack("<II", 1, 11)),
+                content(
+                    11,
+                    b"\xff" * 4
+                    + string("TRUE")
+                    + string("0")
+                    + string("31")
+                    + pack("<IIIII", 0xFFFFFFFE, 3, 100, 101, 102)
+                    + bytes(32),
+                    100,
+                ),
+                obj(20, 1, 2, "PLC"),
+                obj(21, 20, 100, ""),
+                obj(22, 20, 73, ""),
+                obj(23, 20, 25, "PMX"),
+                content(23, hardware.get("pmx", b"mock-position-block")),
+            ]
+        )
+
+        def declaration(key, owner, kind, raw, slack=60):
+            return record(
+                4, pack("<IIIBBI", key, owner, kind, 0, 2, len(raw)) + zlib.compress(raw), slack
+            )
+
+        for n, program in enumerate(["Main", "", "Next"]):
+            out.append(declaration(100 + n, 11, 53, string(program)))
+        dt = hardware.get("dt", 25500)
+        wr = hardware.get("wr", 480)
+        memory = bytearray(726)
+        memory[:22] = "EM_PLCTYPE:".encode("utf-16le")
+        memory[46:54] = "SIZE".encode("utf-16le")
+        memory[54:58] = pack("<I", 300)
+        memory[82:86] = pack("<I", hardware.get("mirror", wr))
+        memory[118:122] = pack("<I", dt)
+        memory[362:366] = pack("<I", hardware.get("code", 0x834 if alt else 0x836))
+        out.append(content(21, bytes(memory), 80))
+        host = "\r\n".join(
+            [
+                "BEGIN_OBJECT COMMUNICATION_AND_NETWORK_PARAMETERS",
+                "\tCommunicationType=11",
+                "\tBEGIN_OBJECT COMMUNICATION_PARAMETERS_SERIAL",
+                "\t\tSerialComPortNumber=1",
+                "\t\tSerialBaudRate=115200",
+                "\t\tSerialAutoBaudRate=1",
+                "\tEND_OBJECT COMMUNICATION_PARAMETERS_SERIAL",
+                "\tBEGIN_OBJECT COMMUNICATION_PARAMETERS_ETHERNET",
+                "\t\tEthernetDestinationIPAddress=0.0.0.0",
+                "\tEND_OBJECT COMMUNICATION_PARAMETERS_ETHERNET",
+                "END_OBJECT COMMUNICATION_AND_NETWORK_PARAMETERS",
+                "",
+            ]
+        )
+        if hardware.get("bad_host"):
+            host = host.replace("END_OBJECT COMMUNICATION_PARAMETERS_SERIAL", "")
+        out.append(content(22, host.encode("utf-16le"), 120))
+        settings = [
+            (106, "R 保持", str(wr)),
+            (107, "DT 保持", str(dt)),
+            (597, "R 容量", "#1"),
+            (539, "DT 容量", "#1"),
+            (330, "站号", "1"),
+            (331, "通信模式", "#0"),
+            (338, "通信速度", "#1"),
+            (900, "Password", "mock-secret"),
+        ]
+        if alt:
+            settings.extend(
+                [
+                    (556, "IPv4地址", "192.0.2.22"),
+                    (557, "IPv4子网掩码", "255.255.255.0"),
+                    (1624, "目标端口号", "2100"),
+                ]
+            )
+        if hardware.get("duplicate"):
+            settings.append((330, "站号", "2"))
+        for n, (code, name, value) in enumerate(settings):
+            raw = (
+                string(name)
+                + b"\xff" * 4
+                + string(value)
+                + pack("<IIIH", code, 0xFFFFFFFE, 8 if code == 331 else 0, 0)
+            )
+            out.append(
+                declaration(
+                    hardware.get("first", 200) + n, 0, 61, raw, 0 if hardware.get("tight") else 60
+                )
+            )
     return b"".join(out)

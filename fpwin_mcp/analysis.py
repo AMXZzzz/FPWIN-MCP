@@ -153,6 +153,11 @@ def address_issues(project):
 
 def validate(project, sources, library_status):
     issues = list(address_issues(project))
+    if project.format == "pro":
+        issues.extend(
+            dict(code="configuration_layout", level="warning", detail=detail)
+            for detail in project.config.problems
+        )
     for path, h in library_status.items():
         if not h:
             issues.append(dict(level="error", code="library_unavailable", library=path))

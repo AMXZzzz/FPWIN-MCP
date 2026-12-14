@@ -49,7 +49,20 @@ async def verify(project, output, label, st, ld):
         print(status["plc"], status["counts"], status["networks"], "LD networks")
         assert status["sha256"] == sha256(original).hexdigest()
         assert (await call("get_project_status"))["project"] == str(project)
-        assert len(tools) == 23
+        assert len(tools) == 32
+        if status["format"] == "pro":
+            config = await call("get_plc_configuration")
+            assert config["config_sha256"] == status["config_sha256"]
+            assert (await call("get_system_registers"))["total"] == config["system_fields"]
+            connection = await call("get_communication_parameters", side="connection")
+            assert connection["total"] == config["connection_fields"]
+            print(
+                "Configuration",
+                config["system_fields"],
+                "system fields,",
+                connection["total"],
+                "PC fields",
+            )
         assert not (await call("validate_project"))["compiled"]
         assert (await call("get_call_graph"))["programs"] == status["counts"]["PRG"]
         assert not (await call("compare_libraries", other_paths=[str(project)]))["items"]
@@ -101,6 +114,11 @@ async def verify(project, output, label, st, ld):
         assert project.read_bytes() == original
         review = await call("verify_saved_project", path=saved["path"])
         assert all(review[k] for k in ("same_binary", "same_objects", "same_libraries", "same_metadata"))
+        if status["format"] == "pro":
+            assert review["same_configuration"]
+            assert (await call("compare_plc_configuration", other_path=str(project)))[
+                "same_configuration"
+            ]
         await call("open_project", path=saved["path"])
         assert (await call("get_pou_code", name=st, max_lines=5000))["code"] == edited
         assert (await call("get_ladder_network", name=ld, number=n))["title"] == title + " MCP_LD_01"

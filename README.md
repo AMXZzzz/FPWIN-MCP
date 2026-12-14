@@ -1,6 +1,6 @@
 # FPWIN-MCP
 
-**v0.2.0 · Panasonic FPWIN Pro 7.7.4.0 · Python 3.11+ · MCP stdio**
+**v0.3.0 · Panasonic FPWIN Pro 7.7.4.0 · Python 3.11+ · MCP stdio**
 
 FPWIN-MCP 让工程师通过 MCP 客户端检查离线工程、比较多台设备的标准库，并将审核过的修改另存为独立副本。每个客户端进程维护一个工程快照。服务不监听网络端口，不接管正在运行的 FPWIN Pro，也不连接 PLC。
 
@@ -8,14 +8,16 @@ FPWIN-MCP 让工程师通过 MCP 客户端检查离线工程、比较多台设�
 
 ## 能力范围
 
+**0.3.0 新增 PLC 配置工具**　可区分电脑连接与 PLC 端口参数，读取系统配置，检查保持区变化，重排已有任务中的程序，并通过同一应用的目标机型模板迁移程序。完整调用示例和适用范围见 [PLC 配置操作指南](docs/plc-configuration.md)。
+
 | 输入 | 可读取与比较 | 可写入新副本 |
 | --- | --- | --- |
-| `.pro` 原生工程 | PLC 型号、任务中的程序顺序、对象、声明、库引用、ST 本体、LD 网络 | 工程内已有 ST 本体、已有 LD 的单个网络。修改后的压缩正文必须放得进原记录 |
+| `.pro` 原生工程 | PLC 型号、系统配置、电脑连接参数、任务、对象、声明、库引用、ST 和 LD | 已有 ST 本体、单个 LD 网络。两种已验证的 FP-XH 布局额外支持部分通讯和系统字段、任务内重排、模板迁移 |
 | `.asc` 导出文件 | 支持的 PRG、FB、FUN、DUT、GVL 及其声明和代码 | ST 本体、单个 LD 网络、已有 GVL 变量的固定地址 |
 | `.zip` 导入包 | 逐个读取包内 ASC，保留其余成员 | 与 ASC 相同，按原成员路径重新封装 |
 | `lib/*.sul` 配套库 | 读取工程缓存中的库对象，核对独立库文件的 SHA-256 | 另存工程时原样复制库文件。禁止改写库缓存和 `.sul` |
 
-**交付边界**　服务只处理文件，不能新增、删除或重排对象，不能修改二进制工程的声明或任务。原生副本保留源工程的编译缓存。每份副本都应在 FPWIN Pro 中打开或导入，执行“编译全部”，再按现场流程复核。MCP 没有在线读写、下载、强制 I/O 或控制运动的工具。
+**交付边界**　服务只处理文件，不能增删工程对象、修改二进制声明或重建硬件类型。模板迁移使用 Pro7 已创建的目标工程，保留目标的配置和编译缓存。每份副本都应在 FPWIN Pro 中打开或导入，执行“编译全部”，再按现场流程复核。MCP 没有在线读写、下载、强制 I/O 或控制运动的工具。
 
 ## 快速安装
 
@@ -23,9 +25,9 @@ FPWIN-MCP 让工程师通过 MCP 客户端检查离线工程、比较多台设�
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| `FPWIN-MCP-0.2.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| `FPWIN-MCP-0.2.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| `fpwin_mcp-0.2.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| `FPWIN-MCP-0.3.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| `FPWIN-MCP-0.3.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| `fpwin_mcp-0.3.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
 
@@ -41,7 +43,7 @@ py -3.12 .\install.py --root "D:\PLC\标准化" --root "D:\PLC\发布包" --outp
 
 如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
 
-安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **17** 个，副本模式为 **23** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **22** 个，副本模式为 **32** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
 
 ## 连接客户端
 
@@ -98,7 +100,7 @@ $python = ".\.venv\Scripts\python.exe"
 - `old` 必须在目标范围内唯一。完整替换 ST 时先按 `next_line` 读完全部代码，避免将分页片段作为完整本体传回。
 - 修改 LD 时先调用 `list_ladder_networks`、`get_ladder_network`。替换文字时传入 `number` 及该网络的摘要。完整替换网络时应保留 `NET_WORK` 到 `END_NET_WORK` 的全部内容。
 - 修改 ASC 或 ZIP 中的固定地址时，先用 `get_variables` 获得旧值。`set_variable_address` 接受 `name`、`variable`、`expected_address` 和 `new_address`。新地址使用 IEC 格式，由工程师根据点表或分配表确定。服务会拒绝已识别的地址重叠。
-- 预览显示 `truncated=true` 时按 `next_offset` 继续读取。每次修改后需重新预览。`discard_changes` 撤销当前连接的全部草稿。未保存时拒绝切换或关闭工程，进程退出会丢失草稿。
+- 预览显示 `truncated=true` 时按 `next_offset` 继续读取。每次修改后需重新预览。配置编辑使用 `config_sha256`，模板迁移使用 `migration_sha256`。`discard_changes` 撤销当前连接的全部草稿。未保存时拒绝切换或关闭工程，进程退出会丢失草稿。
 
 ### 保存与复核
 
@@ -120,6 +122,7 @@ $python = ".\.venv\Scripts\python.exe"
 | `same_objects`、`changed_objects` | 已解析的声明、程序、返回类型或对象名称是否变化 |
 | `same_libraries` | 外部库引用及文件摘要是否变化 |
 | `same_metadata` | PLC、任务中的程序顺序、版本是否变化 |
+| `same_configuration`、`changed_settings`、`changed_blocks` | 配置字段、PLC 类型块、连接记录或 PMX 等原生数据是否变化。旧版清单及 ASC、ZIP 返回 `null` |
 
 若文件摘要变化而对象一致，仍需检查工具未解析的内容。若对象有变化，请与源工程或保留的编译前副本做 `get_object_diff` 比对。清单用于复核，不提供防篡改签名，也不能还原丢失的代码。需要回退时重新打开保留的源工程。
 
@@ -136,6 +139,9 @@ $python = ".\.venv\Scripts\python.exe"
 | 比较 | `compare_project`、`compare_libraries`、`get_object_diff` | 整机差异、多库定义比较、单对象差异 |
 | 检查 | `validate_project`、`get_call_graph` | 地址、声明、实例、引脚及静态调用关系 |
 | 复核 | `preview_changes`、`verify_saved_project` | 查看草稿差异、复核已保存副本 |
+| 配置读取 | `get_plc_configuration`、`get_system_registers`、`get_communication_parameters` | PLC 型号、系统字段、电脑及 PLC 端口参数 |
+| 配置对比 | `compare_plc_configuration`、`inspect_plc_migration` | 字段差异、保持区影响与模板适配检查 |
+| 配置编辑¹ | `set_communication_parameters`、`set_system_registers`、`set_task_order`、`stage_plc_migration` | 电脑连接、PLC 字段、任务内顺序、基于目标模板的程序迁移 |
 | 编辑¹ | `set_pou_code`、`set_ladder_network`、`replace_pou_text`、`set_variable_address` | 暂存正文、网络、唯一文字替换或固定地址变更 |
 | 提交¹ | `discard_changes`、`save_project` | 放弃草稿或另存为新副本 |
 
@@ -154,7 +160,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 `fpwin_mcp` 或客户端启动后退出 | 重新运行安装程序，检查配置中是否指向项目自己的 `.venv`，再运行 `--doctor` |
-| 工具只有 17 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
+| 工具只有 22 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
 | 无法打开或版本不符 | 检查是否为受支持的工程、导出文件或导入包。`list_projects` 会显示扩展名匹配的候选 ZIP |
 | 压缩后超出原记录 | 保留预览差异，改用 ASC 导入或在 Pro7 内编辑。不要手动扩展二进制记录 |
 | 工程、库或差异摘要已变化 | 先保留差异，再重新打开最新文件，按最新内容重新应用并预览 |
@@ -168,6 +174,7 @@ fpwin_mcp/
 ├── server.py         # MCP 工具与会话锁
 ├── project.py        # 原生记录、对象解析、定长回写
 ├── asc.py            # ASC 语法、ZIP 成员和文本区间修改
+├── configuration.py  # 系统寄存器、连接记录、保持区与配置差异
 ├── analysis.py       # 声明摘要、地址检查、调用关系
 └── workspace.py      # 目录限制、草稿、差异、保存和复核
 tests/                # 合成数据与 stdio 集成测试

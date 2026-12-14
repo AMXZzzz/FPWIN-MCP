@@ -12,10 +12,14 @@ from subprocess import check_output
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from tests.samples import ST, archive, asc
+from tests.samples import ST, archive, asc, native
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "stage_plc_migration",
+    "set_communication_parameters",
+    "set_system_registers",
+    "set_task_order",
     "set_pou_code",
     "set_ladder_network",
     "replace_pou_text",
@@ -24,6 +28,11 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "get_plc_configuration",
+    "get_system_registers",
+    "get_communication_parameters",
+    "compare_plc_configuration",
+    "inspect_plc_migration",
     "list_projects",
     "open_project",
     "get_project_status",
@@ -100,6 +109,54 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("value + 1", diff["diff"])
             delta = await call("compare_project", other_path="different.asc", kind="FB")
             self.assertEqual(delta["differences"][0]["different"], ["source"])
+
+    async def test_configuration_and_template_roundtrip(self):
+        (self.root / "app.pro").write_bytes(native(hardware={}))
+        (self.root / "target.pro").write_bytes(
+            native(hardware={"ethernet": True, "source": "a := 5;\r\n"})
+        )
+        async with self.client(read_only=True) as call:
+            await call("open_project", path="app.pro")
+            page = await call("get_system_registers", group="COM1")
+            self.assertEqual(page["total"], 3)
+            self.assertFalse(any(x["editable"] for x in page["items"]))
+            self.assertEqual((await call("get_plc_configuration"))["editable_tasks"], [])
+            await call("get_communication_parameters", side="bad", fail=True)
+        async with self.client() as call:
+            await call("open_project", path="app.pro")
+            plan = await call("inspect_plc_migration", target_path="target.pro")
+            self.assertTrue(plan["template_plan"]["template_compatible"])
+            await call(
+                "stage_plc_migration",
+                target_path="target.pro",
+                expected_sha256=plan["template_plan"]["migration_sha256"],
+            )
+            cfg = await call("get_plc_configuration")
+            self.assertEqual(cfg["model_code"], 0x834)
+            host = await call("get_communication_parameters", side="connection", group="serial")
+            self.assertEqual(host["total"], 3)
+            changed = await call(
+                "set_communication_parameters",
+                changes={"SerialBaudRate": "19200"},
+                expected_sha256=host["config_sha256"],
+            )
+            changed = await call(
+                "set_system_registers", changes={"330": "3"}, expected_sha256=changed["config_sha256"]
+            )
+            await call(
+                "set_task_order",
+                task="Programs",
+                programs=["Next", "Main"],
+                expected_sha256=changed["config_sha256"],
+            )
+            delta = await call("compare_plc_configuration")
+            self.assertEqual(delta["counts"], {"added": 3, "changed": 3})
+            preview = await call("preview_changes")
+            result = await call("save_project", name="review", diff_sha256=preview["diff_sha256"])
+            self.assertTrue(
+                (await call("verify_saved_project", path=result["path"]))["same_configuration"]
+            )
+            self.assertEqual((await call("get_pou_code", name="Main"))["code"], "a := 1;\r\n")
 
     async def test_edit_save_verify(self):
         async with self.client() as call:

@@ -14,6 +14,7 @@ from threading import RLock
 
 from .analysis import address_issues, assert_valid_location, declaration, hash_json, inventory, validate
 from .asc import EXTENSIONS, AscProject
+from .configuration import changed_keys, config_delta, require_config, retention_changes
 from .project import MAX_DATA, TITLE, Project, check, digest, network_title, networks
 
 MAX_FILE = 128 * 1024 * 1024
@@ -73,6 +74,9 @@ def compare(left, right, kind="", shared_only=False):
         identical=len(keys) - len(changes),
         same_tasks=left.tasks == right.tasks if left.tasks and right.tasks else None,
         same_plc=left.plc == right.plc if left.plc and right.plc else None,
+        same_configuration=left.config.sha256 == right.config.sha256
+        if left.format == right.format == "pro"
+        else None,
         other_sha256=right.sha256,
     )
 
@@ -107,6 +111,7 @@ def diff_slice(text, offset, limit):
 
 def snapshot(project):
     return {
+        "configuration": project.config.stamp if project.format == "pro" else None,
         "objects": inventory(project, project.sources),
         "tasks": project.tasks,
         "plc": project.plc,
@@ -136,8 +141,10 @@ class Workspace:
 
     def _reset(self):
         self.original = self.project = self.path = None
+        self.migration_source = None
         self.changes = {}
         self.locations = {}
+        self.settings = {}
         self.libs = {}
 
     @property
@@ -147,7 +154,11 @@ class Workspace:
 
     @property
     def dirty(self):
-        return bool(self.changes or self.locations)
+        return bool(self.changes or self.locations or self.settings or self.migration_source)
+
+    @property
+    def baseline(self):
+        return self.migration_source[1] if self.migration_source else self.original
 
     @property
     def folders(self):
@@ -244,8 +255,12 @@ class Workspace:
         return self.status()
 
     def discard(self):
+        if self.migration_source:
+            self.path, self.original, self.libs = self.migration_source
+            self.migration_source = None
         self.changes.clear()
         self.locations.clear()
+        self.settings.clear()
         self.project = self.original
         return self.status()
 
@@ -270,7 +285,11 @@ class Workspace:
             libraries=self.libs,
             counts=dict(Counter(v["kind"] for v in p.entries.values())),
             networks=sum(v.get("networks", 0) for v in p.entries.values()),
-            dirty=[p.entries[k]["name"] for k in edited],
+            config_sha256=p.config.sha256 if p.format == "pro" else None,
+            dirty=[p.entries[k]["name"] for k in edited]
+            + sorted(self.settings)
+            + (["plc_template"] if self.migration_source else []),
+            migration=self.migration_info(),
         )
 
     def source(self, name):
@@ -289,10 +308,95 @@ class Workspace:
     def _writable(self):
         check(not self.read_only, "本会话只读")
 
-    def _apply(self, changes, locations):
+    def migration_info(self):
+        if not self.migration_source:
+            return None
+        return dict(
+            application_sha256=self.baseline.sha256,
+            template_sha256=self.original.sha256,
+            from_plc=self.baseline.plc,
+            to_plc=self.original.plc,
+        )
+
+    def migration_plan(self, target_path, dst):
+        src = self.current
+        a, b = require_config(src), require_config(dst)
+        target_libs = self._libraries(dst, self._resolve(target_path))
+        blockers = []
+        transfers = {}
+        if self.dirty:
+            blockers.append("先保存或撤销当前草稿")
+        if a.plc == b.plc:
+            blockers.append("目标机型与源机型相同")
+        if not a.profile or not b.profile or a.problems or b.problems or not a.rows or not b.rows:
+            blockers.append("机型或配置记录不受支持")
+        if self.libs != target_libs or not all(self.libs.values()):
+            blockers.append("配套库引用或文件摘要不一致，或库不可用")
+        if src.tasks != dst.tasks:
+            blockers.append("任务程序或执行顺序不同")
+
+        def index(p):
+            return {(i["kind"], i["name"]): i for i in p.entries.values()}
+
+        x, y = index(src), index(dst)
+        if x.keys() != y.keys() or len(x) != len(src.entries) or len(y) != len(dst.entries):
+            blockers.append("工程对象集合不一致或存在重名")
+        else:
+            for label, left in x.items():
+                right = y[label]
+                if declaration(left) != declaration(right) or any(
+                    left.get(k) != right.get(k)
+                    for k in ("library", "language", "return_type", "networks")
+                ):
+                    blockers.append("声明、语言、网络数或库归属不同 " + left["name"])
+                elif src.sources.get(left["id"]) != dst.sources.get(right["id"]):
+                    if not left["editable"] or not right["editable"]:
+                        blockers.append("包含不同的库本体 " + left["name"])
+                    else:
+                        transfers[right["id"]] = src.sources[left["id"]]
+        if not blockers:
+            try:
+                data = dst.render(transfers)
+                dst.verify(data, transfers)
+            except ValueError as exc:
+                blockers.append(str(exc))
+        token = hash_json([src.sha256, self.libs, dst.sha256, target_libs])
+        return (
+            dict(
+                blockers=blockers,
+                template_compatible=not blockers,
+                migration_sha256=token if not blockers else None,
+                program_bodies=[dst.entries[k]["name"] for k in transfers],
+            ),
+            transfers,
+            target_libs,
+        )
+
+    def stage_migration(self, target_path, expected_sha256):
+        self._writable()
+        path = self._resolve(target_path)
+        dst = self.read(path)
+        plan, transfers, libs = self.migration_plan(path, dst)
+        check(not plan["blockers"], "无法使用该模板 " + "、".join(plan["blockers"][:3]))
+        check(
+            plan["migration_sha256"] == expected_sha256, "工程或模板已变化，请重新 inspect_plc_migration"
+        )
+        self._unchanged()
+        # Build against the complete target project. Never patch either native type identifier.
+        candidate = parse(dst.render(transfers), ".pro")
+        check(candidate.config.sha256 == dst.config.sha256, "模板配置发生变化")
+        self.migration_source = (self.path, self.original, self.libs)
+        self.path, self.original, self.project, self.libs = path, dst, candidate, libs
+        self.changes = transfers
+        return self.status() | dict(saved=False)
+
+    def _apply(self, changes, locations, settings=None):
         # Reparse before committing any session state. A failed edit leaves the previous draft intact.
-        data = self.original.render(changes, locations)
-        self.original.verify(data, changes, locations)
+        if settings is None:
+            settings = self.settings
+        args = {"settings": settings} if settings else {}
+        data = self.original.render(changes, locations, **args)
+        self.original.verify(data, changes, locations, **args)
         project = parse(data, self.path.suffix.lower())
         if locations:
             overlap = [
@@ -302,7 +406,31 @@ class Workspace:
                 and (i["variable_id"] in locations or i["other"]["variable_id"] in locations)
             ]
             check(not overlap, "修改的地址与已有变量重叠")
-        self.project, self.changes, self.locations = project, changes, locations
+        self.project, self.changes, self.locations, self.settings = project, changes, locations, settings
+
+    def set_settings(self, scope, changes, expected_sha256):
+        self._writable()
+        cfg = require_config(self.current)
+        check(cfg.sha256 == expected_sha256, "配置摘要已变化，请重新读取")
+        check(scope in ("connection", "system", "task") and changes, "配置类型错误或未指定修改")
+        staged = self.settings.copy()
+        for ident, value in changes.items():
+            key = f"{scope}:{ident}"
+            cfg.validate(key, value)
+            if self.original.config.fields[key]["value"] == value:
+                staged.pop(key, None)
+            else:
+                staged[key] = value
+        self._apply(self.changes, self.locations, staged)
+        current = self.current.config
+        result = dict(saved=False, config_sha256=current.sha256, staged=sorted(staged))
+        if scope == "system":
+            result["retention_impact"] = retention_changes(self.baseline, self.current)
+        if scope == "connection":
+            result["automatic_settings"] = [
+                k for k in current.host if "Auto" in k and current.host[k][1] == "1"
+            ]
+        return result
 
     def _stage(self, item, text):
         self._writable()
@@ -383,6 +511,13 @@ class Workspace:
     def preview(self, limit=12000, offset=0):
         current = self.current
         lines = []
+        if self.migration_source:
+            a, b = self.baseline.config, self.original.config
+            lines.append(diff(a.plc + "\n", b.plc + "\n", "PLC type / Pro7 template"))
+            lines.append("保留目标模板的硬件配置、编译选项及其他原生记录，以下程序差异相对模板。\n")
+            for row in config_delta(a, b):
+                lines.append(json.dumps(row, ensure_ascii=False) + "\n")
+            lines.append("配置块变化 " + ", ".join(changed_keys(a.blocks, b.blocks)) + "\n")
         for k, new in sorted(self.changes.items()):
             label = f"{current.entries[k]['name']} (#{k})"
             lines.append(diff(self.original.sources[k], new, label))
@@ -391,27 +526,42 @@ class Workspace:
             obj = self.original.entries[k]
             v = next(v for v in obj["variables"] if v["id"] == row)
             lines.append(diff(v["address"] + "\n", loc + "\n", obj["name"] + "." + v["name"]))
+        for key, value in sorted(self.settings.items()):
+            before = self.original.config.fields[key]
+            label = f"{key} {before['group']} / {before['name']}"
+            old, new = (json.dumps(v, ensure_ascii=False) + "\n" for v in [before["value"], value])
+            lines.append(diff(old, new, label))
         text = "".join(lines)
-        token = hash_json([self.original.sha256, self.libs, current.sha256, sha(text)])
+        token = hash_json(
+            [self.original.sha256, self.libs, current.sha256, sha(text), self.migration_info()]
+        )
         return diff_slice(text, offset, limit) | dict(
             changed=self.status()["dirty"],
             diff_sha256=token,
             source_sha256=self.original.sha256,
             staged_sha256=current.sha256,
+            migration=self.migration_info(),
+            retention_impact=retention_changes(self.baseline, current)
+            if self.settings or self.migration_source
+            else [],
         )
 
     def compare(self, other_path, kind="", shared_only=False):
         return compare(self.current, self.read(other_path), kind, shared_only)
 
     def _unchanged(self):
+        if self.migration_source:
+            self._check_files(*self.migration_source)
+        self._check_files(self.path, self.original, self.libs)
+
+    def _check_files(self, path, original, libs):
         check(
-            self._resolve(self.path) == self.path
-            and digest(read_file(self.path)) == self.original.sha256,
+            self._resolve(path) == path and digest(read_file(path)) == original.sha256,
             "源文件已变化，请保留差异后重新打开",
         )
-        for ref, expected in self.libs.items():
+        for ref, expected in libs.items():
             check(
-                expected and digest(read_file(self._library(self.path, ref))) == expected,
+                expected and digest(read_file(self._library(path, ref))) == expected,
                 f"库缺失或已变化 {ref}",
             )
 
@@ -434,6 +584,7 @@ class Workspace:
         filename = name + "." + p.format
         result = dict(
             path=str(dest / filename),
+            migration=self.migration_info(),
             source_sha256=self.original.sha256,
             libraries=self.libs,
             diff_sha256=diff_sha256,
@@ -456,8 +607,9 @@ class Workspace:
             out.write_bytes(p.binary)
             reread = read_file(out)
             check(reread == p.binary, "磁盘回读不一致")
-            self.original.verify(reread, self.changes, self.locations)
-            manifest = result | {"path": filename, "manifest_version": 1, "snapshot": snapshot(p)}
+            args = {"settings": self.settings} if self.settings else {}
+            self.original.verify(reread, self.changes, self.locations, **args)
+            manifest = result | {"path": filename, "manifest_version": 2, "snapshot": snapshot(p)}
             (root / "review.json").write_text(
                 json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
             )
@@ -465,9 +617,11 @@ class Workspace:
             check(not dest.exists(), "目标已存在")
             root.rename(dest)
         self.path = dest / filename
+        self.migration_source = None
         self.original = p
         self.changes = {}
         self.locations = {}
+        self.settings = {}
         return result
 
     def verify_saved(self, filename):
@@ -477,7 +631,8 @@ class Workspace:
         check(manifest.resolve() == manifest, "复核清单路径异常")
         info = json.loads(read_file(manifest, 4 * 1024 * 1024).decode("utf-8"))
         check(
-            info.get("manifest_version") == 1 and info.get("path") == path.name, "复核清单与副本不对应"
+            info.get("manifest_version") in (1, 2) and info.get("path") == path.name,
+            "复核清单与副本不对应",
         )
         saved = info["snapshot"]
         disk = self.read(path)
@@ -498,12 +653,19 @@ class Workspace:
         ]
         same_meta = all(actual[k] == saved[k] for k in ("plc", "tasks", "version"))
         same_libs = self._libraries(disk, path) == info["libraries"]
+        previous, now = saved.get("configuration"), actual.get("configuration")
+        if info["manifest_version"] == 2 and disk.format == "pro":
+            check(isinstance(previous, dict), "缺少 PLC 配置复核信息")
+        can_check = previous is not None and now is not None
         return dict(
             same_binary=info["sha256"] == disk.sha256,
             same_objects=not delta,
             changed_objects=delta,
             same_libraries=same_libs,
             same_metadata=same_meta,
+            same_configuration=previous == now if can_check else None,
+            changed_settings=changed_keys(previous["fields"], now["fields"]) if can_check else None,
+            changed_blocks=changed_keys(previous["blocks"], now["blocks"]) if can_check else None,
             expected_sha256=info["sha256"],
             actual_sha256=disk.sha256,
         )

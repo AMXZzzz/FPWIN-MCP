@@ -120,6 +120,8 @@ class Project(ProjectView):
     format = "pro"
 
     def __init__(self, binary: bytes):
+        from .configuration import Configuration
+
         self.binary = binary
         self.sha256 = digest(binary)
         self.version = self._attribute(b"Pro!Vers:")
@@ -128,6 +130,8 @@ class Project(ProjectView):
         self.objects, self.contents, self.decls = {}, {}, {}
         self.tasks, self.libraries, self.entries, self.sources = {}, {}, {}, {}
         self.addresses = {}
+        self.sysrows = {}
+        self.task_slots = {}
         for table, rec in records(binary):
             raw = rec.data
             key = uint(raw)
@@ -137,6 +141,9 @@ class Project(ProjectView):
                 name = string(raw, 23)[0]
                 check(key not in self.objects, f"对象编号重复 {key}")
                 self.objects[key] = (name, uint(raw, 4), uint(raw, 8))
+            elif table == 4 and len(raw) >= 18 and uint(raw, 8) == 61:
+                check(key not in self.sysrows, f"系统配置行重复 {key}")
+                self.sysrows[key] = rec
             elif table == 4 and len(raw) >= 18 and uint(raw, 8) in (50, 51, 52, 53):
                 check(key not in self.decls, f"声明编号重复 {key}")
                 self.decls[key] = rec
@@ -170,6 +177,7 @@ class Project(ProjectView):
                     self._entry(key, name, typ, self.libraries.get(owner, ""))
         expected = {k for k, (_, _, t) in self.objects.items() if t in KINDS}
         check(self.entries and set(self.entries) == expected, "存在未解析或未归属的工程对象")
+        self.config = Configuration(self, root, self.sysrows)
 
     def _attribute(self, key):
         values = set(re.findall(re.escape(key) + rb"\0([^\0]{1,256})", self.binary))
@@ -185,15 +193,19 @@ class Project(ProjectView):
         for _ in range(3):
             _, pos = string(task, pos)
         programs = []
-        for row in ids(task, pos + 4):
+        slots = []
+        for i, row in enumerate(ids(task, pos + 4)):
             check(row in self.decls, f"缺少任务记录 {row}")
             rec = self.decls[row]
             check(uint(rec.data, 4) == key and uint(rec.data, 8) == 53, "任务引用不一致")
             value = string(rec.unpack(18))[0]
             if value:
                 programs.append(value)
+                slots.append((pos + 8 + 4 * i, row, value))
         if programs:
+            check(name not in self.tasks, "存在同名任务")
             self.tasks[name] = programs
+            self.task_slots[name] = (key, slots)
 
     def _variables(self, key):
         values = []
@@ -271,10 +283,12 @@ class Project(ProjectView):
         item["variables"] = self._variables(header)
         self.entries[key] = item
 
-    def render(self, changes, locations=None):
+    def render(self, changes, locations=None, settings=None):
         """Replace only stored body data in a new buffer. Keep all index offsets fixed."""
         check(not locations, "二进制工程声明只读")
         output = bytearray(self.binary)
+        if settings:
+            self.config.write(self, output, settings)
         for key, source in changes.items():
             item = self.entries[key]
             check(item["editable"], "不支持直接修改外部库或声明")
@@ -295,15 +309,16 @@ class Project(ProjectView):
             output[pos + 34 : pos + 34 + len(packed)] = packed
         return bytes(output)
 
-    def verify(self, binary, changes, locations=None):
+    def verify(self, binary, changes, locations=None, settings=None):
         check(not locations, "二进制工程声明只读")
         other = Project(binary)
+        self.config.verify(other.config, settings or {})
         check(
-            binary == self.render(changes)
+            binary == self.render(changes, settings=settings)
             and len(binary) == len(self.binary)
             and other.entries == self.entries
             and other.objects == self.objects
-            and other.tasks == self.tasks
+            and other.tasks == {k: (settings or {}).get("task:" + k, v) for k, v in self.tasks.items()}
             and other.sources == self.sources | changes
             and other.libraries == self.libraries
             and other.plc == self.plc,
