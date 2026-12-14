@@ -125,6 +125,8 @@ $python = ".\.venv\Scripts\python.exe"
 
 ## 工具索引
 
+调用成功时，服务同时返回 JSON 文本和 MCP 的 `structuredContent` 对象。自动化客户端可直接读取结构化字段，失败时应先检查 `isError`，再读取错误说明。
+
 | 分类 | 工具 | 用途 |
 | --- | --- | --- |
 | 会话 | `list_projects`、`open_project`、`get_project_status`、`close_project` | 列出候选文件、打开快照、查看状态、关闭 |

@@ -65,12 +65,14 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(init.serverInfo.name, "fpwin")
             tools = (await session.list_tools()).tools
             self.assertEqual({t.name for t in tools}, READ if read_only else READ | EDIT)
+            self.assertTrue(all(t.outputSchema and t.outputSchema["type"] == "object" for t in tools))
 
             async def call(tool, fail=False, **args):
                 result = await session.call_tool(tool, args)
                 self.assertEqual(bool(result.isError), fail, (tool, result.content[0].text[:250]))
                 if not fail:
-                    return result.structuredContent or json.loads(result.content[0].text)
+                    self.assertEqual(result.structuredContent, json.loads(result.content[0].text))
+                    return result.structuredContent
 
             yield call
 

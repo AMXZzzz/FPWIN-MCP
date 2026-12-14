@@ -53,7 +53,7 @@ def create_server(ws):
         return register
 
     @tool(read)
-    def list_projects(offset: int = 0, limit: int = 200) -> dict:
+    def list_projects(offset: int = 0, limit: int = 200) -> dict[str, object]:
         """分页列出配置根目录和副本目录内的 .pro、.asc、.zip 候选文件。"""
         files = page(ws.paths(), offset, limit)
         return {
@@ -64,17 +64,17 @@ def create_server(ws):
         }
 
     @tool(session)
-    def open_project(path: str) -> dict:
+    def open_project(path: str) -> dict[str, object]:
         """打开离线 .pro / .asc / .zip 快照，使用绝对路径或相对第一个根目录的路径。含有未保存修改时拒绝切换。"""
         return ws.load(path)
 
     @tool(read)
-    def get_project_status() -> dict:
+    def get_project_status() -> dict[str, object]:
         """查看当前路径、哈希、目标 PLC、任务顺序、外部库及暂存修改。"""
         return ws.status()
 
     @tool(read)
-    def list_objects(kind: str = "", query: str = "") -> dict:
+    def list_objects(kind: str = "", query: str = "") -> dict[str, object]:
         """列出 PRG、FB、FUN、DUT、GVL，按类型或名称筛选。editable 表示允许在副本中更改本体。"""
         items = [
             describe(x)
@@ -89,7 +89,7 @@ def create_server(ws):
     @tool(read)
     def get_variables(
         name: str = "", query: str = "", io_only: bool = False, offset: int = 0, limit: int = 100
-    ) -> dict:
+    ) -> dict[str, object]:
         """读对象声明或搜索变量、注释、IEC/FP 地址。name 留空查全工程，io_only 只保留物理 I/O。"""
         owner = [ws.current.find(name)] if name else ws.current.entries.values()
         results = []
@@ -102,7 +102,7 @@ def create_server(ws):
         return page(results, offset, limit)
 
     @tool(read)
-    def get_pou_code(name: str, start_line: int = 1, max_lines: int = 300) -> dict:
+    def get_pou_code(name: str, start_line: int = 1, max_lines: int = 300) -> dict[str, object]:
         """按名称或 #编号读 ST/LD 原文，行号从 1 开始。sha256 对应完整本体，含暂存修改。"""
         item, src = ws.source(name)
         lines = src.splitlines(keepends=True)
@@ -118,7 +118,7 @@ def create_server(ws):
         )
 
     @tool(read)
-    def search_code(query: str, name: str = "", offset: int = 0, limit: int = 60) -> dict:
+    def search_code(query: str, name: str = "", offset: int = 0, limit: int = 60) -> dict[str, object]:
         """跨程序和库按字面量查找，不区分大小写。返回行号和 LD 网络号。"""
         check(query.strip(), "关键词不能为空")
         found = []
@@ -136,7 +136,7 @@ def create_server(ws):
         return page(found, offset, limit)
 
     @tool(read)
-    def list_ladder_networks(name: str) -> dict:
+    def list_ladder_networks(name: str) -> dict[str, object]:
         """读取指定 LD 程序的全部网络标题及顺序。"""
         item, src = ws.source(name)
         check(item["language"] == "LD", "请选择 LD 程序")
@@ -145,28 +145,30 @@ def create_server(ws):
         }
 
     @tool(read)
-    def get_ladder_network(name: str, number: int) -> dict:
+    def get_ladder_network(name: str, number: int) -> dict[str, object]:
         """按从 1 开始的网络序号返回完整 NET_WORK 文本、连线和单网络 sha256。"""
         _, _, m = ws.network(name, number)
         return dict(number=number, title=network_title(m[0]), code=m[0], sha256=sha(m[0]))
 
     @tool(read)
-    def compare_project(other_path: str, kind: str = "", shared_only: bool = False) -> dict:
+    def compare_project(other_path: str, kind: str = "", shared_only: bool = False) -> dict[str, object]:
         """对比本体、声明、任务和 PLC。可按 kind 筛选或仅比较重名对象。外部库按工程缓存比较。"""
         return ws.compare(other_path, kind, shared_only)
 
     @tool(edit)
-    def set_pou_code(name: str, code: str, expected_sha256: str) -> dict:
+    def set_pou_code(name: str, code: str, expected_sha256: str) -> dict[str, object]:
         """暂存完整的可编辑 ST 本体。必须传入 get_pou_code 返回的完整本体摘要。"""
         return ws.set_st(name, code, expected_sha256)
 
     @tool(edit)
-    def set_ladder_network(name: str, number: int, code: str, expected_sha256: str) -> dict:
+    def set_ladder_network(name: str, number: int, code: str, expected_sha256: str) -> dict[str, object]:
         """替换可编辑 LD 已有的单一网络。传入完整 NET_WORK 和 get_ladder_network 返回的网络摘要。"""
         return ws.set_network(name, number, code, expected_sha256)
 
     @tool(edit)
-    def replace_pou_text(name: str, old: str, new: str, expected_sha256: str, number: int = 0) -> dict:
+    def replace_pou_text(
+        name: str, old: str, new: str, expected_sha256: str, number: int = 0
+    ) -> dict[str, object]:
         """定位唯一文本并暂存替换。ST 用本体摘要和 number=0。LD 用目标网络的编号与网络摘要。"""
         if number:
             _, _, m = ws.network(name, number)
@@ -181,22 +183,22 @@ def create_server(ws):
         return ws.set_st(name, changed, expected_sha256)
 
     @tool(read)
-    def preview_changes(limit: int = 12000, offset: int = 0) -> dict:
+    def preview_changes(limit: int = 12000, offset: int = 0) -> dict[str, object]:
         """核对暂存差异。diff_sha256 对应全部修改，保存时必须传回。"""
         return ws.preview(limit, offset)
 
     @tool(edit)
-    def discard_changes() -> dict:
+    def discard_changes() -> dict[str, object]:
         """清除本连接的未保存修改，不删除任何文件。"""
         return ws.discard()
 
     @tool(edit)
-    def save_project(name: str, diff_sha256: str) -> dict:
+    def save_project(name: str, diff_sha256: str) -> dict[str, object]:
         """在输出目录新建同名子目录和同格式副本，复读验证后切换到副本。禁止覆盖。必须在 Pro7 编译全部。"""
         return ws.save(name, diff_sha256)
 
     @tool(read)
-    def validate_project(offset: int = 0, limit: int = 100) -> dict:
+    def validate_project(offset: int = 0, limit: int = 100) -> dict[str, object]:
         """静态检查固定地址、可计算字区间、外部声明、FB 实例和 LD 引脚。结果不代表原生编译。"""
         p = ws.current
         issues = validate(p, p.sources, ws.libs)
@@ -205,7 +207,7 @@ def create_server(ws):
         )
 
     @tool(read)
-    def get_call_graph(name: str = "", offset: int = 0, limit: int = 100) -> dict:
+    def get_call_graph(name: str = "", offset: int = 0, limit: int = 100) -> dict[str, object]:
         """读取静态 FB/FUN 调用及程序可达性。name 指定对象时仅列它的调用者和直接调用。"""
         p = ws.current
         edges = calls(p, p.sources)
@@ -233,7 +235,7 @@ def create_server(ws):
     @tool(read)
     def get_object_diff(
         name: str, other_path: str = "", other_name: str = "", offset: int = 0, limit: int = 12000
-    ) -> dict:
+    ) -> dict[str, object]:
         """对比单个对象声明和正文。未传 other_path 时对比打开时的快照和当前草稿。"""
         p = ws.current
         left = ws.read(other_path) if other_path else ws.original
@@ -263,7 +265,7 @@ def create_server(ws):
     @tool(read)
     def compare_libraries(
         other_paths: list[str], kind: str = "FB", differences_only: bool = True
-    ) -> dict:
+    ) -> dict[str, object]:
         """按类型和名称比较当前工程与最多八份文件。区分缺少对象、同名不同定义。可选 FB、FUN、DUT、ALL。"""
         check(1 <= len(other_paths) <= 8, "请传 1..8 份工程")
         kind = kind.upper()
@@ -295,17 +297,19 @@ def create_server(ws):
         return dict(paths=[str(ws.path), *other_paths], counts=dict(counts), items=items)
 
     @tool(read)
-    def verify_saved_project(path: str) -> dict:
+    def verify_saved_project(path: str) -> dict[str, object]:
         """将磁盘副本与同目录 review.json 核对，区分二进制、对象、库、任务和 PLC 变化。"""
         return ws.verify_saved(path)
 
     @tool(session)
-    def close_project() -> dict:
+    def close_project() -> dict[str, object]:
         """关闭当前内存快照。存在未保存的修改时拒绝关闭。"""
         return ws.close()
 
     @tool(edit)
-    def set_variable_address(name: str, variable: str, new_address: str, expected_address: str) -> dict:
+    def set_variable_address(
+        name: str, variable: str, new_address: str, expected_address: str
+    ) -> dict[str, object]:
         """修改 ASC 或 ZIP 的 GVL 现有固定地址。name 为 GVL 名称。地址使用 IEC 格式，旧值须精确匹配。"""
         return ws.set_address(name, variable, new_address, expected_address)
 

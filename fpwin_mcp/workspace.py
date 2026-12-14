@@ -115,10 +115,12 @@ def snapshot(project):
 
 
 def diff(old, new, label):
+    lines = difflib.unified_diff(
+        old.splitlines(keepends=True), new.splitlines(keepends=True), "a/" + label, "b/" + label, n=2
+    )
+    # Do not join a removed line to the following addition when a body has no final newline.
     return "".join(
-        difflib.unified_diff(
-            old.splitlines(keepends=True), new.splitlines(keepends=True), "a/" + label, "b/" + label, n=2
-        )
+        line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines
     )
 
 

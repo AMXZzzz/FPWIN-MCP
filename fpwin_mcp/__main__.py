@@ -32,14 +32,14 @@ async def doctor(config):
         init = await client.initialize()
         tools = await client.list_tools()
         status = await client.call_tool("get_project_status", {})
-        if status.isError or init.serverInfo.name != "fpwin":
+        if status.isError or init.serverInfo.name != "fpwin" or not status.structuredContent:
             raise RuntimeError("MCP 握手或状态读取失败")
         return dict(
             server=init.serverInfo.name,
             protocol=init.protocolVersion,
             version=__version__,
             tools=[item.name for item in tools.tools],
-            status=json.loads(status.content[0].text),
+            status=status.structuredContent,
         )
 
 

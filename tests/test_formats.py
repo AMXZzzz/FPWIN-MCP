@@ -8,11 +8,17 @@ from zipfile import ZipFile
 from fpwin_mcp.analysis import address_issues, calls, validate
 from fpwin_mcp.asc import AscProject, clean
 from fpwin_mcp.project import Project, address, digest
-from fpwin_mcp.workspace import Workspace, sha
+from fpwin_mcp.workspace import Workspace, diff, sha
 from tests.samples import GLOBALS, HEADER, LD, ST, archive, asc, native
 
 
 class FormatTests(unittest.TestCase):
+    def test_diff_without_final_newline(self):
+        lines = diff("old", "new", "Main").splitlines()
+        self.assertIn("-old", lines)
+        self.assertIn("+new", lines)
+        self.assertEqual(lines.count(r"\ No newline at end of file"), 2)
+
     def test_header_and_object_boundaries(self):
         for data in (
             asc(ST.replace("END_FUNCTION_BLOCK", "")),
