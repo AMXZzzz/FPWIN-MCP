@@ -1,7 +1,9 @@
 import codecs
 import random
+import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -13,6 +15,21 @@ from tests.samples import GLOBALS, HEADER, LD, ST, archive, asc, native
 
 
 class FormatTests(unittest.TestCase):
+    def test_tight_st_can_fit_without_moving_or_resizing_the_record(self):
+        text = "".join(f"x{i} := a{i} + {i} * {i % 10};\r\n" for i in range(95))
+        p = Project(native(room=0, hardware={"source": text}))
+        original = p.contents[5]
+        edited = "(* SAMPLE *)\r\n" + text
+        encoded = edited.encode("utf-16le")
+        raw = struct.pack("<I", len(encoded) // 2) + encoded + b"\x01"
+        self.assertGreater(len(zlib.compress(raw, 9)), original.capacity - 34)
+        output = p.render({3: edited})
+        p.verify(output, {3: edited})
+        new = Project(output)
+        self.assertEqual(new.content(5), raw)
+        self.assertEqual(new.contents[5].offset, original.offset)
+        self.assertEqual(new.contents[5].capacity, original.capacity)
+
     def test_diff_without_final_newline(self):
         lines = diff("old", "new", "Main").splitlines()
         self.assertIn("-old", lines)

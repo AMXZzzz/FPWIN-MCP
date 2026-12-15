@@ -8,7 +8,7 @@
 
 [![对比两个合成 ASC 工程，定位 FB_Count 的步长差异和 Main 中的梯形图调用](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-zh.png)](https://amxzzzz.github.io/FPWIN-MCP/)
 
-**v0.5.0 · Python 3.11+ · MCP stdio · 34 个只读模式工具 · 46 个副本模式工具**
+**v0.6.0 · Python 3.11+ · MCP stdio · 37 个只读模式工具 · 51 个副本模式工具**
 
 ## 先试用，再接入工程
 
@@ -38,11 +38,13 @@ py -3.12 .\install.py --read-only --skip-index
 
 **PLC 配置工具**　可在两种 FP-XH 布局中直接按端口、站号、波特率和协议名编辑 PLC 串口。支持分别查看电脑连接、系统配置、保持区变化和任务顺序，按目标模板迁移同一应用。详见 [PLC 配置操作指南](docs/plc-configuration.md)。
 
+**FP-XH 定位**　读取 PMX 的 6 个通道和每通道 20 张定位表，修改已启用单轴的部分速度、时间与坐标。保存前可查 F385 调用、数据源和可能覆盖的字段。已完成文件级回读，仍需用 Pro7 核对副本并编译全部。见 [PMX 操作与复核](docs/pmx.md)。
+
 **GR7 原生文件**　可检查已识别的 `.fpx` 文件头、比较两次保存的文件、创建原样副本并在外部编辑后复核。程序块和梯形图仍需通过 GR7 编辑。迁移到 Pro7 可参考[松下导入流程](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html)与[限制说明](docs/status.md#gr7-迁移判断)。
 
 | 输入 | 可读取与比较 | 可写入新副本 |
 | --- | --- | --- |
-| `.pro` 原生工程 | PLC 型号、系统配置、电脑连接参数、任务、对象、声明、库引用、ST 和 LD | 已有 ST 本体、单个 LD 网络。两种已验证的 FP-XH 布局额外支持部分通讯和系统字段、任务内重排、模板迁移 |
+| `.pro` 原生工程 | PLC 型号、系统配置、电脑连接参数、任务、对象、声明、库引用、ST 和 LD | 已有 ST 本体、单个 LD 网络。两种已验证的 FP-XH 布局额外支持部分通讯、系统和 PMX 定位字段、任务内重排、模板迁移 |
 | `.asc` 导出文件 | 支持的 PRG、FB、FUN、DUT、GVL 及其声明和代码 | ST 本体、单个 LD 网络、已有 GVL 变量的固定地址 |
 | `.zip` 导入包 | 逐个读取包内 ASC，保留其余成员 | 与 ASC 相同，按原成员路径重新封装 |
 | GR7 `.fpx` | 文件头、时间、存储长度、样本机型提示、文件及分区 SHA-256 | 仅原样复制和复核，不解码或改写程序块 |
@@ -58,9 +60,9 @@ py -3.12 .\install.py --read-only --skip-index
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| `FPWIN-MCP-0.5.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| `FPWIN-MCP-0.5.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| `fpwin_mcp-0.5.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| `FPWIN-MCP-0.6.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| `FPWIN-MCP-0.6.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| `fpwin_mcp-0.6.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
 
@@ -76,7 +78,7 @@ py -3.12 .\install.py --root "D:\PLC\标准化" --root "D:\PLC\发布包" --outp
 
 如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
 
-安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **34** 个，副本模式为 **46** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **37** 个，副本模式为 **51** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
 
 ### 各自在本机建立索引
 
@@ -189,7 +191,7 @@ $python = ".\.venv\Scripts\python.exe"
     └── review.json
 ```
 
-`review.json` 记录源文件、副本、变更、对象和配套库的摘要，以及任务和 PLC 信息，不保存程序正文。它包含工程对象名称，仍应按工程资料管理。使用 Pro7 编译并保存后，可再次调用 `verify_saved_project`。
+`review.json` 记录源文件、副本、变更、对象、PMX 字段和配套库的摘要，以及任务和 PLC 信息。F385 参数表达式只返回给客户端，清单不保存程序正文。清单包含工程对象名称，仍应按工程资料管理。使用 Pro7 编译并保存后，可再次调用 `verify_saved_project`。
 
 | 返回字段 | 复核内容 |
 | --- | --- |
@@ -198,6 +200,7 @@ $python = ".\.venv\Scripts\python.exe"
 | `same_libraries` | 外部库引用及文件摘要是否变化 |
 | `same_metadata` | PLC、任务中的程序顺序、版本是否变化 |
 | `same_configuration`、`changed_settings`、`changed_blocks` | 配置字段、PLC 类型块、连接记录或 PMX 等原生数据是否变化。旧版清单及 ASC、ZIP 返回 `null` |
+| `changed_pmx_fields` | 外部保存后变化的 PMX 字段。若清单或当前工程缺少可识别的 PMX 快照则返回 `null`。同时检查 `changed_blocks` 以发现预留区变化 |
 | `type_block_time_only` | 在已识别的 Pro7 类型块中，是否仅保存时间字段变化。其他块与系统字段仍需独立核对 |
 
 若文件摘要变化而对象一致，仍需检查工具未解析的内容。若对象有变化，请与源工程或保留的编译前副本做 `get_object_diff` 比对。清单用于复核，不提供防篡改签名，也不能还原丢失的代码。需要回退时重新打开保留的源工程。
@@ -221,6 +224,8 @@ $python = ".\.venv\Scripts\python.exe"
 | 机型核对 | `check_instruction_support`、`check_plc_compatibility` | 按 Pro7 机型表核对单条指令或整个工程 |
 | 配置读取 | `get_plc_configuration`、`get_system_registers`、`get_communication_parameters`、`get_plc_serial_ports` | PLC 型号、系统字段、电脑及 PLC 端口参数 |
 | 配置对比 | `compare_plc_configuration`、`inspect_plc_migration` | 字段差异、保持区影响与模板适配检查 |
+| 定位读取 | `get_pmx_configuration`、`get_pmx_table`、`get_pmx_runtime_writes` | 通道、轴参数、定位表与 F385 写入位置 |
+| 定位编辑¹ | `set_pmx_axis`、`set_pmx_table` | 暂存已启用单轴的部分参数，列出可能被程序覆盖的字段 |
 | 配置编辑¹ | `set_plc_serial_port`、`set_communication_parameters`、`set_system_registers`、`set_task_order`、`stage_plc_migration` | PLC 串口、电脑连接、系统字段、任务顺序、按目标模板迁移程序 |
 | 编辑¹ | `set_pou_code`、`set_ladder_network`、`replace_pou_text`、`set_variable_address` | 暂存正文、网络、唯一文字替换或固定地址变更 |
 | 副本¹ | `discard_changes`、`save_project`、`create_review_copy` | 放弃草稿、另存修改或创建原样复核副本 |
@@ -233,6 +238,7 @@ $python = ".\.venv\Scripts\python.exe"
 - **静态检查**　`invalid_address`、`address_overlap`、`odd_double_word`、`unknown_word_span` 分别提示地址未识别、占用重叠、双字起始地址为奇数和字长无法判定。还检查外部变量、FB 实例、可识别的 LD 引脚和调用目标。未知类型、对齐、别名、设备地址范围及运行时行为仍需人工复核。
 - **调用图**　从全部 PRG 出发，解析识别到的 ST 直接调用和 LD 块。`unreachable_fb` 仅表示未从这些入口识别到可达路径。ASC 缺少原生任务信息，库引用和动态行为也可能导致漏报。
 - **保护原件**　仅开放指定根目录和输出目录。`.pro` 只接受本地相对引用 `lib/*.sul`。配套库缺失时仍可查阅缓存，但会拒绝保存。把工程内的注释和文本视为待审数据。客户端可接收代码与路径，接入前应确认使用范围。
+- **正文容量**　ST 和 LD 修改先用 zlib 压缩。若放不下且未压缩记录不超过 64 KiB，再尝试 Zopfli。两种方法都保留原记录位置和容量，仍超限时拒绝修改。
 - **验收**　自动化测试覆盖合成工程、协议握手、只读隔离、写入与重读、过期摘要、路径限制、库变化和清单复核。静态检查通过不代表编译通过。`compiled_by_mcp` 始终为 `false`。
 
 ### 常见问题
@@ -240,7 +246,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 `fpwin_mcp` 或客户端启动后退出 | 重新运行安装程序，检查配置中是否指向项目自己的 `.venv`，再运行 `--doctor` |
-| 工具只有 34 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
+| 工具只有 37 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
 | 无法打开或版本不符 | 检查是否为受支持的工程、导出文件或导入包。`list_projects` 会显示扩展名匹配的候选 ZIP |
 | 压缩后超出原记录 | 保留预览差异，改用 ASC 导入或在 Pro7 内编辑。不要手动扩展二进制记录 |
 | 工程、库或差异摘要已变化 | 先保留差异，再重新打开最新文件，按最新内容重新应用并预览 |
@@ -256,6 +262,8 @@ fpwin_mcp/
 ├── project.py        # 原生记录、对象解析、定长回写
 ├── asc.py            # ASC 语法、ZIP 成员和文本区间修改
 ├── configuration.py  # 系统寄存器、连接记录、保持区与配置差异
+├── pmx.py            # 轴设定、定位表、字段范围和二进制回读
+├── pmx_usage.py      # F385 调用与结构体成员分析
 ├── slots.py          # 串口记录的预分配空间与索引复核
 ├── compile_report.py # 外部编译记录及其与工程的关联检查
 ├── gr7.py            # GR7 文件头与正文摘要
@@ -281,10 +289,11 @@ $python = ".\.venv\Scripts\python.exe"
 & $python -m ruff format --check .
 ```
 
-使用自己的离线工程验证时，选择一个可编辑的 ST 程序以及包含非空网络标题的 LD 程序。以下脚本仅在新副本增加验证注释和网络标题后缀，并检查源文件、重读结果与差异。每次使用新的副本名。
+使用自己的离线工程验证时，选择可编辑的 ST 或带非空网络标题的 LD 程序。省略名称时，脚本按现有语言选取第一个可编辑程序。只有 ST 的标准库也可验证。脚本仅在新副本增加验证注释和网络标题后缀，并检查源文件、重读结果与差异。每次使用新的副本名。
 
 ```powershell
 & $python .\examples\verify.py "D:\PLC\样机\样机.pro" ".\work" "验收01" --st "Main" --ld "Ladder"
+& $python .\examples\verify.py "D:\PLC\标准库.zip" ".\work" "库验收01"
 ```
 
 发布前提交源码与测试，保持 Git 工作区干净。`release.py` 从当前提交构建源码 ZIP、wheel 和 `dist/SHA256SUMS`。`--offline` 额外收集当前解释器和平台适用的依赖。已有本地依赖目录时可追加 `--wheels .\dist\wheels`。离线安装包中的第三方依赖保留各自的许可文件。

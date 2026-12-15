@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from .analysis import footprints, hash_json
-from .project import check, digest, string, uint
+from .pmx import Pmx, require_pmx
+from .project import check, digest, pack_record, string, uint
 from .slots import RowSpace
 
 # Only these two 7.7.4.0 profiles have been exercised against actual project records.
@@ -216,22 +217,6 @@ def connection_fields(raw):
     return text, found
 
 
-def tight_pack(data):
-    # Some Pro7 connection records have no slack. A smaller, standard zlib stream can still fit.
-    from zopfli.zlib import compress
-
-    return compress(data, numiterations=15)
-
-
-def pack_record(raw, available):
-    packed = zlib.compress(raw, 9)
-    if len(packed) > available and len(raw) <= 65536:
-        alt = tight_pack(bytes(raw))
-        if len(alt) < len(packed):
-            packed = alt
-    return packed
-
-
 def rewrite(buffer, record, raw, label, *, row=False, storage=None):
     prefix = 18 if row else 16
     available = record.capacity - 18 - prefix
@@ -359,6 +344,20 @@ class Configuration:
             )
         for name, programs in p.tasks.items():
             self.add("task", name, "programs", name, programs, None)
+        self.pmx = self.pmx_issue = None
+        candidates = [
+            int(k)
+            for k, block in self.blocks.items()
+            if block["kind"] == 25 and "pmx" in block["name"].casefold()
+        ]
+        if candidates:
+            try:
+                check(self.profile and len(candidates) == 1, "不支持的 PMX 机型或存在多个 PMX 块")
+                key = candidates[0]
+                self.pmx = Pmx(key, p.content(key), p.contents[key])
+            except ValueError as exc:
+                self.pmx_issue = str(exc)
+        # The block hash already covers every PMX byte. Preserve existing manifest digests.
         self.stamp = self.snapshot()
         self.sha256 = hash_json(self.stamp)
 
@@ -394,6 +393,8 @@ class Configuration:
             plc=self.plc,
             model_code=self.model_code,
             known_layout=self.profile,
+            pmx=self.pmx.info() if self.pmx else None,
+            pmx_issue=self.pmx_issue,
             config_sha256=self.sha256,
             system_fields=len(self.rows),
             connection_fields=len(self.host),
@@ -403,6 +404,11 @@ class Configuration:
             tasks=self.task_order,
             direct_model_change=False,
         )
+
+    def field(self, key):
+        if key.startswith("pmx:"):
+            return require_pmx(self).field(key[4:])
+        return self.fields[key]
 
     def public(self, key, read_only=False):
         item = self.fields[key]
@@ -517,6 +523,9 @@ class Configuration:
         return result
 
     def validate(self, key, value):
+        if key.startswith("pmx:"):
+            check(not self.problems, "PLC 配置存在问题，PMX 只读")
+            return require_pmx(self).validate(key[4:], value)
         check(key in self.fields, "未找到配置字段 " + key)
         item = self.public(key)
         check(item["editable"], "该配置字段只读或布局不受支持 " + key)
@@ -540,10 +549,14 @@ class Configuration:
 
     def write(self, p, buffer, updates):
         host_edits = []
+        pmx_edits = {}
         mirror = None
         storage = None
         for key, value in sorted(updates.items()):
             self.validate(key, value)
+            if key.startswith("pmx:"):
+                pmx_edits[key[4:]] = value
+                continue
             item = self.fields[key]
             ident = item["id"]
             if item["scope"] == "system":
@@ -574,6 +587,8 @@ class Configuration:
                 for (pos, _, _), program in zip(slots, value, strict=True):
                     struct.pack_into("<I", raw, pos, refs[program])
                 rewrite(buffer, p.contents[task], raw, key)
+        if pmx_edits:
+            rewrite(buffer, p.contents[self.pmx.key], self.pmx.patch(pmx_edits), "PMX")
         if host_edits:
             text = self.text
             for start, end, value in sorted(host_edits, reverse=True):
@@ -592,6 +607,12 @@ class Configuration:
             "PLC 配置结构回读不一致",
         )
         allowed = set()
+        pmx_edits = {k[4:]: v for k, v in updates.items() if k.startswith("pmx:")}
+        if pmx_edits:
+            expected = require_pmx(self).patch(pmx_edits)
+            actual = require_pmx(other)
+            check(actual.key == self.pmx.key and actual.raw == expected, "PMX 配置或预留区回读不一致")
+            allowed.add(str(self.pmx.key))
         mirrors = self.mirrors.copy()
         for key, item in self.fields.items():
             expected = item
@@ -661,6 +682,8 @@ def config_delta(a, b):
                 after_decoded=b.public(key).get("decoded") if y and visible else None,
             )
         )
+    if a.pmx and b.pmx:
+        changes.extend(a.pmx.delta(b.pmx))
     return changes
 
 

@@ -12,11 +12,13 @@ from subprocess import check_output
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from tests.samples import ST, archive, asc, gr7, native
+from tests.samples import ST, archive, asc, gr7, native, positioning
 from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "set_pmx_axis",
+    "set_pmx_table",
     "create_review_copy",
     "set_plc_serial_port",
     "stage_plc_migration",
@@ -31,6 +33,9 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "get_pmx_configuration",
+    "get_pmx_table",
+    "get_pmx_runtime_writes",
     "get_compile_report",
     "inspect_gr7_project",
     "get_plc_serial_ports",
@@ -159,6 +164,71 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             await call("create_review_copy", name="工位", expected_sha256=current["sha256"], fail=True)
             await call("open_project", path="main.asc")
             await call("compare_libraries", other_paths=[a.name], fail=True)
+
+    async def test_pmx_stdio(self):
+        src = self.root / "app.pro"
+        src.write_bytes(
+            native(
+                hardware={
+                    "pmx": positioning(),
+                    "pmx_room": 140,
+                    "source": "F385_Positioning_WriteData(1, foo, 2, 2, 16);\r\n",
+                }
+            )
+        )
+        async with self.client(True) as call:
+            await call("open_project", path=src.name)
+            pmx = await call("get_pmx_configuration")
+            self.assertFalse(any(ch["editable"] for ch in pmx["channels"]))
+            self.assertFalse((await call("get_pmx_table", channel=1))["editable"])
+            await call("open_project", path="main.asc")
+            await call("get_pmx_configuration", fail=True)
+            self.assertEqual((await call("get_pmx_runtime_writes"))["total"], 0)
+        async with self.client() as call:
+            await call("open_project", path=src.name)
+            cfg = await call("get_pmx_configuration", channel=1)
+            self.assertEqual(cfg["channels"][0]["settings"]["jog_speed"], 1001)
+            self.assertEqual(cfg["schema"]["jog_speed"]["maximum"], 100000)
+            self.assertEqual((await call("get_pmx_runtime_writes"))["areas"], {"AXIS_SETTING": 1})
+            table = await call("get_pmx_table", channel=5)
+            self.assertEqual(len(table["tables"]), 20)
+            self.assertEqual(table["tables"][19]["word_offset"], 190)
+            token = cfg["config_sha256"]
+            for bad in [True, "42", 1.5, 0, 100001]:
+                await call(
+                    "set_pmx_axis",
+                    channel=1,
+                    changes={"jog_speed": bad},
+                    expected_sha256=token,
+                    fail=True,
+                )
+            await call(
+                "set_pmx_axis", channel=1, changes={"movement": 42}, expected_sha256=token, fail=True
+            )
+            await call("get_pmx_table", channel=0, table=21, fail=True)
+            await call("get_pmx_configuration", channel=-1, fail=True)
+            a = await call(
+                "set_pmx_axis", channel=1, changes={"jog_speed": 72000}, expected_sha256=token
+            )
+            self.assertEqual(a["pmx_runtime"]["total"], 1)
+            self.assertEqual(a["settings"]["jog_speed"], 72000)
+            b = await call(
+                "set_pmx_table",
+                channel=5,
+                table=20,
+                changes={"movement": -93200},
+                expected_sha256=a["config_sha256"],
+            )
+            self.assertEqual(b["settings"]["movement"], -93200)
+            delta = await call("compare_plc_configuration")
+            self.assertEqual(delta["total"], 2)
+            prev = await call("preview_changes")
+            result = await call("save_project", name="review", diff_sha256=prev["diff_sha256"])
+            self.assertEqual(result["pmx_runtime"]["total"], 1)
+            self.assertFalse(result["compiled_by_mcp"])
+            self.assertEqual(
+                (await call("verify_saved_project", path=result["path"]))["changed_pmx_fields"], []
+            )
 
     async def test_serial_ports_stdio(self):
         (self.root / "app.pro").write_bytes(native(hardware={"full_serial": True}))

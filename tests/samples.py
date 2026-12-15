@@ -3,7 +3,7 @@
 import codecs
 import io
 import zlib
-from struct import pack
+from struct import pack, pack_into
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -94,6 +94,39 @@ def archive(parts=None):
     return output.getvalue()
 
 
+def positioning(mask=0x3F):
+    """Artificial FP-XH block with nonzero sentinels in every reserved range."""
+    data = bytearray(b"\xa5" * 3486)
+    pack_into("<IHHHI7H", data, 0, 0xFFFFFFFF, 16, 3, 1, 30, mask, 1, 2, 3, 4, 5, 6)
+    pack_into("<HI", data, 74, 2, 200)
+    pack_into("<HI", data, 480, 3, 1500)
+    for ch in range(6):
+        pack_into(
+            "<HIHHHHIIHiHHIIHH",
+            data,
+            80 + 60 * ch,
+            ch,
+            100,
+            1,
+            0,
+            100,
+            100,
+            1000,
+            100,
+            1,
+            -ch,
+            0,
+            0,
+            1000 + ch,
+            1000,
+            100,
+            100,
+        )
+        for i in range(20):
+            pack_into("<HHHHIiH", data, 486 + 500 * ch + 20 * i, 1, 0, 100, 100, 1000 + ch, -i, 0)
+    return bytes(data)
+
+
 def native(lib=None, room=200, hardware=None):
     def string(s):
         raw = s.encode("utf-16le")
@@ -154,7 +187,7 @@ def native(lib=None, room=200, hardware=None):
                 obj(21, 20, 100, ""),
                 obj(22, 20, 73, ""),
                 obj(23, 20, 25, "PMX"),
-                content(23, hardware.get("pmx", b"mock-position-block")),
+                content(23, hardware.get("pmx", b"mock-position-block"), hardware.get("pmx_room", 0)),
             ]
         )
 

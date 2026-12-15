@@ -24,6 +24,18 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def pack_record(raw, available):
+    """Keep the current slot. Try a smaller zlib stream for a tight record."""
+    packed = zlib.compress(raw, 9)
+    if len(packed) > available and len(raw) <= 65536:
+        from zopfli.zlib import compress
+
+        compact = compress(bytes(raw), numiterations=15)
+        if len(compact) < len(packed):
+            return compact
+    return packed
+
+
 def uint(data, pos=0):
     check(0 <= pos <= len(data) - 4, "记录缺少数值字段")
     return struct.unpack_from("<I", data, pos)[0]
@@ -297,8 +309,8 @@ class Project(ProjectView):
             if item["language"] == "ST":
                 raw = struct.pack("<I", len(raw) // 2) + raw + block.unpack(16)[-1:]
             check(len(raw) <= MAX_DATA, "正文过大")
-            packed = zlib.compress(raw, 9)
             room = block.capacity - 34
+            packed = pack_record(raw, room)
             check(
                 len(packed) <= room,
                 f"{item['name']} 压缩后需 {len(packed)} 字节，原记录仅容纳 {room} 字节。请使用 Pro7 对象导入。",

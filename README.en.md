@@ -6,7 +6,7 @@
 
 [![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
 
-**v0.5.0 · Python 3.11+ · MCP stdio · 34 tools in read-only mode · 46 in copy mode**
+**v0.6.0 · Python 3.11+ · MCP stdio · 37 tools in read-only mode · 51 in copy mode**
 
 ## Demo
 
@@ -84,7 +84,13 @@ For write access install with `--root "D:\PLC\Projects" --output "D:\PLC\Review"
 
 Use `inspect_gr7_project` for a standalone check. The decoder recognizes the 448-byte layout seen in GR7 2.21. A matching sample name is a hint. For a review, call `open_project`, pass its `sha256` to `create_review_copy` as `expected_sha256`, edit only the copy in GR7, then call `verify_saved_project` using the returned path. Both `same_header` and `same_payload` compare bytes. The server cannot determine program equivalence.
 
-For supported FP-XH projects, call `get_plc_serial_ports` to check COM0 through COM3. Use `set_plc_serial_port` with `{"port":"COM1","station":2,"baud_rate":9600,"protocol":"Modbus RTU","expected_sha256":"<config_sha256>"}` and review the draft before saving. The workstation connection is separate. Protocol writes cover MEWTOCOL-COM and Modbus RTU. Internal PMX positioning parameters remain read-only. Model migration requires a matching target template created in Pro7.
+For supported FP-XH projects, call `get_plc_serial_ports` to check COM0 through COM3. Use `set_plc_serial_port` with `{"port":"COM1","station":2,"baud_rate":9600,"protocol":"Modbus RTU","expected_sha256":"<config_sha256>"}` and review the draft before saving. The workstation connection is separate. Protocol writes cover MEWTOCOL-COM and Modbus RTU. Model migration requires a matching target template created in Pro7.
+
+### FP-XH positioning
+
+Use `get_pmx_configuration` for channels 0–5 and `get_pmx_table` for tables 1–20. Run `get_pmx_runtime_writes` to locate F385 calls in ST or LD. Where declarations and offsets match, the report maps source members to PMX fields. Dynamic values and execution conditions still need review.
+
+On enabled, independent axes, `set_pmx_axis` and `set_pmx_table` accept integer changes to selected speeds, times and positions. Use the latest `config_sha256` as `expected_sha256`. Check `pmx_runtime` in the preview before saving. File-level verification covers four Pro7 7.7.4.0 projects. Inspect the saved copy in Configurator PMX and run a full build in Pro7 before use. See the [PMX guide](docs/pmx.md).
 
 [Tool reference in Chinese](README.md#工具索引) · [Configuration details](docs/plc-configuration.md) · [Development and tests](CONTRIBUTING.md)
 

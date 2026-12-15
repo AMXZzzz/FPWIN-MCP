@@ -1,4 +1,4 @@
-"""Run a real stdio client against one offline ST + LD project, without overwriting it."""
+"""Run a real stdio client against an offline ST or LD project, without overwriting it."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ async def verify(project, output, label, st, ld):
         print(status["plc"], status["counts"], status["networks"], "LD networks")
         assert status["sha256"] == sha256(original).hexdigest()
         assert (await call("get_project_status"))["project"] == str(project)
-        assert len(tools) == 46
+        assert len(tools) == 51
         if status["format"] == "pro":
             config = await call("get_plc_configuration")
             assert config["config_sha256"] == status["config_sha256"]
@@ -63,47 +63,64 @@ async def verify(project, output, label, st, ld):
                 connection["total"],
                 "PC fields",
             )
+            if config["pmx"]:
+                pmx = await call("get_pmx_configuration")
+                assert pmx["config_sha256"] == status["config_sha256"]
+                for axis in pmx["channels"]:
+                    tables = await call("get_pmx_table", channel=axis["channel"])
+                    assert len(tables["tables"]) == pmx["tables_per_channel"]
+                print("PMX", len(pmx["channels"]), "channels,", pmx["tables_per_channel"], "tables each")
+        print("F385 call sites", (await call("get_pmx_runtime_writes"))["total"])
         assert not (await call("validate_project"))["compiled"]
-        assert (await call("get_call_graph"))["programs"] == status["counts"]["PRG"]
+        assert (await call("get_call_graph"))["programs"] == status["counts"].get("PRG", 0)
         assert not (await call("compare_libraries", other_paths=[str(project)]))["items"]
         items = (await call("list_objects"))["items"]
         print("I/O", (await call("get_variables", io_only=True))["total"])
         assert not (await call("compare_project", other_path=str(project)))["differences"]
         programs = [i for i in items if i["editable"]]
-        st = st or next(i["name"] for i in programs if i["language"] == "ST")
-        ld = ld or next(i["name"] for i in programs if i["language"] == "LD")
-        body = await call("get_pou_code", name=st, max_lines=5000)
-        assert body["next_line"] is None
-        edited = "(* MCP_ST_01 离线副本验证 *)\r\n" + body["code"]
-        await call("set_pou_code", name=st, code=edited, expected_sha256=body["sha256"])
-        await call("set_pou_code", fail=True, name=st, code=edited, expected_sha256=body["sha256"])
-        await call("open_project", fail=True, path=str(project))
-        await call("discard_changes")
-        assert (await call("get_pou_code", name=st))["sha256"] == body["sha256"]
-        await call("set_pou_code", name=st, code=edited, expected_sha256=body["sha256"])
-        for entry in items:
-            if entry["library"] and entry.get("language") == "ST":
-                lib = await call("get_pou_code", name=entry["name"])
-                error = await call(
-                    "set_pou_code",
-                    fail=True,
-                    name=entry["name"],
-                    code=edited,
-                    expected_sha256=lib["sha256"],
-                )
-                assert "只读" in error
-                break
-        nets = (await call("list_ladder_networks", name=ld))["items"]
-        n = next(t["number"] for t in nets if t["title"])
-        net = await call("get_ladder_network", name=ld, number=n)
-        title = net["title"]
-        title_line = next(line for line in net["code"].splitlines() if "NETWORK_TITLE" in line)
-        renamed = title_line.replace(title, title + " MCP_LD_01", 1)
-        args = dict(name=ld, number=n, expected_sha256=net["sha256"])
-        await call("set_ladder_network", fail=True, code="BAD", **args)
-        await call("set_ladder_network", code=net["code"], **args)
-        await call("replace_pou_text", old=title_line, new=renamed, **args)
-        assert (await call("search_code", query="MCP_LD_01"))["items"][0]["network"] == n
+        st = st or next((i["name"] for i in programs if i.get("language") == "ST"), None)
+        ld = ld or next((i["name"] for i in programs if i.get("language") == "LD"), None)
+        if not (st or ld):
+            raise ValueError("需要至少一个可编辑的 ST 或 LD 程序")
+        print("Selected", dict(ST=st, LD=ld))
+        if st:
+            body = await call("get_pou_code", name=st, max_lines=5000)
+            assert body["next_line"] is None
+            edited = (
+                "(* MCP_ST_01 离线副本验证 *)"
+                + ("\r\n" if "\r\n" in body["code"] else "\n")
+                + body["code"]
+            )
+            await call("set_pou_code", name=st, code=edited, expected_sha256=body["sha256"])
+            await call("set_pou_code", fail=True, name=st, code=edited, expected_sha256=body["sha256"])
+            await call("open_project", fail=True, path=str(project))
+            await call("discard_changes")
+            assert (await call("get_pou_code", name=st))["sha256"] == body["sha256"]
+            await call("set_pou_code", name=st, code=edited, expected_sha256=body["sha256"])
+            for entry in items:
+                if entry["library"] and entry.get("language") == "ST":
+                    lib = await call("get_pou_code", name=entry["name"])
+                    error = await call(
+                        "set_pou_code",
+                        fail=True,
+                        name=entry["name"],
+                        code=edited,
+                        expected_sha256=lib["sha256"],
+                    )
+                    assert "只读" in error
+                    break
+        if ld:
+            nets = (await call("list_ladder_networks", name=ld))["items"]
+            n = next(t["number"] for t in nets if t["title"])
+            net = await call("get_ladder_network", name=ld, number=n)
+            title = net["title"]
+            title_line = next(line for line in net["code"].splitlines() if "NETWORK_TITLE" in line)
+            renamed = title_line.replace(title, title + " MCP_LD_01", 1)
+            args = dict(name=ld, number=n, expected_sha256=net["sha256"])
+            await call("set_ladder_network", fail=True, code="BAD", **args)
+            await call("set_ladder_network", code=net["code"], **args)
+            await call("replace_pou_text", old=title_line, new=renamed, **args)
+            assert (await call("search_code", query="MCP_LD_01"))["items"][0]["network"] == n
         preview = await call("preview_changes")
         print(preview["diff"][:950])
         assert not preview["truncated"]
@@ -120,11 +137,16 @@ async def verify(project, output, label, st, ld):
                 "same_configuration"
             ]
         await call("open_project", path=saved["path"])
-        assert (await call("get_pou_code", name=st, max_lines=5000))["code"] == edited
-        assert (await call("get_ladder_network", name=ld, number=n))["title"] == title + " MCP_LD_01"
+        if st:
+            assert (await call("get_pou_code", name=st, max_lines=5000))["code"] == edited
+            assert (
+                "MCP_ST_01" in (await call("get_object_diff", name=st, other_path=str(project)))["diff"]
+            )
+        if ld:
+            assert (await call("get_ladder_network", name=ld, number=n))["title"] == title + " MCP_LD_01"
         delta = (await call("compare_project", other_path=str(project)))["differences"]
-        assert len(delta) == 2 and all(x["different"] == ["source"] for x in delta)
-        assert "MCP_ST_01" in (await call("get_object_diff", name=st, other_path=str(project)))["diff"]
+        assert {x["name"] for x in delta} == {x for x in (st, ld) if x}
+        assert all(x["different"] == ["source"] for x in delta)
         assert (await call("close_project"))["project"] is None
         print("PASS", json.dumps(saved, ensure_ascii=False))
 

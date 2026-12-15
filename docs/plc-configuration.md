@@ -1,6 +1,6 @@
 # PLC 配置操作指南
 
-适用于 FPWIN-MCP 0.5.0 和 FPWIN Pro 7.7.4.0 的离线 `.pro` 工程。首次使用建议先用 `--read-only` 检查文件。`.asc` 和导入 ZIP 缺少完整的原生硬件配置，配置工具会拒绝这些输入。
+适用于 FPWIN-MCP 0.6.0 和 FPWIN Pro 7.7.4.0 的离线 `.pro` 工程。首次使用建议先用 `--read-only` 检查文件。`.asc` 和导入 ZIP 缺少完整的原生硬件配置，配置工具会拒绝这些输入。
 
 本机已建 Pro7 索引时，用 `get_system_register(field_id="330")` 将工程字段与检索结果一起查阅。用 `check_plc_compatibility(plc="FP-XH C60ET")` 检查程序中的引用和地址变动。详见[知识库指南](offline-manual.md)。
 
@@ -12,6 +12,7 @@
 | 更改 PLC 侧串口速率、站号或通信协议 | `get_plc_serial_ports` | `set_plc_serial_port` |
 | 检查 PLC 端口的原始字段、IP 或用户连接 | `get_communication_parameters(side="system")` | `set_system_registers` |
 | 查看保持区、扫描时间、高速计数、脉冲输出等已保存的字段 | `get_system_registers` | 只写返回 `editable=true` 的字段 |
+| 核对 PMX 与 F385 写入，调整单轴定位初值 | `get_pmx_configuration`、`get_pmx_table`、`get_pmx_runtime_writes` | `set_pmx_axis`、`set_pmx_table` |
 | 调整任务内已有程序的调用顺序 | `get_plc_configuration` | `set_task_order` |
 | 将同一应用适配到另一机型 | `inspect_plc_migration` | `stage_plc_migration` |
 
@@ -26,7 +27,7 @@
 | `FP-XH 32k C30T/P,C40T,C60T/P` | 2102 |
 | `FP-XH 32k C40ET,C60ET` | 2100 |
 
-`get_plc_configuration` 返回 `known_layout`、`problems`、`config_sha256`、任务、保持区和原生记录摘要。遇到未核实的型号或异常布局时不开放配置编辑。`blocks` 中 PMX、EtherNet/IP 专有数据仅做摘要比较，尚未解析它们的内部参数。
+`get_plc_configuration` 返回 `known_layout`、`problems`、`config_sha256`、任务、保持区和原生记录摘要。遇到未核实的型号或异常布局时不开放配置编辑。已识别的定位块会返回 `pmx` 摘要。若 `pmx_issue` 有值，请查阅 [PMX 操作与复核](pmx.md)。EtherNet/IP 专有数据仅做摘要比较。
 
 ## 读取与修改
 
@@ -34,7 +35,7 @@
 
 1. 用 `open_project` 打开离线工程。用 `get_plc_configuration` 确认型号、任务、保持区和待查问题。
 2. 调用下列读取工具查看目标项目中实际存在的字段。读取参数可按 `offset` 和 `next_offset` 分页。`group` 按前缀筛选。
-3. 只传要修改的字段。`changes` 的键取返回的 `id`，键和值都用字符串。同一调用中的字段一起暂存，任一项失败时保留原草稿。
+3. 只传要修改的字段。连接参数和系统寄存器的 `changes` 用字符串 ID 和字符串值。PMX 使用字段名和整数值。同一调用中的字段一起暂存，任一项失败时保留原草稿。
 4. 每次写入使用最新的 `config_sha256`。后续以返回的新值继续，不要将程序正文摘要、工程文件摘要或差异摘要混用。
 
 ### 电脑端串口

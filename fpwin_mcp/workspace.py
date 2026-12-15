@@ -24,6 +24,7 @@ from .configuration import (
 )
 from .gr7 import LIMIT as GR7_LIMIT
 from .gr7 import Gr7File
+from .pmx_usage import runtime_impact
 from .project import MAX_DATA, TITLE, Project, check, digest, network_title, networks
 
 MAX_FILE = 128 * 1024 * 1024
@@ -125,6 +126,7 @@ def snapshot(project):
     return {
         "configuration": project.config.stamp if project.format == "pro" else None,
         "type_record": project.config.type_record if project.format == "pro" else None,
+        "pmx": project.config.pmx.snapshot() if project.format == "pro" and project.config.pmx else None,
         "objects": inventory(project, project.sources),
         "tasks": project.tasks,
         "plc": project.plc,
@@ -437,18 +439,22 @@ class Workspace:
         self._writable()
         cfg = require_config(self.current)
         check(cfg.sha256 == expected_sha256, "配置摘要已变化，请重新读取")
-        check(scope in ("connection", "system", "task") and changes, "配置类型错误或未指定修改")
+        check(scope in ("connection", "system", "task", "pmx") and changes, "配置类型错误或未指定修改")
         staged = self.settings.copy()
         for ident, value in changes.items():
             key = f"{scope}:{ident}"
             cfg.validate(key, value)
-            if self.original.config.fields[key]["value"] == value:
+            if self.original.config.field(key)["value"] == value:
                 staged.pop(key, None)
             else:
                 staged[key] = value
+        # These edits leave the program text intact. Analyze before committing the new draft.
+        impact = runtime_impact(self.current, staged) if scope == "pmx" else None
         self._apply(self.changes, self.locations, staged)
         current = self.current.config
         result = dict(saved=False, config_sha256=current.sha256, staged=sorted(staged))
+        if scope == "pmx":
+            result["pmx_runtime"] = impact
         if scope == "system":
             result["retention_impact"] = retention_changes(self.baseline, self.current)
         if scope == "connection":
@@ -536,7 +542,7 @@ class Workspace:
     def _moved_rows(self):
         moves = []
         for key in sorted(self.settings):
-            field = self.original.config.fields[key]
+            field = self.original.config.field(key)
             if field["scope"] != "system":
                 continue
             row_id = field["row_id"]
@@ -567,12 +573,14 @@ class Workspace:
             v = next(v for v in obj["variables"] if v["id"] == row)
             lines.append(diff(v["address"] + "\n", loc + "\n", obj["name"] + "." + v["name"]))
         for key, value in sorted(self.settings.items()):
-            before = self.original.config.fields[key]
+            before = self.original.config.field(key)
             label = f"{key} {before['group']} / {before['name']}"
-            field = self.original.config.public(key)
+            if before.get("unit"):
+                label += f" ({before['unit']})"
+            field = self.original.config.public(key) if before["scope"] != "pmx" else before
             if field.get("value_map"):
                 label += f" ({field['decoded']} -> {field['value_map'][value]})"
-            flags = current.config.fields[key].get("flags")
+            flags = current.config.field(key).get("flags")
             if before.get("flags") != flags:
                 label += f" flags {before['flags']} -> {flags}"
             old, new = (json.dumps(v, ensure_ascii=False) + "\n" for v in [before["value"], value])
@@ -583,6 +591,7 @@ class Workspace:
         )
         return diff_slice(text, offset, limit) | dict(
             changed=self.status()["dirty"],
+            pmx_runtime=runtime_impact(current, self.settings),
             moved_system_rows=self._moved_rows(),
             diff_sha256=token,
             source_sha256=self.original.sha256,
@@ -695,8 +704,9 @@ class Workspace:
     def save(self, name, diff_sha256):
         self._writable()
         p = self.current
+        preview = self.preview() if self.dirty else None
         check(
-            self.dirty and self.preview()["diff_sha256"] == diff_sha256,
+            preview and preview["diff_sha256"] == diff_sha256,
             "缺少变更或差异已变化，请 preview_changes",
         )
         result = self._publish(
@@ -721,7 +731,8 @@ class Workspace:
         self.changes = {}
         self.locations = {}
         self.settings = {}
-        return result
+        # Return program expressions to this client only. Keep them out of review.json.
+        return result | dict(pmx_runtime=preview["pmx_runtime"])
 
     def verify_saved(self, filename):
         path = self._resolve(filename)
@@ -781,6 +792,9 @@ class Workspace:
             if can_check
             else None,
             changed_settings=changed_keys(previous["fields"], now["fields"]) if can_check else None,
+            changed_pmx_fields=changed_keys(saved["pmx"], actual["pmx"])
+            if saved.get("pmx") is not None and actual.get("pmx") is not None
+            else None,
             changed_blocks=changed_keys(previous["blocks"], now["blocks"]) if can_check else None,
             expected_sha256=info["sha256"],
             actual_sha256=disk.sha256,
