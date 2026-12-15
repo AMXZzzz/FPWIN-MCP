@@ -14,6 +14,7 @@ from threading import RLock
 
 from .analysis import address_issues, assert_valid_location, declaration, hash_json, inventory, validate
 from .asc import EXTENSIONS, AscProject
+from .compile_report import summarize
 from .configuration import (
     changed_keys,
     config_delta,
@@ -613,6 +614,23 @@ class Workspace:
                 expected and digest(read_file(self._library(path, ref))) == expected,
                 f"库缺失或已变化 {ref}",
             )
+
+    def compile_report(self, filename):
+        p = self.current
+        check(p.format == "pro" and not self.dirty, "请先打开已保存、无草稿的 .pro 工程")
+        check(
+            re.fullmatch(r"[\w -]{1,96}\.(?:txt|log)", filename, re.I)
+            and not DEVICE.fullmatch(filename),
+            "请指定工程同目录内的 .txt 或 .log 文件名",
+        )
+        path = self.path.with_name(filename)
+        check(path.resolve() == path, "编译记录路径异常")
+        self._check_files(self.path, p, {})
+        check(path.is_file(), "未找到工程同目录的编译记录")
+        before = path.stat().st_mtime_ns
+        data = read_file(path, 4 * 1024 * 1024)
+        check(before == path.stat().st_mtime_ns, "编译记录已变化，请重新读取")
+        return summarize(data, p, before < self.path.stat().st_mtime_ns) | {"filename": filename}
 
     def review_copy(self, name, expected_sha256):
         self._writable()

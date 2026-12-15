@@ -12,6 +12,7 @@ from mcp.types import ToolAnnotations
 
 from .analysis import calls, declaration, inventory, validate
 from .compatibility import check_project
+from .compile_report import DEFAULT_LOG
 from .configuration import (
     changed_keys,
     config_delta,
@@ -206,6 +207,11 @@ def create_server(ws, manual_index=None):
     def save_project(name: str, diff_sha256: str) -> dict[str, object]:
         """在输出目录新建同名子目录和同格式副本，复读验证后切换到副本。禁止覆盖。必须在 Pro7 编译全部。"""
         return ws.save(name, diff_sha256)
+
+    @tool(read)
+    def get_compile_report(filename: str = DEFAULT_LOG) -> dict[str, object]:
+        """仅读取已保存 .pro 同目录的 Pro7 编译文本，汇总步数、错误、警告、时间和程序名差异。不会启动编译，不能证明当前工程通过。"""
+        return ws.compile_report(filename)
 
     @tool(read)
     def validate_project(offset: int = 0, limit: int = 100) -> dict[str, object]:

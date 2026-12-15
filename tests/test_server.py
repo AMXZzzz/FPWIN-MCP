@@ -31,6 +31,7 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "get_compile_report",
     "inspect_gr7_project",
     "get_plc_serial_ports",
     "get_manual_status",
@@ -108,6 +109,24 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             await call("open_project", path="main.asc")
             self.assertEqual((await call("list_projects"))["total"], 3)
         self.assertFalse((self.root / "missing.sqlite3").exists())
+
+    async def test_compile_log_has_no_implicit_build(self):
+        (self.root / "app.pro").write_bytes(native(hardware={}))
+        (self.root / "FPWIN_Pro7_编译记录.txt").write_text(
+            "<项目>\n<Main: 本体>\n<ROM_Download 程序代码 (1234 步)>\n0 错误\n0 警告\n", encoding="utf-8"
+        )
+        async with self.client(True) as call:
+            await call("open_project", path="app.pro")
+            info = await call("get_compile_report")
+            self.assertEqual(info["steps"], 1234)
+            self.assertEqual(info["matched_bodies"], 1)
+            self.assertFalse(info["compiled_by_mcp"])
+            self.assertFalse(info["project_match_proven"])
+            self.assertFalse((await call("validate_project"))["compiled"])
+            await call("get_compile_report", filename="../outside.txt", fail=True)
+            await call("get_compile_report", filename="main.asc", fail=True)
+            await call("open_project", path="main.asc")
+            await call("get_compile_report", fail=True)
 
     async def test_gr7_inspection_and_copies(self):
         a = self.root / "工位.FPX"

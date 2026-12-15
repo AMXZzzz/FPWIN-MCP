@@ -8,7 +8,7 @@
 
 [![对比两个合成 ASC 工程，定位 FB_Count 的步长差异和 Main 中的梯形图调用](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-zh.png)](https://amxzzzz.github.io/FPWIN-MCP/)
 
-**v0.5.0 · Python 3.11+ · MCP stdio · 33 个只读模式工具 · 45 个副本模式工具**
+**v0.5.0 · Python 3.11+ · MCP stdio · 34 个只读模式工具 · 46 个副本模式工具**
 
 ## 先试用，再接入工程
 
@@ -76,7 +76,7 @@ py -3.12 .\install.py --root "D:\PLC\标准化" --root "D:\PLC\发布包" --outp
 
 如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
 
-安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **33** 个，副本模式为 **45** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **34** 个，副本模式为 **46** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
 
 ### 各自在本机建立索引
 
@@ -122,6 +122,12 @@ $python = ".\.venv\Scripts\python.exe"
 | `get_instruction` | `{"name":"F385","plc":"FP-XH C60T"}` | 核对同一编号的多个候选名称 |
 | `get_system_variable` | `{"name":"sys_bIsFirstScan","plc":"FP7 CPS31E"}` | 查询目标机型的地址 |
 | `check_plc_compatibility` | `{"plc":"FP-XH C60ET","issues_only":true}` | 在 `open_project` 之后筛选需核对的引用 |
+
+### 读取 Pro7 编译记录
+
+打开已保存、无草稿的 `.pro`。在工程同目录保存一份 Pro7 编译输出，默认文件名为 `FPWIN_Pro7_编译记录.txt`。调用 `get_compile_report`，默认参数为 `{}`。也可指定 `{"filename":"compile.log"}`。文件需包含一次编译从项目标题到错误数、警告数的完整文本，最大 4 MiB。
+
+工具返回 `errors`、`warnings`、`steps`，并统计日志中出现的程序本体名称与当前工程匹配的数量。日志较旧、出现陌生名称、缺少程序代码统计等情况会使 `has_review_flags` 为真。没有警告标记也不能证明当前副本已编译。文本未绑定工程哈希，`project_match_proven` 和 `compiled_by_mcp` 始终为 `false`。
 
 ### 复核 GR7 原生工程
 
@@ -208,7 +214,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 程序 | `get_pou_code`、`search_code` | 分页读取 ST/LD，按字面量查找行和网络 |
 | 梯形图 | `list_ladder_networks`、`get_ladder_network` | 读取标题、网络文本及网络摘要 |
 | 比较 | `compare_project`、`compare_libraries`、`get_object_diff` | 整机差异、多库定义比较、单对象差异 |
-| 检查 | `validate_project`、`get_call_graph` | 地址、声明、实例、引脚及静态调用关系 |
+| 检查 | `validate_project`、`get_call_graph`、`get_compile_report` | 检查地址、声明、引脚及静态调用关系，读取已有 Pro7 编译记录 |
 | 复核 | `preview_changes`、`verify_saved_project` | 查看草稿差异、复核已保存副本 |
 | 本机手册 | `get_manual_status`、`search_manual`、`get_manual_topic` | 索引状态、中英文检索、Pro7 章节和 GR7 PDF 页 |
 | 机型与资料 | `list_plc_types`、`get_instruction`、`get_system_variable`、`get_system_register` | 子型号、指令、系统变量及配置字段说明 |
@@ -234,7 +240,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 `fpwin_mcp` 或客户端启动后退出 | 重新运行安装程序，检查配置中是否指向项目自己的 `.venv`，再运行 `--doctor` |
-| 工具只有 33 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
+| 工具只有 34 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
 | 无法打开或版本不符 | 检查是否为受支持的工程、导出文件或导入包。`list_projects` 会显示扩展名匹配的候选 ZIP |
 | 压缩后超出原记录 | 保留预览差异，改用 ASC 导入或在 Pro7 内编辑。不要手动扩展二进制记录 |
 | 工程、库或差异摘要已变化 | 先保留差异，再重新打开最新文件，按最新内容重新应用并预览 |
@@ -251,6 +257,7 @@ fpwin_mcp/
 ├── asc.py            # ASC 语法、ZIP 成员和文本区间修改
 ├── configuration.py  # 系统寄存器、连接记录、保持区与配置差异
 ├── slots.py          # 串口记录的预分配空间与索引复核
+├── compile_report.py # 外部编译记录及其与工程的关联检查
 ├── gr7.py            # GR7 文件头与正文摘要
 ├── manual_index.py   # 本机 Pro7 HTML 和 GR7 PDF 建库
 ├── manual.py         # 全文检索、型号与适用条件

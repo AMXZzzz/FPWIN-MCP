@@ -6,7 +6,7 @@
 
 [![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
 
-**v0.5.0 · Python 3.11+ · MCP stdio · 33 tools in read-only mode · 45 in copy mode**
+**v0.5.0 · Python 3.11+ · MCP stdio · 34 tools in read-only mode · 46 in copy mode**
 
 ## Demo
 
@@ -58,6 +58,8 @@ Each stdio process has its own project snapshot. The service opens local files a
 | GR7 `.fpx` | Inspect native headers, timestamps and lengths. Compare header and payload hashes separately | Exact review copies only. Program blocks, ladder networks and configuration remain opaque |
 
 Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html) into its GR/GR7 editor. Read the [conversion restrictions](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html) before migrating.
+
+For an existing Pro7 build log, open the saved `.pro` with no pending edits and call `get_compile_report` with `{"filename":"compile.log"}`. Save one complete compile pane transcript in the project folder. The tool reports errors, warnings, steps and possible version mismatches. A log alone cannot establish which binary was compiled.
 
 ## Manuals
 
