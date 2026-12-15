@@ -8,14 +8,34 @@ import struct
 import zlib
 from collections import Counter
 from dataclasses import dataclass
+from functools import cached_property
 
 from .analysis import footprints, hash_json
 from .project import check, digest, string, uint
+from .slots import RowSpace
 
 # Only these two 7.7.4.0 profiles have been exercised against actual project records.
 PROFILES = {"FP-XH 32k C30T/P,C40T,C60T/P": 0x836, "FP-XH 32k C40ET,C60ET": 0x834}
 MIRRORS = {106: ("WR", 82, 597, 511), 107: ("DT", 118, 539, 32764)}
-STATIONS = {521, 330, 350, 603}
+# Pro7 7.7.4.0 FP-XH project field IDs, not numbers printed in the register editor.
+# COM4's protocol is fixed in the shared COM3/COM4 editor.
+PORT_FIELDS = {
+    "COM0": {"station": 521, "protocol": 522, "baud_rate": 532},
+    "COM1": {"station": 330, "protocol": 331, "baud_rate": 338},
+    "COM2": {"station": 350, "protocol": 351, "baud_rate": 359},
+    "COM3": {"station": 603, "protocol": 604, "baud_rate": 611},
+}
+STATIONS = {fields["station"] for fields in PORT_FIELDS.values()}
+PLC_BAUD = (230400, 115200, 57600, 38400, 19200, 9600, 4800, 2400)
+PROTOCOLS = ("MEWTOCOL-COM", "general_purpose", "PLC_link", "Modbus RTU")
+PORT_ENUMS = {}
+for _port, _fields in PORT_FIELDS.items():
+    _modes = (
+        PROTOCOLS if _port in {"COM0", "COM1"} else ("MEWTOCOL-COM", "general_purpose", "Modbus RTU")
+    )
+    PORT_ENUMS[_fields["protocol"]] = {f"#{i}": v for i, v in enumerate(_modes)}
+    PORT_ENUMS[_fields["baud_rate"]] = {f"#{i}": v for i, v in enumerate(PLC_BAUD)}
+SERIAL_WRITES = STATIONS | PORT_ENUMS.keys()
 SERIAL = {
     "COM0": {521, 522, 523, 524, 525, 528, 529, 530, 531, 532, 598, 599},
     "COM1": {*range(330, 341), 535},
@@ -86,11 +106,9 @@ def system_rule(code):
         return "netmask"
     if code in (1096, 1112) or 1592 <= code <= 1600 or 1624 <= code <= 1632:
         return (0, 65535)
-    # The unit of the following values is the Pro7 selection index. Do not guess protocol names.
-    if code == 331:
-        return ("#0", "#3")
-    if code == 351:
-        return ("#0", "#2")
+    if code in PORT_ENUMS:
+        # General-purpose communication and PLC link need additional buffer/link settings.
+        return tuple(k for k, v in PORT_ENUMS[code].items() if v not in ("general_purpose", "PLC_link"))
     return None
 
 
@@ -152,13 +170,19 @@ class Row:
         )
         return cls(key, name, value, uint(raw, j), uint(raw, j + 8), raw, i + 4, j)
 
+    def flags_for(self, value):
+        # Pro7 set bit 3 on every observed baud-rate and protocol edit, even back to the default.
+        return 8 if self.code in PORT_ENUMS and value != self.value else self.flags
+
     def patch(self, value):
         encoded = value.encode("utf-16le")
         return (
             self.raw[: self.start]
             + struct.pack("<I", len(encoded) // 2)
             + encoded
-            + self.raw[self.end :]
+            + self.raw[self.end : -6]
+            + struct.pack("<I", self.flags_for(value))
+            + self.raw[-2:]
         )
 
 
@@ -199,14 +223,30 @@ def tight_pack(data):
     return compress(data, numiterations=15)
 
 
-def rewrite(buffer, record, raw, label, *, row=False):
-    prefix = 18 if row else 16
+def pack_record(raw, available):
     packed = zlib.compress(raw, 9)
-    available = record.capacity - 18 - prefix
     if len(packed) > available and len(raw) <= 65536:
         alt = tight_pack(bytes(raw))
         if len(alt) < len(packed):
             packed = alt
+    return packed
+
+
+def rewrite(buffer, record, raw, label, *, row=False, storage=None):
+    prefix = 18 if row else 16
+    available = record.capacity - 18 - prefix
+    if storage is not None:
+        packed = zlib.compress(raw)
+        if len(packed) > available:
+            space, free = storage
+            moved = space.move(buffer, uint(record.data), len(packed) + 36, free)
+            if moved is not None:
+                record = moved
+                available = record.capacity - 36
+            else:
+                packed = pack_record(raw, available)
+    else:
+        packed = pack_record(raw, available)
     check(
         len(packed) <= available,
         f"{label} 压缩后需 {len(packed)} 字节，记录仅容纳 {available} 字节，请在 Pro7 内修改",
@@ -221,7 +261,7 @@ def rewrite(buffer, record, raw, label, *, row=False):
 
 
 class Configuration:
-    """Parsed configuration plus original record identities used only for in-place-sized copies."""
+    """Preserve record identities and file length when editing a project copy."""
 
     def __init__(self, p, root, sysrows):
         self.plc = p.plc
@@ -236,6 +276,10 @@ class Configuration:
         self.model_code = None
         self.profile = False
         self.record_sizes = {}
+        self._serial_fit = {}
+        self._binary = p.binary
+        self._sysrows = sysrows
+        self.type_record = None
         self.task_order = p.tasks
         parents = {k for k, (_, owner, kind) in p.objects.items() if owner == root and kind == 2}
         for k, (name, owner, kind) in p.objects.items():
@@ -263,6 +307,12 @@ class Configuration:
                     self.memory_key = k
                     self.model_code = uint(raw, 362)
                     self.profile = len(raw) == 726 and PROFILES.get(p.plc) == self.model_code
+                    if self.profile and raw[716:718] == b";\x00" and raw[722:] == bytes(4):
+                        self.type_record = dict(
+                            key=str(k),
+                            time_word=uint(raw, 718),
+                            other_bytes_sha256=digest(raw[:718] + raw[722:]),
+                        )
                     self.mirrors = {
                         code: uint(raw, offset) for code, (_, offset, _, _) in MIRRORS.items()
                     }
@@ -286,6 +336,10 @@ class Configuration:
                 elif self.profile and size_key in self.rows and self.rows[size_key].value == "#1":
                     rule = (0, maximum)
             if not self.profile or row.flags not in (0, 8):
+                rule = None
+            if code in PORT_ENUMS and row.value not in PORT_ENUMS[code]:
+                rule = None
+            if code in SERIAL_WRITES and len(row.raw) > 256:
                 rule = None
             self.add(
                 "system",
@@ -353,9 +407,13 @@ class Configuration:
     def public(self, key, read_only=False):
         item = self.fields[key]
         budget = {}
+        if self.profile and item["scope"] == "system" and not item["sensitive"]:
+            enum = PORT_ENUMS.get(int(item["id"]))
+            if enum:
+                budget.update(decoded=enum.get(item["value"]), value_map=enum.copy())
         if key in self.record_sizes:
             used, capacity = self.record_sizes[key]
-            budget = dict(
+            budget.update(
                 compressed_bytes=used,
                 capacity_bytes=capacity,
                 shared_record=item["scope"] == "connection",
@@ -368,6 +426,95 @@ class Configuration:
             editable=can_write and not self.problems and not read_only,
             **budget,
         )
+
+    @cached_property
+    def space(self):
+        return RowSpace(self._binary, self._sysrows)
+
+    def _fits(self, code, value):
+        key = (code, value)
+        if key not in self._serial_fit:
+            _, capacity = self.record_sizes[f"system:{code}"]
+            row = self.rows[code]
+            raw = row.patch(value)
+            needed = len(zlib.compress(raw))
+            self._serial_fit[key] = (
+                value == row.value
+                or needed <= capacity
+                or self.space.candidate(row.key, needed + 36, self.space.free) is not None
+                or len(pack_record(raw, capacity)) <= capacity
+            )
+        return self._serial_fit[key]
+
+    def serial_ports(self, read_only=False):
+        """Decode device-side values only for the two measured FP-XH profiles."""
+        check(self.profile, "仅已核对的 FP-XH 配置支持串口解释，请用 get_system_registers 读取原始值")
+        ports = {}
+        for port, fields in PORT_FIELDS.items():
+            detail = {}
+            for name, code in fields.items():
+                key = f"system:{code}"
+                if key not in self.fields:
+                    continue
+                row = self.public(key, read_only)
+                raw = row["value"]
+                value = row.get("decoded")
+                limits = {}
+                if code in STATIONS:
+                    if raw and re.fullmatch(r"[1-9][0-9]?", raw):
+                        value = int(raw)
+                    ranges = []
+                    if row["editable"]:
+                        for n in range(1, 100):
+                            if not self._fits(code, str(n)):
+                                continue
+                            if ranges and ranges[-1][1] == n - 1:
+                                ranges[-1][1] = n
+                            else:
+                                ranges.append([n, n])
+                    limits = dict(minimum=1, maximum=99, writable_ranges=ranges)
+                else:
+                    limits["choices"] = [
+                        row["value_map"][s]
+                        for s in (row["rule"] or {}).get("choices", [])
+                        if self._fits(code, s)
+                    ]
+                detail[name] = dict(
+                    id=code,
+                    raw=raw,
+                    value=value,
+                    editable=row["editable"],
+                    capacity_bytes=row["capacity_bytes"],
+                    **limits,
+                )
+            if detail:
+                ports[port] = detail
+        return dict(
+            plc=self.plc,
+            config_sha256=self.sha256,
+            ports=ports,
+            problems=self.problems,
+            note="PLC 侧离线配置。COM3 对应 COM3/COM4 页面，COM4 通信模式固定。实际生效取决于 CPU 和通信插件。",
+        )
+
+    def serial_changes(self, port, *, station=None, baud_rate=None, protocol=None):
+        fields = PORT_FIELDS.get(port)
+        check(self.profile and fields, "仅支持已核对的 FP-XH COM0..COM3")
+        result = {}
+        for name, value in (("station", station), ("baud_rate", baud_rate), ("protocol", protocol)):
+            if value is None:
+                continue
+            code = fields[name]
+            if code in STATIONS:
+                check(type(value) is int, "站号应为整数")
+                raw = str(value)
+            else:
+                raw = next((k for k, v in PORT_ENUMS[code].items() if v == value), None)
+                check(raw is not None, f"{port} 不支持该 {name}，请查 get_plc_serial_ports")
+            self.validate(f"system:{code}", raw)
+            result[str(code)] = raw
+        check(result, "请指定 station、baud_rate、protocol 中至少一项")
+        return result
 
     def validate(self, key, value):
         check(key in self.fields, "未找到配置字段 " + key)
@@ -394,6 +541,7 @@ class Configuration:
     def write(self, p, buffer, updates):
         host_edits = []
         mirror = None
+        storage = None
         for key, value in sorted(updates.items()):
             self.validate(key, value)
             item = self.fields[key]
@@ -401,7 +549,16 @@ class Configuration:
             if item["scope"] == "system":
                 code = int(ident)
                 row = self.rows[code]
-                rewrite(buffer, p.sysrows[row.key], row.patch(value), key, row=True)
+                if code in SERIAL_WRITES and storage is None:
+                    storage = (self.space, self.space.free.copy())
+                rewrite(
+                    buffer,
+                    p.sysrows[row.key],
+                    row.patch(value),
+                    key,
+                    row=True,
+                    storage=storage if code in SERIAL_WRITES else None,
+                )
                 if code in MIRRORS:
                     if mirror is None:
                         mirror = bytearray(p.content(self.memory_key))
@@ -429,6 +586,7 @@ class Configuration:
         check(
             self.plc == other.plc
             and self.model_code == other.model_code
+            and self._sysrows.keys() == other._sysrows.keys()
             and self.fields.keys() == other.fields.keys()
             and self.problems == other.problems,
             "PLC 配置结构回读不一致",
@@ -439,12 +597,23 @@ class Configuration:
             expected = item
             if key in updates:
                 expected = item | dict(value=updates[key])
+                if item["scope"] == "system":
+                    expected["flags"] = self.rows[int(item["id"])].flags_for(updates[key])
                 if item["scope"] == "connection":
                     allowed.add(str(self.connection_key))
                 if item["scope"] == "system" and int(item["id"]) in MIRRORS:
                     allowed.add(str(self.memory_key))
                     mirrors[int(item["id"])] = int(updates[key])
             check(expected == other.fields[key], f"{key} 配置回读不一致")
+        if any(self._sysrows[k].offset != other._sysrows[k].offset for k in self._sysrows):
+            check(self.space.free and other.space.free, "系统记录迁移后索引无效")
+
+            def slots(cfg):
+                return sorted(
+                    cfg.space.free + [(4, r.capacity, r.offset) for r in cfg._sysrows.values()]
+                )
+
+            check(slots(self) == slots(other), "系统记录迁移更改了存储边界")
         check(
             mirrors == other.mirrors
             and self.blocks.keys() == other.blocks.keys()
@@ -456,6 +625,17 @@ class Configuration:
 def require_config(p):
     check(p.format == "pro", "当前格式没有原生 PLC 配置，请打开 .pro")
     return p.config
+
+
+def only_type_time_changed(before, after):
+    """Supplement the strict comparison. Do not discard the type record's raw hash."""
+    return bool(
+        before
+        and after
+        and before["key"] == after["key"]
+        and before["time_word"] != after["time_word"]
+        and before["other_bytes_sha256"] == after["other_bytes_sha256"]
+    )
 
 
 def config_delta(a, b):
@@ -477,6 +657,8 @@ def config_delta(a, b):
                 after=y["value"] if y and visible else None,
                 before_flags=x.get("flags") if x else None,
                 after_flags=y.get("flags") if y else None,
+                before_decoded=a.public(key).get("decoded") if x and visible else None,
+                after_decoded=b.public(key).get("decoded") if y and visible else None,
             )
         )
     return changes

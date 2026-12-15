@@ -284,7 +284,7 @@ class Project(ProjectView):
         self.entries[key] = item
 
     def render(self, changes, locations=None, settings=None):
-        """Replace only stored body data in a new buffer. Keep all index offsets fixed."""
+        """Build a copy. Program bodies stay in place, serial rows may reuse indexed free slots."""
         check(not locations, "二进制工程声明只读")
         output = bytearray(self.binary)
         if settings:

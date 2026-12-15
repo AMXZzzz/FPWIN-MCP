@@ -6,7 +6,7 @@
 
 [![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
 
-**v0.4.1 · Python 3.11+ · MCP stdio · 31 tools in read-only mode · 41 in copy mode**
+**v0.5.0 · Python 3.11+ · MCP stdio · 33 tools in read-only mode · 45 in copy mode**
 
 ## Demo
 
@@ -55,7 +55,7 @@ Each stdio process has its own project snapshot. The service opens local files a
 | FPWIN Pro 7 `.pro` | Verified 7.7.4.0 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | Existing ST bodies, individual LD networks and selected settings on two verified FP-XH layouts |
 | `.asc` and ZIP exports | PRG, FB, FUN, DUT and GVL, declarations and code | Existing ST bodies, LD networks and supported fixed GVL addresses |
 | `lib/*.sul` | Inspect cached definitions and compare file digests | Companion files are copied unchanged |
-| GR7 `.fpx` | Search the GR7 guides and Pro7 import documentation | Native project parsing, conversion and editing are unavailable |
+| GR7 `.fpx` | Inspect native headers, timestamps and lengths. Compare header and payload hashes separately | Exact review copies only. Program blocks, ladder networks and configuration remain opaque |
 
 Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html) into its GR/GR7 editor. Read the [conversion restrictions](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html) before migrating.
 
@@ -80,7 +80,9 @@ The reference Pro7 7.7.4.0 help installation contains 1,188 instructions, 2,180 
 
 For write access install with `--root "D:\PLC\Projects" --output "D:\PLC\Review"` and reload the new client settings. Read the current object and digest, stage the change, inspect `preview_changes`, call `save_project` with its `diff_sha256`, then use `verify_saved_project`. Keep the original and perform a full build in Pro7 before deployment. The server cannot compile, download to a controller or drive outputs.
 
-Hardware writes are restricted to known fields in two FP-XH layouts. Changing the workstation baud rate does not set the PLC baud rate. PLC-side baud rate codes and internal PMX positioning parameters remain read-only. Model migration requires a matching target template created in Pro7.
+Use `inspect_gr7_project` for a standalone check. The decoder recognizes the 448-byte layout seen in GR7 2.21. A matching sample name is a hint. For a review, call `open_project`, pass its `sha256` to `create_review_copy` as `expected_sha256`, edit only the copy in GR7, then call `verify_saved_project` using the returned path. Both `same_header` and `same_payload` compare bytes. The server cannot determine program equivalence.
+
+For supported FP-XH projects, call `get_plc_serial_ports` to check COM0 through COM3. Use `set_plc_serial_port` with `{"port":"COM1","station":2,"baud_rate":9600,"protocol":"Modbus RTU","expected_sha256":"<config_sha256>"}` and review the draft before saving. The workstation connection is separate. Protocol writes cover MEWTOCOL-COM and Modbus RTU. Internal PMX positioning parameters remain read-only. Model migration requires a matching target template created in Pro7.
 
 [Tool reference in Chinese](README.md#工具索引) · [Configuration details](docs/plc-configuration.md) · [Development and tests](CONTRIBUTING.md)
 

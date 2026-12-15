@@ -14,10 +14,19 @@ from threading import RLock
 
 from .analysis import address_issues, assert_valid_location, declaration, hash_json, inventory, validate
 from .asc import EXTENSIONS, AscProject
-from .configuration import changed_keys, config_delta, require_config, retention_changes
+from .configuration import (
+    changed_keys,
+    config_delta,
+    only_type_time_changed,
+    require_config,
+    retention_changes,
+)
+from .gr7 import LIMIT as GR7_LIMIT
+from .gr7 import Gr7File
 from .project import MAX_DATA, TITLE, Project, check, digest, network_title, networks
 
 MAX_FILE = 128 * 1024 * 1024
+PROJECTS = EXTENSIONS | {".fpx"}
 DEVICE = re.compile(r"(?i)^(CON|PRN|AUX|NUL|(?:COM|LPT)[0-9¹²³])(?:\..*)?$")
 
 
@@ -110,8 +119,11 @@ def diff_slice(text, offset, limit):
 
 
 def snapshot(project):
+    if isinstance(project, Gr7File):
+        return project.header
     return {
         "configuration": project.config.stamp if project.format == "pro" else None,
+        "type_record": project.config.type_record if project.format == "pro" else None,
         "objects": inventory(project, project.sources),
         "tasks": project.tasks,
         "plc": project.plc,
@@ -148,9 +160,15 @@ class Workspace:
         self.libs = {}
 
     @property
-    def current(self):
+    def opened(self):
         check(self.project is not None, "请先 open_project")
         return self.project
+
+    @property
+    def current(self):
+        project = self.opened
+        check(not isinstance(project, Gr7File), GR7_LIMIT)
+        return project
 
     @property
     def dirty(self):
@@ -167,11 +185,6 @@ class Workspace:
     def _resolve(self, filename):
         fn = str(filename)
         p = Path(fn)
-        check(
-            p.suffix.casefold() != ".fpx",
-            "GR7 .fpx 尚不支持原生读写。Pro7 可通过 项目 > 新建 > 从文件 导入到 GR/GR7 编辑器。"
-            "先用 search_manual 查询 GR7，核对 t-0000036458 中的转换限制。",
-        )
         win = PureWindowsPath(fn)
         check(
             fn
@@ -183,8 +196,8 @@ class Workspace:
                 if s != win.anchor
             )
             and not (win.drive and not win.root)
-            and p.suffix.lower() in EXTENSIONS,
-            "仅接受本地 .pro / .asc / .zip 文件",
+            and p.suffix.lower() in PROJECTS,
+            "仅接受本地 .pro / .asc / .zip / .fpx 文件",
         )
         if not p.is_absolute():
             p = self.roots[0] / p
@@ -209,7 +222,7 @@ class Workspace:
                 )
                 for filename in sorted(files):
                     file = Path(current) / filename
-                    if file.suffix.lower() in EXTENSIONS and not file.is_symlink():
+                    if file.suffix.lower() in PROJECTS and not file.is_symlink():
                         results.add(str(file))
         return sorted(results)
 
@@ -238,9 +251,12 @@ class Workspace:
                 result[ref] = None
         return result
 
-    def read(self, filename):
+    def read(self, filename, *, gr7=False):
         path = self._resolve(filename)
+        check((path.suffix.lower() == ".fpx") == gr7, "需要 GR7 .fpx 文件" if gr7 else GR7_LIMIT)
         try:
+            if gr7:
+                return Gr7File(read_file(path))
             return parse(read_file(path), path.suffix.lower())
         except PermissionError as exc:
             raise ValueError("工程被占用或不可读，请使用关闭的工程副本") from exc
@@ -248,8 +264,9 @@ class Workspace:
     def load(self, filename):
         check(not self.dirty, "存在未保存修改，请先 save_project 或 discard_changes")
         path = self._resolve(filename)
-        project = self.read(path)
-        libs = self._libraries(project, path)
+        gr7 = path.suffix.lower() == ".fpx"
+        project = self.read(path, gr7=gr7)
+        libs = {} if gr7 else self._libraries(project, path)
         self.original = self.project = project
         self.path, self.libs = path, libs
         return self.status()
@@ -277,6 +294,8 @@ class Workspace:
         )
         if self.project is None:
             return info | {"project": None}
+        if isinstance(self.project, Gr7File):
+            return info | self.project.public() | dict(project=str(self.path), dirty=[])
         p = self.current
         edited = list(dict.fromkeys([*self.changes, *(p.addresses[r][-1] for r in self.locations)]))
         return info | dict(
@@ -513,6 +532,21 @@ class Workspace:
         self._apply(self.changes, locations)
         return dict(name=name, variable=variable, address=new_address, saved=False)
 
+    def _moved_rows(self):
+        moves = []
+        for key in sorted(self.settings):
+            field = self.original.config.fields[key]
+            if field["scope"] != "system":
+                continue
+            row_id = field["row_id"]
+            before = self.original.sysrows[row_id]
+            after = self.current.sysrows[row_id]
+            if before.offset != after.offset:
+                moves.append(
+                    dict(key=key, row_id=row_id, from_bytes=before.capacity, to_bytes=after.capacity)
+                )
+        return moves
+
     def preview(self, limit=12000, offset=0):
         current = self.current
         lines = []
@@ -534,6 +568,12 @@ class Workspace:
         for key, value in sorted(self.settings.items()):
             before = self.original.config.fields[key]
             label = f"{key} {before['group']} / {before['name']}"
+            field = self.original.config.public(key)
+            if field.get("value_map"):
+                label += f" ({field['decoded']} -> {field['value_map'][value]})"
+            flags = current.config.fields[key].get("flags")
+            if before.get("flags") != flags:
+                label += f" flags {before['flags']} -> {flags}"
             old, new = (json.dumps(v, ensure_ascii=False) + "\n" for v in [before["value"], value])
             lines.append(diff(old, new, label))
         text = "".join(lines)
@@ -542,6 +582,7 @@ class Workspace:
         )
         return diff_slice(text, offset, limit) | dict(
             changed=self.status()["dirty"],
+            moved_system_rows=self._moved_rows(),
             diff_sha256=token,
             source_sha256=self.original.sha256,
             staged_sha256=current.sha256,
@@ -552,6 +593,9 @@ class Workspace:
         )
 
     def compare(self, other_path, kind="", shared_only=False):
+        if isinstance(self.opened, Gr7File):
+            check(not kind and not shared_only, GR7_LIMIT)
+            return self.opened.compare(self.read(other_path, gr7=True))
         return compare(self.current, self.read(other_path), kind, shared_only)
 
     def _unchanged(self):
@@ -570,16 +614,29 @@ class Workspace:
                 f"库缺失或已变化 {ref}",
             )
 
-    def save(self, name, diff_sha256):
+    def review_copy(self, name, expected_sha256):
         self._writable()
-        p = self.current
+        p = self.opened
+        check(not self.dirty, "有暂存修改，请先保存或撤销")
+        check(expected_sha256 == p.sha256, "工程摘要不匹配，请重新 open_project")
+        return self._publish(
+            name,
+            p,
+            dict(
+                operation="review_copy",
+                changed=[],
+                compiled_by_mcp=False,
+                source_sha256=p.sha256,
+                sha256=p.sha256,
+                libraries=self.libs,
+            ),
+        )
+
+    def _publish(self, name, p, result):
+        self._writable()
         check(
             re.fullmatch(r"[\w-]{1,64}", name) and not DEVICE.fullmatch(name),
             "副本名仅允许 1 至 64 个汉字、字母、数字、下划线或短横线，无扩展名",
-        )
-        check(
-            self.dirty and self.preview()["diff_sha256"] == diff_sha256,
-            "缺少变更或差异已变化，请 preview_changes",
         )
         self._unchanged()
         check(self.output.resolve() == self.output, "输出目录已变化")
@@ -587,18 +644,7 @@ class Workspace:
         dest = self.output / name
         check(not dest.exists() and not dest.is_symlink(), "副本目录已存在，请换名")
         filename = name + "." + p.format
-        result = dict(
-            path=str(dest / filename),
-            migration=self.migration_info(),
-            source_sha256=self.original.sha256,
-            libraries=self.libs,
-            diff_sha256=diff_sha256,
-            changed=self.status()["dirty"],
-            requires_full_compile=True,
-            compiled_by_mcp=False,
-            sha256=p.sha256,
-            issues=dict(Counter(d["code"] for d in validate(p, p.sources, self.libs))),
-        )
+        result = result | dict(path=str(dest / filename))
         with tempfile.TemporaryDirectory(prefix=".staging-", dir=self.output) as tmp:
             root = Path(tmp)
             for ref, expected in self.libs.items():
@@ -612,16 +658,46 @@ class Workspace:
             out.write_bytes(p.binary)
             reread = read_file(out)
             check(reread == p.binary, "磁盘回读不一致")
-            args = {"settings": self.settings} if self.settings else {}
-            self.original.verify(reread, self.changes, self.locations, **args)
-            manifest = result | {"path": filename, "manifest_version": 2, "snapshot": snapshot(p)}
+            if self.dirty:
+                args = {"settings": self.settings} if self.settings else {}
+                self.original.verify(reread, self.changes, self.locations, **args)
+            manifest = result | {
+                "path": filename,
+                "manifest_version": 3 if isinstance(p, Gr7File) else 2,
+                "snapshot": snapshot(p),
+            }
             (root / "review.json").write_text(
                 json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             self._unchanged()
             check(not dest.exists(), "目标已存在")
             root.rename(dest)
-        self.path = dest / filename
+        return result
+
+    def save(self, name, diff_sha256):
+        self._writable()
+        p = self.current
+        check(
+            self.dirty and self.preview()["diff_sha256"] == diff_sha256,
+            "缺少变更或差异已变化，请 preview_changes",
+        )
+        result = self._publish(
+            name,
+            p,
+            dict(
+                migration=self.migration_info(),
+                source_sha256=self.original.sha256,
+                libraries=self.libs,
+                diff_sha256=diff_sha256,
+                changed=self.status()["dirty"],
+                requires_full_compile=True,
+                moved_system_rows=self._moved_rows(),
+                compiled_by_mcp=False,
+                sha256=p.sha256,
+                issues=dict(Counter(d["code"] for d in validate(p, p.sources, self.libs))),
+            ),
+        )
+        self.path = Path(result["path"])
         self.migration_source = None
         self.original = p
         self.changes = {}
@@ -635,13 +711,25 @@ class Workspace:
         manifest = path.with_name("review.json")
         check(manifest.resolve() == manifest, "复核清单路径异常")
         info = json.loads(read_file(manifest, 4 * 1024 * 1024).decode("utf-8"))
+        gr7 = path.suffix.lower() == ".fpx"
         check(
-            info.get("manifest_version") in (1, 2) and info.get("path") == path.name,
+            info.get("manifest_version") in ((3,) if gr7 else (1, 2)) and info.get("path") == path.name,
             "复核清单与副本不对应",
         )
         saved = info["snapshot"]
-        disk = self.read(path)
+        disk = self.read(path, gr7=gr7)
         actual = snapshot(disk)
+        if gr7:
+            return dict(
+                scope="header_and_hashes",
+                same_binary=info["sha256"] == disk.sha256,
+                same_header=saved["header_sha256"] == actual["header_sha256"],
+                same_payload=saved["payload_sha256"] == actual["payload_sha256"],
+                same_program=None,
+                expected_sha256=info["sha256"],
+                actual_sha256=disk.sha256,
+                note=GR7_LIMIT,
+            )
 
         def indexed(s):
             index = {}
@@ -669,6 +757,11 @@ class Workspace:
             same_libraries=same_libs,
             same_metadata=same_meta,
             same_configuration=previous == now if can_check else None,
+            type_block_time_only=only_type_time_changed(
+                saved.get("type_record"), actual.get("type_record")
+            )
+            if can_check
+            else None,
             changed_settings=changed_keys(previous["fields"], now["fields"]) if can_check else None,
             changed_blocks=changed_keys(previous["blocks"], now["blocks"]) if can_check else None,
             expected_sha256=info["sha256"],

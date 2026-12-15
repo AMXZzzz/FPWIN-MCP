@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fpwin-mcp"
 dynamic = ["version"]
-description = "MCP server for Panasonic FPWIN Pro 7 PLC projects, Structured Text and ladder logic review, and local Pro7/GR7 manual search"
+description = "MCP server for Panasonic FPWIN Pro 7 PLC projects, FP-XH serial configuration, GR7 .fpx header inspection and local Pro7/GR7 manual search"
 keywords = ["panasonic", "fpwin", "plc", "mcp", "ladder logic", "structured text", "industrial automation"]
 requires-python = ">=3.11"
 dependencies = ["mcp>=1.26,<2", "zopfli>=0.2.3,<1", "pypdf>=6.21.4,<7", "fonttools>=4.60,<5"]

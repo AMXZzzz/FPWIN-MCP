@@ -8,7 +8,7 @@
 
 [![对比两个合成 ASC 工程，定位 FB_Count 的步长差异和 Main 中的梯形图调用](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-zh.png)](https://amxzzzz.github.io/FPWIN-MCP/)
 
-**v0.4.1 · Python 3.11+ · MCP stdio · 31 个只读模式工具 · 41 个副本模式工具**
+**v0.5.0 · Python 3.11+ · MCP stdio · 33 个只读模式工具 · 45 个副本模式工具**
 
 ## 先试用，再接入工程
 
@@ -36,15 +36,16 @@ py -3.12 .\install.py --read-only --skip-index
 
 **本机知识库与机型核对**　从电脑上已安装的 Pro7 帮助和 GR7 操作指南建立索引。可检索参数、代码示例和 GR7 手册页，按子型号核对指令、系统变量与地址变动。见[本机建库与检索](docs/offline-manual.md)和[功能支持表](docs/status.md)。
 
-**PLC 配置工具**　可区分电脑连接与 PLC 端口参数，读取系统配置，检查保持区变化，重排已有任务中的程序，并通过同一应用的目标机型模板迁移程序。完整调用示例和适用范围见 [PLC 配置操作指南](docs/plc-configuration.md)。
+**PLC 配置工具**　可在两种 FP-XH 布局中直接按端口、站号、波特率和协议名编辑 PLC 串口。支持分别查看电脑连接、系统配置、保持区变化和任务顺序，按目标模板迁移同一应用。详见 [PLC 配置操作指南](docs/plc-configuration.md)。
 
-GR7 的 `.fpx` 可按[松下官方流程](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html)由 Pro7 新建导入。服务当前支持查阅 GR7 指南和转换限制，尚无 `.fpx` 原生读写、转换或 GR/GR7 编辑器专用网络写入功能。
+**GR7 原生文件**　可检查已识别的 `.fpx` 文件头、比较两次保存的文件、创建原样副本并在外部编辑后复核。程序块和梯形图仍需通过 GR7 编辑。迁移到 Pro7 可参考[松下导入流程](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html)与[限制说明](docs/status.md#gr7-迁移判断)。
 
 | 输入 | 可读取与比较 | 可写入新副本 |
 | --- | --- | --- |
 | `.pro` 原生工程 | PLC 型号、系统配置、电脑连接参数、任务、对象、声明、库引用、ST 和 LD | 已有 ST 本体、单个 LD 网络。两种已验证的 FP-XH 布局额外支持部分通讯和系统字段、任务内重排、模板迁移 |
 | `.asc` 导出文件 | 支持的 PRG、FB、FUN、DUT、GVL 及其声明和代码 | ST 本体、单个 LD 网络、已有 GVL 变量的固定地址 |
 | `.zip` 导入包 | 逐个读取包内 ASC，保留其余成员 | 与 ASC 相同，按原成员路径重新封装 |
+| GR7 `.fpx` | 文件头、时间、存储长度、样本机型提示、文件及分区 SHA-256 | 仅原样复制和复核，不解码或改写程序块 |
 | `lib/*.sul` 配套库 | 读取工程缓存中的库对象，核对独立库文件的 SHA-256 | 另存工程时原样复制库文件。禁止改写库缓存和 `.sul` |
 
 **交付边界**　服务只处理文件，不能增删工程对象、修改二进制声明或重建硬件类型。模板迁移使用 Pro7 已创建的目标工程，保留目标的配置和编译缓存。每份副本都应在 FPWIN Pro 中打开或导入，执行“编译全部”，再按现场流程复核。MCP 没有在线读写、下载、强制 I/O 或控制运动的工具。
@@ -57,9 +58,9 @@ GR7 的 `.fpx` 可按[松下官方流程](https://infohub.industry.panasonic.eu/
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| `FPWIN-MCP-0.4.1-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| `FPWIN-MCP-0.4.1-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| `fpwin_mcp-0.4.1-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| `FPWIN-MCP-0.5.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| `FPWIN-MCP-0.5.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| `fpwin_mcp-0.5.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
 
@@ -75,7 +76,7 @@ py -3.12 .\install.py --root "D:\PLC\标准化" --root "D:\PLC\发布包" --outp
 
 如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
 
-安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **31** 个，副本模式为 **41** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **33** 个，副本模式为 **45** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
 
 ### 各自在本机建立索引
 
@@ -121,6 +122,20 @@ $python = ".\.venv\Scripts\python.exe"
 | `get_instruction` | `{"name":"F385","plc":"FP-XH C60T"}` | 核对同一编号的多个候选名称 |
 | `get_system_variable` | `{"name":"sys_bIsFirstScan","plc":"FP7 CPS31E"}` | 查询目标机型的地址 |
 | `check_plc_compatibility` | `{"plc":"FP-XH C60ET","issues_only":true}` | 在 `open_project` 之后筛选需核对的引用 |
+
+### 复核 GR7 原生工程
+
+`inspect_gr7_project` 接受 `{"path":"设备.fpx"}`，可以在保留 Pro7 草稿时检查其他文件。需要用 GR7 做离线修改时，先按下表创建副本。
+
+| 步骤 | 工具 | 示例参数 |
+| --- | --- | --- |
+| 1 | `open_project` | `{"path":"设备.fpx"}` |
+| 2 | `create_review_copy` | `{"name":"设备_复核","expected_sha256":"<步骤 1 的 sha256>"}` |
+| 3 | GR7 | 打开步骤 2 返回的副本路径，完成修改、保存并关闭文件 |
+| 4 | `compare_project` | `{"other_path":"<步骤 2 的 path>"}` |
+| 5 | `verify_saved_project` | `{"path":"<步骤 2 的 path>"}` |
+
+`same_header` 与 `same_payload` 分别比较文件头和正文的二进制摘要。仅头部变化时优先检查时间字段。正文变化可能涉及程序、注释或配置，`same_program` 始终为 `null`。原样复制同样适用于无草稿的 Pro7、ASC、ZIP 工程，当前会话保留原快照。
 
 ### 比较统一库和多台整机
 
@@ -177,6 +192,7 @@ $python = ".\.venv\Scripts\python.exe"
 | `same_libraries` | 外部库引用及文件摘要是否变化 |
 | `same_metadata` | PLC、任务中的程序顺序、版本是否变化 |
 | `same_configuration`、`changed_settings`、`changed_blocks` | 配置字段、PLC 类型块、连接记录或 PMX 等原生数据是否变化。旧版清单及 ASC、ZIP 返回 `null` |
+| `type_block_time_only` | 在已识别的 Pro7 类型块中，是否仅保存时间字段变化。其他块与系统字段仍需独立核对 |
 
 若文件摘要变化而对象一致，仍需检查工具未解析的内容。若对象有变化，请与源工程或保留的编译前副本做 `get_object_diff` 比对。清单用于复核，不提供防篡改签名，也不能还原丢失的代码。需要回退时重新打开保留的源工程。
 
@@ -187,6 +203,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 分类 | 工具 | 用途 |
 | --- | --- | --- |
 | 会话 | `list_projects`、`open_project`、`get_project_status`、`close_project` | 列出候选文件、打开快照、查看状态、关闭 |
+| GR7 | `inspect_gr7_project` | 不切换当前工程，核对单个原生文件的文件头和摘要 |
 | 对象 | `list_objects`、`get_variables` | 按种类、名称、变量、地址或注释检索。`io_only=true` 仅列出物理 I/O |
 | 程序 | `get_pou_code`、`search_code` | 分页读取 ST/LD，按字面量查找行和网络 |
 | 梯形图 | `list_ladder_networks`、`get_ladder_network` | 读取标题、网络文本及网络摘要 |
@@ -196,11 +213,11 @@ $python = ".\.venv\Scripts\python.exe"
 | 本机手册 | `get_manual_status`、`search_manual`、`get_manual_topic` | 索引状态、中英文检索、Pro7 章节和 GR7 PDF 页 |
 | 机型与资料 | `list_plc_types`、`get_instruction`、`get_system_variable`、`get_system_register` | 子型号、指令、系统变量及配置字段说明 |
 | 机型核对 | `check_instruction_support`、`check_plc_compatibility` | 按 Pro7 机型表核对单条指令或整个工程 |
-| 配置读取 | `get_plc_configuration`、`get_system_registers`、`get_communication_parameters` | PLC 型号、系统字段、电脑及 PLC 端口参数 |
+| 配置读取 | `get_plc_configuration`、`get_system_registers`、`get_communication_parameters`、`get_plc_serial_ports` | PLC 型号、系统字段、电脑及 PLC 端口参数 |
 | 配置对比 | `compare_plc_configuration`、`inspect_plc_migration` | 字段差异、保持区影响与模板适配检查 |
-| 配置编辑¹ | `set_communication_parameters`、`set_system_registers`、`set_task_order`、`stage_plc_migration` | 电脑连接、PLC 字段、任务内顺序、基于目标模板的程序迁移 |
+| 配置编辑¹ | `set_plc_serial_port`、`set_communication_parameters`、`set_system_registers`、`set_task_order`、`stage_plc_migration` | PLC 串口、电脑连接、系统字段、任务顺序、按目标模板迁移程序 |
 | 编辑¹ | `set_pou_code`、`set_ladder_network`、`replace_pou_text`、`set_variable_address` | 暂存正文、网络、唯一文字替换或固定地址变更 |
-| 提交¹ | `discard_changes`、`save_project` | 放弃草稿或另存为新副本 |
+| 副本¹ | `discard_changes`、`save_project`、`create_review_copy` | 放弃草稿、另存修改或创建原样复核副本 |
 
 ¹ 只在副本模式下注册。对象名重名时，可用 `list_objects` 返回的 `id` 组成 `#123` 指定对象。行号和网络编号从 1 开始，列表和差异的 `offset` 从 0 开始。列表每页最多 500 条，代码每页最多 5000 行，差异每页最多 50000 字符。
 
@@ -217,7 +234,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 `fpwin_mcp` 或客户端启动后退出 | 重新运行安装程序，检查配置中是否指向项目自己的 `.venv`，再运行 `--doctor` |
-| 工具只有 31 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
+| 工具只有 33 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
 | 无法打开或版本不符 | 检查是否为受支持的工程、导出文件或导入包。`list_projects` 会显示扩展名匹配的候选 ZIP |
 | 压缩后超出原记录 | 保留预览差异，改用 ASC 导入或在 Pro7 内编辑。不要手动扩展二进制记录 |
 | 工程、库或差异摘要已变化 | 先保留差异，再重新打开最新文件，按最新内容重新应用并预览 |
@@ -233,6 +250,8 @@ fpwin_mcp/
 ├── project.py        # 原生记录、对象解析、定长回写
 ├── asc.py            # ASC 语法、ZIP 成员和文本区间修改
 ├── configuration.py  # 系统寄存器、连接记录、保持区与配置差异
+├── slots.py          # 串口记录的预分配空间与索引复核
+├── gr7.py            # GR7 文件头与正文摘要
 ├── manual_index.py   # 本机 Pro7 HTML 和 GR7 PDF 建库
 ├── manual.py         # 全文检索、型号与适用条件
 ├── compatibility.py  # ST 与 LD 引用和机型核对

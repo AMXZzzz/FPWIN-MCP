@@ -46,7 +46,8 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(c.public("system:330")["group"], "COM1")
         self.assertEqual(c.public("connection:SerialBaudRate")["value"], "115200")
         self.assertTrue(c.public("system:330")["editable"])
-        self.assertFalse(c.public("system:338")["editable"])
+        self.assertTrue(c.public("system:338")["editable"])
+        self.assertEqual(c.public("system:338")["decoded"], 115200)
         self.assertIsNone(c.public("system:900")["value"])
         self.assertNotIn("mock-secret", json.dumps(c.snapshot()))
 
@@ -54,6 +55,70 @@ class ConfigurationTests(unittest.TestCase):
         other = Project(native(hardware={"first": 455}))
         self.assertEqual(config_delta(self.ws.current.config, other.config), [])
         self.assertEqual(other.config.sha256, self.ws.current.config.sha256)
+
+    def test_all_port_encodings_and_profile_guards(self):
+        for ethernet in (True, False):
+            cfg = Project(native(hardware={"ethernet": ethernet, "full_serial": True})).config
+            for port, mode, speed in [
+                ("COM0", 522, 532),
+                ("COM1", 331, 338),
+                ("COM2", 351, 359),
+                ("COM3", 604, 611),
+            ]:
+                self.assertEqual(
+                    cfg.serial_changes(port, protocol="Modbus RTU"),
+                    {str(mode): "#3" if mode in (522, 331) else "#2"},
+                )
+                self.assertEqual(cfg.serial_changes(port, protocol="MEWTOCOL-COM"), {str(mode): "#0"})
+                for i, baud in enumerate((230400, 115200, 57600, 38400, 19200, 9600, 4800, 2400)):
+                    self.assertEqual(cfg.serial_changes(port, baud_rate=baud), {str(speed): f"#{i}"})
+                for args in (
+                    {},
+                    {"station": 0},
+                    {"station": 100},
+                    {"baud_rate": 1234},
+                    {"protocol": "PLC_link"},
+                    {"protocol": "general_purpose"},
+                    {"protocol": "#3"},
+                ):
+                    self.assertRaises(ValueError, cfg.serial_changes, port, **args)
+            self.assertRaises(ValueError, cfg.serial_changes, "COM4", station=2)
+        unknown = Project(native(hardware={"code": 999})).config
+        self.assertRaises(ValueError, unknown.serial_ports)
+        self.assertNotIn("decoded", unknown.public("system:338"))
+        unknown = Project(native(hardware={"baud": "#999"})).config
+        self.assertFalse(unknown.public("system:338")["editable"])
+        self.assertIsNone(unknown.serial_ports()["ports"]["COM1"]["baud_rate"]["value"])
+
+    def test_serial_capacity_matches_actual_write(self):
+        self.src.write_bytes(native(hardware={"tight": True}))
+        self.ws.load(self.src)
+        cfg = self.ws.current.config
+        ranges = cfg.serial_ports()["ports"]["COM1"]["station"]["writable_ranges"]
+        self.assertTrue(any(lo <= 1 <= hi for lo, hi in ranges))
+        self.assertFalse(any(lo <= 12 <= hi for lo, hi in ranges))
+        with self.assertRaisesRegex(ValueError, "压缩后"):
+            self.ws.set_settings(
+                "system", cfg.serial_changes("COM1", station=12, baud_rate=9600), cfg.sha256
+            )
+        self.assertFalse(self.ws.dirty)
+
+    def test_review_copy_and_type_time_diagnostic(self):
+        self.src.write_bytes(native(hardware={"type_time": 1700000000}))
+        digest = self.ws.load(self.src)["sha256"]
+        copy = self.ws.review_copy("baseline", digest)
+        path = Path(copy["path"])
+        self.assertEqual(self.ws.path, self.src)
+        self.assertTrue(self.ws.verify_saved(path)["same_binary"])
+        path.write_bytes(native(hardware={"type_time": 1700000001}))
+        info = self.ws.verify_saved(path)
+        self.assertFalse(info["same_configuration"])
+        self.assertTrue(info["type_block_time_only"])
+        self.assertEqual(info["changed_blocks"], ["21"])
+        path.write_bytes(native(hardware={"type_time": 1700000001, "dt": 27000}))
+        self.assertFalse(self.ws.verify_saved(path)["type_block_time_only"])
+        self.modify("system", **{"330": "2"})
+        self.assertRaises(ValueError, self.ws.review_copy, "dirty", digest)
 
     def test_configuration_and_code_with_two_sides(self):
         original = self.src.read_bytes()
@@ -87,7 +152,7 @@ class ConfigurationTests(unittest.TestCase):
         self.modify("system", **{"330": "3"})
         prior = self.ws.preview()
         for scope, changes in (
-            ("system", {"330": "2", "338": "#2"}),
+            ("system", {"330": "2", "338": "#8"}),
             ("system", {"330": "0"}),
             ("system", {"330": "100"}),
             ("system", {"330": "2\r\nStationNumber=4"}),

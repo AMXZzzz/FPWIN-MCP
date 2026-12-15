@@ -94,7 +94,7 @@ def main():
                 options.extend([flag, str(folder.expanduser().resolve())])
         invoke("--build-index", *(options or ["--if-present"]))
     info = json.loads(invoke("--doctor"))
-    expected_count = 31 if args.read_only else 41
+    expected_count = 33 if args.read_only else 45
     if info["version"] != __version__ or len(info["tools"]) != expected_count:
         raise SystemExit("Unexpected version or incomplete tool list")
     print(f"FPWIN-MCP {info['version']} | {info['status']['mode']} | {len(info['tools'])} tools")

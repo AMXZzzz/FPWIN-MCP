@@ -6,6 +6,17 @@ import zlib
 from struct import pack
 from zipfile import ZIP_DEFLATED, ZipFile
 
+
+def gr7(profile="00c8004a", second=b"2026/01/0203:04:05", body=bytes(range(64))):
+    """Artificial header and opaque filler. No actual GR7 program is embedded."""
+    header = bytearray(448)
+    header[:12] = bytes.fromhex("00000000 fffe010a " + profile)
+    header[16:20] = pack(">I", 448)
+    header[362:416] = b"2026/01/0203:04:05" + second + b"-" * 18
+    header[422:426] = pack(">I", len(body) - 4)
+    return bytes(header) + body
+
+
 HEADER = "(*FPWIN Pro:5033386F8EB641EA\n  VERSION:7.7.4.0*)\n"
 GLOBALS = """GLOBAL_VARIABLE_LIST Globals
 VAR_GLOBAL RETAIN
@@ -163,6 +174,8 @@ def native(lib=None, room=200, hardware=None):
         memory[82:86] = pack("<I", hardware.get("mirror", wr))
         memory[118:122] = pack("<I", dt)
         memory[362:366] = pack("<I", hardware.get("code", 0x834 if alt else 0x836))
+        if "type_time" in hardware:
+            memory[716:722] = b";\x00" + pack("<I", hardware["type_time"])
         out.append(content(21, bytes(memory), 80))
         host = "\r\n".join(
             [
@@ -190,7 +203,7 @@ def native(lib=None, room=200, hardware=None):
             (539, "DT 容量", "#1"),
             (330, "站号", "1"),
             (331, "通信模式", "#0"),
-            (338, "通信速度", "#1"),
+            (338, "通信速度", hardware.get("baud", "#1")),
             (900, "Password", "mock-secret"),
         ]
         if alt:
@@ -199,6 +212,20 @@ def native(lib=None, room=200, hardware=None):
                     (556, "IPv4地址", "192.0.2.22"),
                     (557, "IPv4子网掩码", "255.255.255.0"),
                     (1624, "目标端口号", "2100"),
+                ]
+            )
+        if hardware.get("full_serial"):
+            settings.extend(
+                [
+                    (521, "站号", "1"),
+                    (522, "通信模式", "#0"),
+                    (532, "通信速度", "#1"),
+                    (350, "站号", "1"),
+                    (351, "通信模式", "#2"),
+                    (359, "通信速度", "#1"),
+                    (603, "站号", "1"),
+                    (604, "COM3: 通信模式", "#0"),
+                    (611, "通信速度", "#1"),
                 ]
             )
         if hardware.get("duplicate"):

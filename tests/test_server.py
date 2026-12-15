@@ -12,11 +12,13 @@ from subprocess import check_output
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from tests.samples import ST, archive, asc, native
+from tests.samples import ST, archive, asc, gr7, native
 from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "create_review_copy",
+    "set_plc_serial_port",
     "stage_plc_migration",
     "set_communication_parameters",
     "set_system_registers",
@@ -29,6 +31,8 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "inspect_gr7_project",
+    "get_plc_serial_ports",
     "get_manual_status",
     "list_plc_types",
     "search_manual",
@@ -104,6 +108,78 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             await call("open_project", path="main.asc")
             self.assertEqual((await call("list_projects"))["total"], 3)
         self.assertFalse((self.root / "missing.sqlite3").exists())
+
+    async def test_gr7_inspection_and_copies(self):
+        a = self.root / "工位.FPX"
+        a.write_bytes(gr7())
+        (self.root / "other.fpx").write_bytes(gr7("006400a5", body=b"b" * 64))
+        async with self.client(True) as call:
+            self.assertIn(str(a), (await call("list_projects"))["paths"])
+            await call("open_project", path="main.asc")
+            info = await call("inspect_gr7_project", path=a.name)
+            self.assertFalse(info["program_decoded"])
+            self.assertEqual((await call("get_project_status"))["format"], "asc")
+            await call("inspect_gr7_project", path="main.asc", fail=True)
+            current = await call("open_project", path=a.name)
+            self.assertEqual(current["sample_plc_hint"], "FP0R C32CTT23")
+            self.assertFalse(current["editable"])
+            for tool in ("list_objects", "validate_project", "get_plc_configuration", "get_call_graph"):
+                await call(tool, fail=True)
+            result = await call("compare_project", other_path="other.fpx")
+            self.assertFalse(result["same_payload"])
+            self.assertIsNone(result["same_program"])
+            await call("compare_project", other_path="main.asc", fail=True)
+            await call("close_project")
+        async with self.client() as call:
+            await call("open_project", path=a.name)
+            await call("save_project", name="bad", diff_sha256=current["sha256"], fail=True)
+            c = await call("create_review_copy", name="工位", expected_sha256=current["sha256"])
+            self.assertEqual(Path(c["path"]).read_bytes(), gr7())
+            self.assertTrue((await call("verify_saved_project", path=c["path"]))["same_binary"])
+            self.assertEqual((await call("get_project_status"))["project"], str(a))
+            await call("create_review_copy", name="工位", expected_sha256=current["sha256"], fail=True)
+            await call("open_project", path="main.asc")
+            await call("compare_libraries", other_paths=[a.name], fail=True)
+
+    async def test_serial_ports_stdio(self):
+        (self.root / "app.pro").write_bytes(native(hardware={"full_serial": True}))
+        async with self.client(True) as call:
+            await call("open_project", path="app.pro")
+            ports = (await call("get_plc_serial_ports"))["ports"]
+            self.assertFalse(ports["COM2"]["protocol"]["editable"])
+            self.assertEqual(ports["COM2"]["protocol"]["value"], "Modbus RTU")
+        async with self.client() as call:
+            await call("open_project", path="app.pro")
+            cfg = await call("get_plc_serial_ports")
+            self.assertEqual(cfg["ports"]["COM1"]["baud_rate"]["value"], 115200)
+            result = await call(
+                "set_plc_serial_port",
+                port="com1",
+                station=12,
+                protocol="Modbus RTU",
+                baud_rate=9600,
+                expected_sha256=cfg["config_sha256"],
+            )
+            self.assertEqual(result["settings"]["protocol"]["raw"], "#3")
+            self.assertEqual(result["settings"]["baud_rate"]["raw"], "#5")
+            await call(
+                "set_plc_serial_port",
+                port="COM0",
+                station=4,
+                expected_sha256=cfg["config_sha256"],
+                fail=True,
+            )
+            delta = await call("compare_plc_configuration")
+            self.assertEqual(delta["counts"], {"changed": 3})
+            self.assertEqual(
+                next(i for i in delta["items"] if i["key"] == "system:338")["after_decoded"], 9600
+            )
+            preview = await call("preview_changes")
+            self.assertIn("115200 -> 9600", preview["diff"])
+            saved = await call("save_project", name="serial", diff_sha256=preview["diff_sha256"])
+            self.assertTrue(
+                (await call("verify_saved_project", path=saved["path"]))["same_configuration"]
+            )
 
     async def test_local_manual_stdio(self):
         path = self.root.parent / "索引.sqlite3"
