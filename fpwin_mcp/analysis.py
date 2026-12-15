@@ -7,7 +7,7 @@ import json
 import re
 
 from .asc import clean
-from .project import address, check, digest, networks
+from .project import LADDERS, address, check, digest, networks
 
 LD_CALL = re.compile(r"B\(B_FB,(\w+)!,(\w+),[^\r\n]*?,,([^;\r\n]*)\);")
 
@@ -49,7 +49,7 @@ def calls(project, sources):
     for k, text in sources.items():
         item = project.entries[k]
         declared = {v["name"].casefold(): v["type"] for v in item["variables"]}
-        if item["language"] == "LD":
+        if item["language"] in LADDERS:
             for number, net in enumerate(networks(text), 1):
                 for fb, inst, _ in LD_CALL.findall(net[0]):
                     if fb.casefold() in targets or fb.upper().startswith("FB_"):
@@ -180,7 +180,7 @@ def validate(project, sources, library_status):
                 issues.append(
                     dict(level="warning", code="external_unresolved", owner=obj["name"], name=v["name"])
                 )
-        if obj["language"] != "LD":
+        if obj["language"] not in LADDERS:
             continue
         for num, block in enumerate(networks(src), 1):
             for fb, inst, raw in LD_CALL.findall(block[0]):

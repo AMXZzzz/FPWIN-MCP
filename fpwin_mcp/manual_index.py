@@ -62,18 +62,20 @@ def default_index():
     )
 
 
-def installations(directory, product):
+def installations(directory, product, *, roots=None):
     if directory:
         yield Path(directory).expanduser()
         return
-    for name in ("ProgramFiles(x86)", "ProgramW6432", "ProgramFiles"):
-        if os.getenv(name):
+    if roots is None:
+        roots = (os.getenv(name) for name in ("ProgramFiles(x86)", "ProgramW6432", "ProgramFiles"))
+    for root in roots:
+        if root:
             for vendor in (
                 "Panasonic-ID SUNX Control",
                 "Panasonic Industry Control",
                 "Panasonic-EW Control",
             ):
-                yield Path(os.environ[name]) / vendor / product
+                yield Path(root) / vendor / product
 
 
 def discover_gr7(directory=None):

@@ -6,7 +6,7 @@
 
 [![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
 
-**v0.6.0 · Python 3.11+ · MCP stdio · 37 tools in read-only mode · 51 in copy mode**
+**v0.7.0 · Python 3.11+ · MCP stdio · 41 tools in read-only mode · 57 in copy mode**
 
 ## Demo
 
@@ -55,9 +55,20 @@ Each stdio process has its own project snapshot. The service opens local files a
 | FPWIN Pro 7 `.pro` | Verified 7.7.4.0 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | Existing ST bodies, individual LD networks and selected settings on two verified FP-XH layouts |
 | `.asc` and ZIP exports | PRG, FB, FUN, DUT and GVL, declarations and code | Existing ST bodies, LD networks and supported fixed GVL addresses |
 | `lib/*.sul` | Inspect cached definitions and compare file digests | Companion files are copied unchanged |
-| GR7 `.fpx` | Inspect native headers, timestamps and lengths. Compare header and payload hashes separately | Exact review copies only. Program blocks, ladder networks and configuration remain opaque |
+| GR7 `.fpx` | Inspect headers and compare digests directly. Import a copy with Pro7 to read converted GR ladders, device comments and references | Exact copies or a new Pro7 project. Direct binary decoding, GR ladder edits and write-back to GR7 remain unsupported |
 
 Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html) into its GR/GR7 editor. Read the [conversion restrictions](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html) before migrating.
+
+### Local import and offline build
+
+Install Control FPWIN Pro 7.7.4.0 on an interactive Windows desktop. Save and close any active Pro7 session first. Copy mode exposes two explicit IDE actions. Each requires a native confirmation. Untested versions and incompatible output are rejected. The local integration was tested with the Chinese IDE.
+
+1. Check `get_pro7_status` for `enabled`. Use `open_project` and pass the returned `sha256` as `expected_sha256` to `import_gr7_project` for a saved `.fpx`, or `compile_project` for a saved `.pro`.
+2. Check the Pro7 prompt against the exact `batch_path`. Poll `get_pro7_status` with the same session's `job_id` and `wait_seconds` up to 30. Keep the session open until the IDE exits.
+3. For `converted`, open the returned `path` and inspect `get_gr7_program`, `get_gr7_network` and `search_gr7_devices`. Check the conversion notes in `GR_1_README` before requesting a separate build. These views also work on existing imported projects in read-only mode.
+4. For `compiled` with `passed=true`, review warnings and call `verify_saved_project` on the new copy. For `compile_errors`, inspect `diagnostics` and pass `next_diagnostic_offset` as `diagnostic_offset` for the next page. The `failed` state covers unverified results. Neither error state publishes a build.
+
+The [standalone example](examples/pro7.py) uses an installed server. Run `python examples/pro7.py imported.pro` to inspect a converted file or supply `--action import` or `--action compile` with `--output` to run one IDE job. See the [detailed guide in Chinese](docs/pro7-automation.md).
 
 For an existing Pro7 build log, open the saved `.pro` with no pending edits and call `get_compile_report` with `{"filename":"compile.log"}`. Save one complete compile pane transcript in the project folder. The tool reports errors, warnings, steps and possible version mismatches. A log alone cannot establish which binary was compiled.
 
@@ -80,7 +91,7 @@ The reference Pro7 7.7.4.0 help installation contains 1,188 instructions, 2,180 
 
 ## Saving a copy
 
-For write access install with `--root "D:\PLC\Projects" --output "D:\PLC\Review"` and reload the new client settings. Read the current object and digest, stage the change, inspect `preview_changes`, call `save_project` with its `diff_sha256`, then use `verify_saved_project`. Keep the original and perform a full build in Pro7 before deployment. The server cannot compile, download to a controller or drive outputs.
+For write access install with `--root "D:\PLC\Projects" --output "D:\PLC\Review"` and reload the new client settings. Read the current object and digest, stage the change, inspect `preview_changes`, call `save_project` with its `diff_sha256`, then use `verify_saved_project`. Keep the original and request a separate full build in Pro7. The server has no PLC download or runtime control tools.
 
 Use `inspect_gr7_project` for a standalone check. The decoder recognizes the 448-byte layout seen in GR7 2.21. A matching sample name is a hint. For a review, call `open_project`, pass its `sha256` to `create_review_copy` as `expected_sha256`, edit only the copy in GR7, then call `verify_saved_project` using the returned path. Both `same_header` and `same_payload` compare bytes. The server cannot determine program equivalence.
 

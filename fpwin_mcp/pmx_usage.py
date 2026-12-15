@@ -8,14 +8,16 @@ from bisect import bisect_right
 from .analysis import word_count
 from .asc import clean
 from .pmx import AXIS, TABLE
-from .project import networks
+from .project import LADDERS, networks
 
 INSTRUCTION = r"(?:E_)?F385_Positioning_WriteData"
 CALL = re.compile(r"(?<![\w.])" + INSTRUCTION + r"\s*\(", re.I)
-BLOCK = re.compile(r"^\s*B\(B_F(?:B)?,@?" + INSTRUCTION + r"(?:-\d+)?!?,", re.I | re.M)
+BLOCK = re.compile(
+    r"^\s*B\(B_F(?:B)?,@?(?:" + INSTRUCTION + r"|F385_POS_WRITE_DATA)(?:-\d+)?!?,", re.I | re.M
+)
 AREAS = ("COMMON_DATA", "AXIS_INFORMATION", "AXIS_SETTING", "TABLE_DATA")
 PORTS = ("s1_channel", "s2_start", "n_number", "s1_area", "d_offset")
-SCOPE = "仅扫描 ST 直接调用及 LD 指令块。按 FP-XH PMX 解释数据区。字数和对应字段按声明估算，动态通道、表号和执行条件需另行核对。"
+SCOPE = "扫描 ST 直接调用及 LD、LD_GR 指令块。梯形图只定位网络。ST 按 FP-XH PMX 和声明估算数据区和字段。动态通道、表号和执行条件需另行核对。"
 VARIABLE = r"\(\s*(\w+(?:\s*\.\s*\w+)*)\s*\)"
 SIZE = re.compile(r"size_of_var\s*" + VARIABLE, re.I)
 ADDRESS = re.compile(r"adr_of_var\s*" + VARIABLE, re.I)
@@ -147,10 +149,10 @@ def runtime_writes(project):
             duts[name] = obj["variables"] if name not in duts else ()
     result = []
     for k, text in project.sources.items():
-        if "f385_positioning_writedata" not in text.casefold():
+        if "f385_" not in text.casefold():
             continue
         obj = project.entries[k]
-        if obj["language"] == "LD":
+        if obj["language"] in LADDERS:
             for idx, net in enumerate(networks(text), 1):
                 for _ in BLOCK.finditer(net[0]):
                     result.append(site(obj, {}, duts, network=idx))

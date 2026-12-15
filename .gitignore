@@ -37,6 +37,8 @@ projects/
 *.log
 *.asc
 *.fpx
+*.scb
+*.out
 *.fp
 *.sqlite*
 *.db

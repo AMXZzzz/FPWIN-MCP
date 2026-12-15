@@ -9,7 +9,7 @@ from collections import Counter
 from .asc import clean
 from .manual import page
 from .manual_index import MATRICES
-from .project import check, networks
+from .project import LADDERS, check, networks
 
 CALL = re.compile(r"(?<![\w.])([^\W\d]\w*)\s*\(")
 SYSTEM = re.compile(r"(?<![\w.])sys_\w+", re.I)
@@ -30,7 +30,7 @@ def symbols(obj, text, instructions, globals_):
                     yield "variable", token, dict(initializer=var["name"])
     if not text:
         return
-    if obj["language"] == "LD":
+    if obj["language"] in LADDERS:
         for i, net in enumerate(networks(text), 1):
             for line in net[0].splitlines():
                 block = LADDER.match(line)
@@ -99,7 +99,7 @@ def check_project(
         if obj["library"] and not include_libraries:
             continue
         source = project.sources.get(obj["id"])
-        if source is not None and obj.get("language") not in ("ST", "LD"):
+        if source is not None and obj.get("language") not in ("ST", *LADDERS):
             skipped.append(obj["name"])
         scanned += 1
         for kind, symbol, loc in symbols(obj, source, cats["instruction"].entries, globals_):

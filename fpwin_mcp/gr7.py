@@ -15,7 +15,7 @@ SAMPLES = {
     "00c8004a": "FP0R C32CTT23",
     "006400a5": "FP-XH C30T, 40T, 60T",
 }
-LIMIT = "仅核对 GR7 文件头与二进制正文摘要。未解码 PB、梯形图或配置，无法判断程序语义或编译状态。"
+LIMIT = "当前 .fpx 快照只读文件头及摘要。用 import_gr7_project 调用本机 Pro7 转换副本，完成后打开返回的 .pro 读取 LD_GR 本体。"
 
 
 def _timestamp(raw):

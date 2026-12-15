@@ -14,7 +14,16 @@ import stat
 import zipfile
 from pathlib import PureWindowsPath
 
-from .project import MAX_DATA, VERSION, ProjectView, address, check, digest, networks
+from .project import (
+    LADDERS,
+    MAX_DATA,
+    VERSION,
+    ProjectView,
+    address,
+    check,
+    digest,
+    ladder_count,
+)
 
 MAX_ARCHIVE = 64 * 1024 * 1024
 MAX_MEMBERS = 256
@@ -24,7 +33,7 @@ OBJECT = re.compile(
     r"[ \t\r\n]+(\w+)\b"
 )
 POU = {"FUNCTION_BLOCK": "FB", "FUNCTION": "FUN", "PROGRAM": "PRG"}
-LANGUAGE = re.compile(r"(?m)^[ \t]*'(ST|LD)'[ \t]*\r?\n[ \t]*(BODY)[ \t]*\r?\n")
+LANGUAGE = re.compile(r"(?m)^[ \t]*'(ST|LD|LD_GR)'[ \t]*\r?\n[ \t]*(BODY)[ \t]*\r?\n")
 VARS = re.compile(r"(?m)^[ \t]*(VAR(?:_\w+)?(?:[ \t]+(?:RETAIN|CONSTANT))?|STRUCT)[ \t]*\r?\n")
 ROW = re.compile(
     r"(?m)^[ \t]*(?P<name>\w+)\b[ \t]*(?:AT[ \t]+(?P<address>[^\s:;]+)[ \t]*)?"
@@ -174,7 +183,7 @@ class AscProject(ProjectView):
             header_end = end.start()
             if kind in POU:
                 marker = LANGUAGE.search(masked, obj.end(), header_end)
-                check(marker, f"{name} 仅支持 ST 与 LD 本体")
+                check(marker, f"{name} 仅支持 ST、LD 与 LD_GR 本体")
                 stop = re.compile(r"(?m)^[ \t]*END_BODY[ \t]*\r?$").search(
                     masked, marker.end(), header_end
                 )
@@ -187,12 +196,12 @@ class AscProject(ProjectView):
                     if kind == "FUNCTION"
                     else ""
                 )
-                if lang == "LD":
+                if lang in LADDERS:
                     start, finish = marker.start(2), stop.end()
                     if text[finish : finish + 1] == "\n":
                         finish += 1
-                    check("NWTYPELD" in text[start:finish], "非 LD 梯形图")
-                    item["networks"] = len(networks(text[start:finish]))
+                    item["networks"] = ladder_count(text[start:finish], lang)
+                    item["editable"] = lang == "LD"
                 self.spans[key] = (file, start, finish)
                 self.sources[key] = text[start:finish]
                 item.update(language=lang, return_type=ret)
@@ -248,6 +257,7 @@ class AscProject(ProjectView):
     def render(self, changes, locations=None):
         edits = {}
         for key, source in changes.items():
+            check(self.entries[key]["editable"], "该程序本体只读")
             file, start, end = self.spans[key]
             edits.setdefault(file, []).append((start, end, source))
         for row, loc in (locations or {}).items():

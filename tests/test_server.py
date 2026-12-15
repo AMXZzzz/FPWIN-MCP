@@ -12,11 +12,13 @@ from subprocess import check_output
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from tests.samples import ST, archive, asc, gr7, native, positioning
+from tests.samples import GR_BODY, ST, archive, asc, gr7, native, positioning
 from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "compile_project",
+    "import_gr7_project",
     "set_pmx_axis",
     "set_pmx_table",
     "create_review_copy",
@@ -33,6 +35,10 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "get_pro7_status",
+    "get_gr7_program",
+    "get_gr7_network",
+    "search_gr7_devices",
     "get_pmx_configuration",
     "get_pmx_table",
     "get_pmx_runtime_writes",
@@ -114,6 +120,35 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             await call("open_project", path="main.asc")
             self.assertEqual((await call("list_projects"))["total"], 3)
         self.assertFalse((self.root / "missing.sqlite3").exists())
+
+    async def test_gr_ladder_and_no_implicit_ide_launch(self):
+        (self.root / "import.pro").write_bytes(native(hardware={"gr_body": GR_BODY}))
+        async with self.client() as call:
+            opened = await call("open_project", path="import.pro")
+            await call("import_gr7_project", expected_sha256=opened["sha256"], fail=True)
+            await call("compile_project", expected_sha256="obsolete", fail=True)
+            await call("get_pro7_status", job_id="unknown", fail=True)
+            summary = await call("get_gr7_program")
+            self.assertEqual(summary["networks_by_role"], {"program": 1})
+            self.assertEqual(summary["programs"][0]["tasks"], ["Programs"])
+            self.assertEqual(summary["address_comments"], 2)
+            net = await call("get_gr7_network", name="Main", number=1, include_wires=False, limit=2)
+            self.assertEqual((net["total"], net["next_offset"]), (6, 2))
+            self.assertEqual(net["items"][1]["comments"], ["样本传感器"])
+            refs = await call("search_gr7_devices", query="传感器", usage="contact")
+            self.assertEqual(refs["items"][0]["reference"]["network"], 1)
+            raw = await call("get_ladder_network", name="Main", number=1)
+            await call(
+                "set_ladder_network",
+                name="Main",
+                number=1,
+                code=raw["code"],
+                expected_sha256=raw["sha256"],
+                fail=True,
+            )
+            await call("get_gr7_network", name="Next", number=1, fail=True)
+            await call("search_gr7_devices", usage="execute", fail=True)
+            self.assertFalse((await call("get_project_status"))["dirty"])
 
     async def test_compile_log_has_no_implicit_build(self):
         (self.root / "app.pro").write_bytes(native(hardware={}))

@@ -25,7 +25,7 @@ from .configuration import (
 from .gr7 import LIMIT as GR7_LIMIT
 from .gr7 import Gr7File
 from .pmx_usage import runtime_impact
-from .project import MAX_DATA, TITLE, Project, check, digest, network_title, networks
+from .project import LADDERS, MAX_DATA, TITLE, Project, check, digest, network_title, networks
 
 MAX_FILE = 128 * 1024 * 1024
 PROJECTS = EXTENSIONS | {".fpx"}
@@ -85,6 +85,9 @@ def compare(left, right, kind="", shared_only=False):
         identical=len(keys) - len(changes),
         same_tasks=left.tasks == right.tasks if left.tasks and right.tasks else None,
         same_plc=left.plc == right.plc if left.plc and right.plc else None,
+        same_address_comments=left.address_comments == right.address_comments
+        if left.format == right.format == "pro"
+        else None,
         same_configuration=left.config.sha256 == right.config.sha256
         if left.format == right.format == "pro"
         else None,
@@ -128,6 +131,9 @@ def snapshot(project):
         "type_record": project.config.type_record if project.format == "pro" else None,
         "pmx": project.config.pmx.snapshot() if project.format == "pro" and project.config.pmx else None,
         "objects": inventory(project, project.sources),
+        "address_comments_sha256": sha(json.dumps(project.address_comments, sort_keys=True))
+        if project.format == "pro"
+        else None,
         "tasks": project.tasks,
         "plc": project.plc,
         "version": project.version,
@@ -327,7 +333,7 @@ class Workspace:
 
     def network(self, name, number):
         item, src = self.source(name)
-        check(item["language"] == "LD", "请选择 LD 程序")
+        check(item["language"] in LADDERS, "请选择 LD 或 LD_GR 程序")
         found = networks(src)
         check(1 <= number <= len(found), f"网络编号范围为 1..{len(found)}")
         return item, src, found[number - 1]
@@ -490,6 +496,7 @@ class Workspace:
 
     def set_network(self, name, number, content, expected_sha256):
         item, src, old = self.network(name, number)
+        check(item["language"] == "LD", "GR/GR7 导入的 LD_GR 梯形图仅供查阅")
         check(sha(old[0]) == expected_sha256, "网络摘要已变化，请重新读取")
         value = eol(content, old[0]).rstrip("\r\n")
         blocks = networks(value)
@@ -785,6 +792,9 @@ class Workspace:
             changed_objects=delta,
             same_libraries=same_libs,
             same_metadata=same_meta,
+            same_address_comments=saved["address_comments_sha256"] == actual["address_comments_sha256"]
+            if saved.get("address_comments_sha256") is not None
+            else None,
             same_configuration=previous == now if can_check else None,
             type_block_time_only=only_type_time_changed(
                 saved.get("type_record"), actual.get("type_record")

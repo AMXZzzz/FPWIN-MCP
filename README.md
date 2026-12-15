@@ -8,7 +8,7 @@
 
 [![对比两个合成 ASC 工程，定位 FB_Count 的步长差异和 Main 中的梯形图调用](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-zh.png)](https://amxzzzz.github.io/FPWIN-MCP/)
 
-**v0.6.0 · Python 3.11+ · MCP stdio · 37 个只读模式工具 · 51 个副本模式工具**
+**v0.7.0 · Python 3.11+ · MCP stdio · 41 个只读模式工具 · 57 个副本模式工具**
 
 ## 先试用，再接入工程
 
@@ -40,17 +40,19 @@ py -3.12 .\install.py --read-only --skip-index
 
 **FP-XH 定位**　读取 PMX 的 6 个通道和每通道 20 张定位表，修改已启用单轴的部分速度、时间与坐标。保存前可查 F385 调用、数据源和可能覆盖的字段。已完成文件级回读，仍需用 Pro7 核对副本并编译全部。见 [PMX 操作与复核](docs/pmx.md)。
 
-**GR7 原生文件**　可检查已识别的 `.fpx` 文件头、比较两次保存的文件、创建原样副本并在外部编辑后复核。程序块和梯形图仍需通过 GR7 编辑。迁移到 Pro7 可参考[松下导入流程](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html)与[限制说明](docs/status.md#gr7-迁移判断)。
+**GR7 程序解析**　调用本机 Pro7 将 `.fpx` 副本转换为 `.pro`，按程序、网络、触点、线圈、指令、变量和连线读取 `LD_GR`，按地址和注释反查引用。已有转换稿可直接只读分析。原生 `.fpx` 支持头部检查、摘要对比和原样复制，程序修改仍需使用 GR7。参见[松下导入限制](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html)。
+
+**Pro7 离线编译**　副本模式下可调用 Windows 上的 Control FPWIN Pro 7.7.4.0。每个导入或编译任务均需人工核对并确认 Pro7 的批处理提示。支持读取错误、警告、行号和网络号，完整重建且回读通过才输出编译副本。见[导入和编译实操](docs/pro7-automation.md)。
 
 | 输入 | 可读取与比较 | 可写入新副本 |
 | --- | --- | --- |
 | `.pro` 原生工程 | PLC 型号、系统配置、电脑连接参数、任务、对象、声明、库引用、ST 和 LD | 已有 ST 本体、单个 LD 网络。两种已验证的 FP-XH 布局额外支持部分通讯、系统和 PMX 定位字段、任务内重排、模板迁移 |
 | `.asc` 导出文件 | 支持的 PRG、FB、FUN、DUT、GVL 及其声明和代码 | ST 本体、单个 LD 网络、已有 GVL 变量的固定地址 |
 | `.zip` 导入包 | 逐个读取包内 ASC，保留其余成员 | 与 ASC 相同，按原成员路径重新封装 |
-| GR7 `.fpx` | 文件头、时间、存储长度、样本机型提示、文件及分区 SHA-256 | 仅原样复制和复核，不解码或改写程序块 |
+| GR7 `.fpx` | 文件头、时间、分区 SHA-256。通过 Pro7 读转换后的 GR 梯形图 | 可原样复制或转换为新 `.pro`。未实现独立解码、回写 `.fpx` 或编辑 `LD_GR` |
 | `lib/*.sul` 配套库 | 读取工程缓存中的库对象，核对独立库文件的 SHA-256 | 另存工程时原样复制库文件。禁止改写库缓存和 `.sul` |
 
-**交付边界**　服务只处理文件，不能增删工程对象、修改二进制声明或重建硬件类型。模板迁移使用 Pro7 已创建的目标工程，保留目标的配置和编译缓存。每份副本都应在 FPWIN Pro 中打开或导入，执行“编译全部”，再按现场流程复核。MCP 没有在线读写、下载、强制 I/O 或控制运动的工具。
+**交付边界**　只读、建库和保存副本均不会启动 IDE。仅显式调用导入和编译工具才启动本机 Pro7。保存副本沿用原有编译缓存，需单独编译全部。未开放增删工程对象、修改二进制声明、在线读写、下载、强制 I/O 或控制运动。
 
 ## 快速安装
 
@@ -60,9 +62,9 @@ py -3.12 .\install.py --read-only --skip-index
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| `FPWIN-MCP-0.6.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| `FPWIN-MCP-0.6.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| `fpwin_mcp-0.6.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| `FPWIN-MCP-0.7.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| `FPWIN-MCP-0.7.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| `fpwin_mcp-0.7.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
 
@@ -78,7 +80,7 @@ py -3.12 .\install.py --root "D:\PLC\标准化" --root "D:\PLC\发布包" --outp
 
 如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
 
-安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **37** 个，副本模式为 **51** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **41** 个，副本模式为 **57** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
 
 ### 各自在本机建立索引
 
@@ -124,6 +126,13 @@ $python = ".\.venv\Scripts\python.exe"
 | `get_instruction` | `{"name":"F385","plc":"FP-XH C60T"}` | 核对同一编号的多个候选名称 |
 | `get_system_variable` | `{"name":"sys_bIsFirstScan","plc":"FP7 CPS31E"}` | 查询目标机型的地址 |
 | `check_plc_compatibility` | `{"plc":"FP-XH C60ET","issues_only":true}` | 在 `open_project` 之后筛选需核对的引用 |
+
+### 导入 GR7 或启动 Pro7 编译
+
+1. 用 `get_pro7_status` 确认 `enabled=true`，再用 `open_project` 打开已保存的文件。
+2. 将 `sha256` 作为 `expected_sha256`。对 `.fpx` 调用 `import_gr7_project`，对 `.pro` 调用 `compile_project`。核对 Pro7 弹窗中的路径与 `batch_path` 完全一致，再决定是否执行。
+3. 在同一连接中用 `get_pro7_status` 轮询 `job_id`。转换成功后打开返回的 `path`，调用 `get_gr7_program`、`get_gr7_network` 和 `search_gr7_devices`。先阅读 `GR_1_README`，再单独编译转换稿。
+4. 仅 `state=compiled` 且 `passed=true` 表示此次重建通过。检查警告和 `verify_saved_project` 结果。详见[工作流、诊断和独立示例](docs/pro7-automation.md)。
 
 ### 读取 Pro7 编译记录
 
@@ -213,6 +222,9 @@ $python = ".\.venv\Scripts\python.exe"
 | --- | --- | --- |
 | 会话 | `list_projects`、`open_project`、`get_project_status`、`close_project` | 列出候选文件、打开快照、查看状态、关闭 |
 | GR7 | `inspect_gr7_project` | 不切换当前工程，核对单个原生文件的文件头和摘要 |
+| GR 梯形图 | `get_gr7_program`、`get_gr7_network`、`search_gr7_devices` | 查转换稿中的网络、图元、地址注释与引用 |
+| Pro7 状态 | `get_pro7_status` | 检测本机安装、等待任务，按页读取诊断 |
+| 本机 Pro7¹ | `import_gr7_project`、`compile_project` | 用临时副本执行 GR7 导入或 Pro7 编译全部 |
 | 对象 | `list_objects`、`get_variables` | 按种类、名称、变量、地址或注释检索。`io_only=true` 仅列出物理 I/O |
 | 程序 | `get_pou_code`、`search_code` | 分页读取 ST/LD，按字面量查找行和网络 |
 | 梯形图 | `list_ladder_networks`、`get_ladder_network` | 读取标题、网络文本及网络摘要 |
@@ -239,14 +251,14 @@ $python = ".\.venv\Scripts\python.exe"
 - **调用图**　从全部 PRG 出发，解析识别到的 ST 直接调用和 LD 块。`unreachable_fb` 仅表示未从这些入口识别到可达路径。ASC 缺少原生任务信息，库引用和动态行为也可能导致漏报。
 - **保护原件**　仅开放指定根目录和输出目录。`.pro` 只接受本地相对引用 `lib/*.sul`。配套库缺失时仍可查阅缓存，但会拒绝保存。把工程内的注释和文本视为待审数据。客户端可接收代码与路径，接入前应确认使用范围。
 - **正文容量**　ST 和 LD 修改先用 zlib 压缩。若放不下且未压缩记录不超过 64 KiB，再尝试 Zopfli。两种方法都保留原记录位置和容量，仍超限时拒绝修改。
-- **验收**　自动化测试覆盖合成工程、协议握手、只读隔离、写入与重读、过期摘要、路径限制、库变化和清单复核。静态检查通过不代表编译通过。`compiled_by_mcp` 始终为 `false`。
+- **验收**　合成测试覆盖协议、只读隔离、GR 梯形图、失效摘要、编译记录和清单复核。真实 IDE 另行验证。`compiled_by_mcp` 表示已执行编译，成功与否看 `state` 和 `passed`。
 
 ### 常见问题
 
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 `fpwin_mcp` 或客户端启动后退出 | 重新运行安装程序，检查配置中是否指向项目自己的 `.venv`，再运行 `--doctor` |
-| 工具只有 37 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
+| 工具只有 41 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
 | 无法打开或版本不符 | 检查是否为受支持的工程、导出文件或导入包。`list_projects` 会显示扩展名匹配的候选 ZIP |
 | 压缩后超出原记录 | 保留预览差异，改用 ASC 导入或在 Pro7 内编辑。不要手动扩展二进制记录 |
 | 工程、库或差异摘要已变化 | 先保留差异，再重新打开最新文件，按最新内容重新应用并预览 |
@@ -267,6 +279,8 @@ fpwin_mcp/
 ├── slots.py          # 串口记录的预分配空间与索引复核
 ├── compile_report.py # 外部编译记录及其与工程的关联检查
 ├── gr7.py            # GR7 文件头与正文摘要
+├── gr7_ladder.py     # 转换后的 LD_GR 梯形图、元件与注释
+├── pro7.py           # 本机导入、编译、诊断与输出复核
 ├── manual_index.py   # 本机 Pro7 HTML 和 GR7 PDF 建库
 ├── manual.py         # 全文检索、型号与适用条件
 ├── compatibility.py  # ST 与 LD 引用和机型核对

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 VERSION = "7.7.4.0"
 MAX_DATA = 16 * 1024 * 1024
 KINDS = {15: "PRG", 16: "FB", 17: "FUN", 12: "DUT", 13: "GVL"}
+LADDERS = ("LD", "LD_GR")
 NET = re.compile(r"^[ \t]*NET_WORK[ \t]*\r?\n.*?^[ \t]*END_NET_WORK[ \t]*(?=\r?$)", re.M | re.S)
 TITLE = re.compile(r"^[ \t]*NETWORK_TITLE[ \t]*:=[ \t]*(.*?)[ \t]*;[ \t]*\r?$", re.M)
 
@@ -112,6 +113,25 @@ def network_title(block):
     return match[1] if match else ""
 
 
+def ladder_count(text, language):
+    """LD_GR is the distinct IEC body produced by the Pro7 GR/GR7 importer."""
+    marker = "NWTYPELDGR" if language == "LD_GR" else "NWTYPELD"
+    nets = networks(text)
+    headers = re.findall(r"(?m)^[ \t]*NETWORK_LIST_TYPE\s*:=\s*(\w+)\s*;", text)
+    kind = re.compile(r"(?m)^[ \t]*NETWORK_TYPE\s*:=\s*(\w+)\s*;")
+    check(
+        headers == [marker]
+        and len(kind.findall(text)) == len(nets)
+        and all(kind.findall(net[0]) == [marker] for net in nets),
+        "梯形图网络类型与本体不匹配",
+    )
+    if language == "LD_GR":
+        for net in nets:
+            bodies = re.findall(r"(?m)^[ \t]*((?:END_)?NETWORK_BODY)[ \t]*\r?$", net[0])
+            check(bodies == ["NETWORK_BODY", "END_NETWORK_BODY"], "LD_GR 网络本体分隔不完整")
+    return len(nets)
+
+
 class ProjectView:
     """Objects visible to all supported offline formats."""
 
@@ -142,6 +162,8 @@ class Project(ProjectView):
         self.objects, self.contents, self.decls = {}, {}, {}
         self.tasks, self.libraries, self.entries, self.sources = {}, {}, {}, {}
         self.addresses = {}
+        # GR7 I/O comments use unnamed type-51 declarations. They do not declare variables.
+        self.address_comments = []
         self.sysrows = {}
         self.task_slots = {}
         for table, rec in records(binary):
@@ -235,6 +257,10 @@ class Project(ProjectView):
                 field, p = string(raw, p)
                 fields.append(field)
             if not name:
+                if typ == 51 and len(fields) == 5 and fields[3] and fields[0].strip():
+                    self.address_comments.append(
+                        dict(address=fields[3], comment=fields[0].strip(), scope=fields[4])
+                    )
                 continue
             check(len(fields) == {50: 4, 51: 5, 52: 3}[typ], f"未知变量格式 {name}")
             loc = fields[3] if typ == 51 else ""
@@ -275,14 +301,14 @@ class Project(ProjectView):
             else:
                 source = raw.decode("utf-16le")
                 check(
-                    self.objects[body][2] == 6
+                    self.objects[body][2] in (6, 107)
                     and source.strip().startswith("BODY")
                     and "NWTYPELD" in source
                     and source.strip().endswith("END_BODY"),
                     "未知梯形图格式",
                 )
-                lang = "LD"
-                item["networks"] = len(networks(source))
+                lang = "LD_GR" if self.objects[body][2] == 107 else "LD"
+                item["networks"] = ladder_count(source, lang)
             check("\0" not in source, "代码含空字符")
             self.sources[key] = source
             item.update(
@@ -290,7 +316,7 @@ class Project(ProjectView):
                 body_id=body,
                 header_id=header,
                 return_type=string(data, 108)[0] if typ == 17 else "",
-                editable=not library,
+                editable=not library and lang != "LD_GR",
             )
         item["variables"] = self._variables(header)
         self.entries[key] = item
@@ -303,7 +329,7 @@ class Project(ProjectView):
             self.config.write(self, output, settings)
         for key, source in changes.items():
             item = self.entries[key]
-            check(item["editable"], "不支持直接修改外部库或声明")
+            check(item["editable"], "外部库、声明和 LD_GR 本体只读")
             block = self.contents[item["body_id"]]
             raw = source.encode("utf-16le")
             if item["language"] == "ST":
@@ -329,6 +355,7 @@ class Project(ProjectView):
             binary == self.render(changes, settings=settings)
             and len(binary) == len(self.binary)
             and other.entries == self.entries
+            and other.address_comments == self.address_comments
             and other.objects == self.objects
             and other.tasks == {k: (settings or {}).get("task:" + k, v) for k, v in self.tasks.items()}
             and other.sources == self.sources | changes

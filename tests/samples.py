@@ -73,6 +73,23 @@ END_PROGRAM
 """
 
 
+LD_GR = (
+    LD.replace("'LD'", "'LD_GR'")
+    .replace("NWTYPELD", "NWTYPELDGR")
+    .replace(
+        "B(B_FB,FB_Count!,fb,10,2,20,8,,?BEN?BbRun?AENO?Avalue);",
+        """B(B_COMMENT,,合成,文本ø^第二行,1,0,12,1,);
+B(B_CONTACT,,XC,3,1,5,3,N);
+B(B_F,F385_POS_WRITE_DATA!,,13,0,25,7,,?DEN?Ds1_ChannelAndArea?Ds2_Start?Dn_Number?Dd_Offset?AENO);
+B(B_VARIN,,DT1,11,3,13,5,);
+B(B_VAROUT,,Y1,25,3,27,5,);
+B(B_COIL,,R12,30,1,32,3,S);
+L(5,2,13,2);""",
+    )
+)
+GR_BODY = LD_GR[LD_GR.index("BODY\n") : LD_GR.index("END_PROGRAM")].replace("\n", "\r\n")
+
+
 def asc(source=GLOBALS + ST + LD):
     return codecs.BOM_UTF16_LE + (HEADER + source).replace("\n", "\r\n").encode("utf-16le")
 
@@ -162,6 +179,9 @@ def native(lib=None, room=200, hardware=None):
         out[0] = out[0].replace(b"Mock", profile.encode())
         out[6] = content(2, pack("<III", 2, 3, 7))
         out[9] = content(5, string(hardware.get("source", "a := 1;\r\n")) + b"\x01", room)
+        if "gr_body" in hardware:
+            out[5] = obj(5, 3, 107, "body")
+            out[9] = content(5, hardware["gr_body"].encode("utf-16le"), room)
         out.extend(
             [
                 obj(7, 2, 15, "Next"),
@@ -198,6 +218,12 @@ def native(lib=None, room=200, hardware=None):
 
         for n, program in enumerate(["Main", "", "Next"]):
             out.append(declaration(100 + n, 11, 53, string(program)))
+        if "gr_body" in hardware:
+            out[8] = content(4, pack("<IIII", 0, 2, 103, 104))
+            for n, (loc, comment) in enumerate([("%IX0.12", "样本传感器"), ("%MW5.9", "预留")]):
+                raw = string("") + bytes(4) + string("") + bytes(2)
+                raw += b"".join(string(v) for v in [comment, "", "", loc, "VAR_GLOBAL"])
+                out.append(declaration(103 + n, 4, 51, raw))
         dt = hardware.get("dt", 25500)
         wr = hardware.get("wr", 480)
         memory = bytearray(726)
