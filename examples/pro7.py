@@ -12,9 +12,11 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
-async def run(action: str, project: Path, output: Path | None):
+async def run(action: str, project: Path, output: Path | None, fpx_profile: Path | None = None):
     args = ["-I", "-X", "utf8", "-m", "fpwin_mcp", "--root", str(project.parent)]
     args += ["--output", str(output)] if output else ["--read-only"]
+    if fpx_profile:
+        args += ["--fpx-profile", str(fpx_profile.resolve())]
     opts = StdioServerParameters(command=sys.executable, args=args)
     async with stdio_client(opts) as streams, ClientSession(*streams) as session:
         await session.initialize()
@@ -62,6 +64,7 @@ def main():
     cli.add_argument("project", type=Path)
     cli.add_argument("--action", choices=("inspect", "import", "compile"), default="inspect")
     cli.add_argument("--output", type=Path)
+    cli.add_argument("--fpx-profile", type=Path)
     args = cli.parse_args()
     required = {"inspect": (".fpx", ".pro"), "import": (".fpx",), "compile": (".pro",)}[args.action]
     if args.project.suffix.lower() not in required or not args.project.is_file():
@@ -69,7 +72,12 @@ def main():
     if (args.action == "inspect") != (args.output is None):
         cli.error("Supply --output only for import or compile. Both actions require it.")
     result = asyncio.run(
-        run(args.action, args.project.resolve(), args.output.resolve() if args.output else None)
+        run(
+            args.action,
+            args.project.resolve(),
+            args.output.resolve() if args.output else None,
+            args.fpx_profile,
+        )
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if result.get("state") in ("failed", "compile_errors"):

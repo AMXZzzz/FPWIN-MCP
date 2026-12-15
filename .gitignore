@@ -45,3 +45,6 @@ projects/
 *.mdb
 OfflineHelp/
 review.json
+*.fpxparam
+*.fpxprofile
+*.fpxplan.json

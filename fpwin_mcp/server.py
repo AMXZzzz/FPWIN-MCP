@@ -102,8 +102,8 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def get_gr7_native_status() -> dict[str, object]:
-        """检查 Windows 本机 FPX 文件组件及 x86 桥接依赖，不启动 GR7 或 Pro7。"""
-        return fpx_codec.status()
+        """报告本会话的 FPX 文件后端。records 和 owner_aes 不调用松下 DLL，panasonic 使用本机组件。"""
+        return ws.fpx_provider.status() if ws.fpx_provider else fpx_codec.status()
 
     @tool(read)
     def get_gr7_program() -> dict[str, object]:
@@ -116,7 +116,7 @@ def create_server(ws, manual_index=None):
     def get_gr7_network(
         name: str, number: StrictInt, include_wires: bool = True, offset: int = 0, limit: int = 100
     ) -> dict[str, object]:
-        """按原生 PB 名称或 #序号读 .fpx 网格及元件，序号从 1 起。返回 series 表示可识别的串联行。也可读取转换后的 LD_GR 网络。"""
+        """按原生 PB 名称或 #序号读 .fpx 网格及元件，序号从 1 起。series 表示简单串联，topology 给出逐字核验过的串并联和输出结构。也可读取转换后的 LD_GR 网络。"""
         if ws.opened.format == "fpx":
             meta, rows = ws.fpx().network(name, number, include_wires)
             if ws.read_only:
@@ -145,6 +145,77 @@ def create_server(ws, manual_index=None):
         result = page(range(net.count), offset, limit)
         result["items"] = net.steps(result["items"])
         return result | net.meta(number) | dict(project_sha256=ws.opened.sha256)
+
+    @tool(read)
+    def get_gr7_instructions(
+        name: str, number: StrictInt, offset: int = 0, limit: int = 100, include_flow: bool = False
+    ) -> dict[str, object]:
+        """按执行顺序读指令、程序字及操作数。列表 offset 为记录序号。每条 offset 为网络内首字偏移，editable_operands 从 1 开始。include_flow 附完整网络的条件关系，raw 为未知编码。"""
+        from .fpx_instructions import decode, flow, matches
+
+        native = ws.fpx()
+        net = native.select(name, number)
+        ops = decode(net)
+        rebuilt = matches(net, ops)
+        writable = (
+            not ws.read_only
+            and native.programs[native.index(name)]["enabled"]
+            and net.image[:2] == b"\x02\x00"
+            and rebuilt
+        )
+        for op in ops:
+            fields = op.pop("fields", [])
+            op["editable_operands"] = [f["index"] for f in fields] if writable else []
+        result = (
+            page(ops, offset, limit)
+            | net.meta(number)
+            | dict(project_sha256=ws.opened.sha256, reassembled=rebuilt)
+        )
+        if include_flow:
+            result["flow"] = flow(ops) if rebuilt else None
+        return result
+
+    @tool(edit)
+    def copy_gr7_network(
+        name: str, source_number: StrictInt, number: StrictInt, expected_sha256: str
+    ) -> dict[str, object]:
+        """从同一 PB 的 source_number 逐指令重建程序字并把网格复制到空网络 number。保留原地址，需复核重复写入。拒绝跨网络控制指令。"""
+        return ws.stage_fpx(
+            expected_sha256, "copy", name=name, source_number=source_number, number=number
+        )
+
+    @tool(edit)
+    def set_gr7_parallel(
+        name: str,
+        number: StrictInt,
+        stages: list[str | list[list[object]]],
+        outputs: list[dict[str, object]],
+        expected_sha256: str,
+    ) -> dict[str, object]:
+        """暂存原生串并联网络。支路可嵌套并联组。stages 示例 ["R0",[["R1","/R2"],["R3"]]]。outputs 示例 [{"coil":"R4","contacts":["R5"]},{"coil":"R6"}]。coil 选 R、Y 或普通 L，mode 可选 OT、SET 或 RST。嵌套输出用 contacts 和 branches。"""
+        return ws.stage_fpx(
+            expected_sha256, "parallel", name=name, number=number, stages=stages, outputs=outputs
+        )
+
+    @tool(edit)
+    def set_gr7_operand(
+        name: str,
+        number: StrictInt,
+        offset: StrictInt,
+        index: StrictInt,
+        operand: str,
+        expected_sha256: str,
+    ) -> dict[str, object]:
+        """按 get_gr7_instructions 返回的网络内首字 offset 和 editable_operands 中的序号 index，暂存同类同宽 DT、K、H 操作数并复核程序与网格。"""
+        return ws.stage_fpx(
+            expected_sha256,
+            "operand",
+            name=name,
+            number=number,
+            offset=offset,
+            index=index,
+            operand=operand,
+        )
 
     @tool(edit)
     def set_gr7_rung(

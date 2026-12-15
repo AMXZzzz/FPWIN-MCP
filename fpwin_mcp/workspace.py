@@ -151,7 +151,10 @@ def diff(old, new, label):
 
 
 class Workspace:
-    def __init__(self, roots, output=None, read_only=False):
+    def __init__(self, roots, output=None, read_only=False, fpx_profile=None):
+        from .fpx_profile import load_profile
+
+        self.fpx_provider = load_profile(fpx_profile) if fpx_profile else None
         self.roots = [Path(r).resolve(strict=True) for r in roots]
         check(self.roots and all(p.is_dir() for p in self.roots), "请指定工程根目录")
         self.read_only = read_only
@@ -265,7 +268,7 @@ class Workspace:
         check((path.suffix.lower() == ".fpx") == gr7, "需要 GR7 .fpx 文件" if gr7 else GR7_LIMIT)
         try:
             if gr7:
-                return Gr7File(read_file(path))
+                return Gr7File(read_file(path), self.fpx_provider)
             return parse(read_file(path), path.suffix.lower())
         except PermissionError as exc:
             raise ValueError("工程被占用或不可读，请使用关闭的工程副本") from exc
@@ -578,11 +581,8 @@ class Workspace:
         check(self.opened.sha256 == expected_sha256, "FPX 工程摘要已变化，请获取当前 sha256")
         self._unchanged()
         native = self.fpx()
-        method = {"rung": native.set_rung, "device": native.set_device, "comment": native.set_comment}[
-            operation
-        ]
-        binary, prepared, change = method(**args)
-        edited = Gr7File(binary)
+        binary, prepared, change = native.edit(operation, **args)
+        edited = Gr7File(binary, self.fpx_provider)
         check(edited.native().data == prepared.data, "FPX 回读与暂存的正文不一致")
         self.changes[f"{len(self.changes) + 1}.{operation}"] = change
         self.project = edited
@@ -741,7 +741,10 @@ class Workspace:
             check(reread == p.binary, "磁盘回读不一致")
             native = isinstance(p, Gr7File) and self.dirty
             if native:
-                check(Gr7File(reread).native().data == p.native().data, "GR7 副本正文回读不一致")
+                check(
+                    Gr7File(reread, self.fpx_provider).native().data == p.native().data,
+                    "GR7 副本正文回读不一致",
+                )
             elif self.dirty:
                 args = {"settings": self.settings} if self.settings else {}
                 self.original.verify(reread, self.changes, self.locations, **args)

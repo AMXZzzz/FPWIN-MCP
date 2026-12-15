@@ -34,13 +34,15 @@ def status():
         dll, _ = paths()
         return dict(
             available=True,
+            backend="panasonic",
+            vendor_dll=True,
             codec=str(dll),
             codec_sha256=DLL_SHA,
             ide_required=False,
             note="仅检查本机文件和版本。首次读正文时在临时目录构建 x86 桥接器，不启动 IDE。",
         )
     except (OSError, ValueError, ImportError) as exc:
-        return dict(available=False, reason=str(exc))
+        return dict(available=False, backend="panasonic", vendor_dll=True, reason=str(exc))
 
 
 @lru_cache(maxsize=1)

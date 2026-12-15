@@ -18,6 +18,9 @@ from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "copy_gr7_network",
+    "set_gr7_operand",
+    "set_gr7_parallel",
     "set_gr7_rung",
     "set_gr7_device",
     "set_gr7_io_comment",
@@ -39,6 +42,7 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "get_gr7_instructions",
     "get_gr7_native_status",
     "get_gr7_steps",
     "get_pro7_status",
@@ -205,6 +209,58 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any(r["editable"] for r in net["items"]))
             self.assertEqual(net["series"]["coil"], "R4")
             self.assertEqual(net["items"][-1]["comments"][0], "测试")
+
+    async def test_gr7_portable_tools(self):
+        from fpwin_mcp.gr7 import Gr7File
+        from tests.test_gr7_native import OUTPUTS, STAGES, move, synthetic
+
+        path = self.root / "synthetic.fpx"
+        params = self.root.parent / "private.fpxparam"
+        codec = synthetic(path, params)
+        binary, doc = Gr7File(path.read_bytes(), codec).native().edit_network("#1", 1, *move())
+        (self.root / "move.fpx").write_bytes(binary)
+        self.cli += ["--fpx-profile", str(params)]
+        async with self.client() as call:
+            status = await call("get_gr7_native_status")
+            self.assertFalse(status["vendor_dll"])
+            info = await call("open_project", path=path.name)
+            a = await call(
+                "set_gr7_parallel",
+                name="#1",
+                number=1,
+                stages=STAGES,
+                outputs=OUTPUTS,
+                expected_sha256=info["sha256"],
+            )
+            b = await call(
+                "copy_gr7_network", name="#1", source_number=1, number=2, expected_sha256=a["sha256"]
+            )
+            view = await call("get_gr7_instructions", name="#1", number=2, offset=1, limit=2)
+            self.assertEqual(view["items"][0]["step"], 22)
+            self.assertTrue(view["reassembled"])
+            self.assertEqual(view["project_sha256"], b["sha256"])
+            self.assertEqual(view["next_offset"], 3)
+            await call("discard_changes")
+            info = await call("open_project", path="move.fpx")
+            item = (await call("get_gr7_instructions", name="#1", number=1))["items"][0]
+            self.assertEqual(item["editable_operands"], [1, 2])
+            await call(
+                "set_gr7_operand",
+                name="#1",
+                number=1,
+                offset=0,
+                index=1,
+                operand="K5",
+                expected_sha256=info["sha256"],
+            )
+            result = await call(
+                "save_project", name="copy9", diff_sha256=(await call("preview_changes"))["diff_sha256"]
+            )
+            self.assertTrue((await call("verify_saved_project", path=result["path"]))["same_program"])
+        async with self.client(True) as call:
+            await call("open_project", path="move.fpx")
+            item = (await call("get_gr7_instructions", name="#1", number=1))["items"][0]
+            self.assertEqual(item["editable_operands"], [])
 
     async def test_gr7_inspection_and_copies(self):
         a = self.root / "工位.FPX"

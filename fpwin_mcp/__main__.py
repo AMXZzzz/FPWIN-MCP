@@ -18,6 +18,8 @@ from .workspace import Workspace
 
 def client_config(ws, manual_index=None):
     args = ["-I", "-X", "utf8", "-m", "fpwin_mcp"]
+    if ws.fpx_provider is not None:
+        args.extend(["--fpx-profile", str(ws.fpx_provider.path)])
     if manual_index:
         args.extend(["--manual-index", str(manual_index)])
     for root in ws.roots:
@@ -60,6 +62,9 @@ def main():
     parser = argparse.ArgumentParser(description="FPWIN-MCP | offline stdio server")
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument("--root", type=Path, action="append", help="离线工程目录，可重复")
+    parser.add_argument(
+        "--fpx-profile", type=Path, help="指定本地 FPX 离线档案或自备参数文件，不加载松下 DLL"
+    )
     parser.add_argument(
         "--manual-index", type=Path, default=default_index(), help="本机帮助 SQLite 索引路径"
     )
@@ -105,7 +110,7 @@ def main():
             return
         if not args.root:
             parser.error("启动工程服务时需要 --root")
-        ws = Workspace(args.root, args.output, args.read_only)
+        ws = Workspace(args.root, args.output, args.read_only, args.fpx_profile)
     except (ValueError, OSError, sqlite3.Error) as e:
         parser.error(str(e))
     config = client_config(ws, path)

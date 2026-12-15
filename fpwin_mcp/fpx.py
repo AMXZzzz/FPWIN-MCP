@@ -162,9 +162,13 @@ class Network:
                 row["editable"] = self.base(fields) is not None
             elif kind == 9 and mode == 32 and device == 31:
                 row.update(instruction="F" + str(value), kind="function")
-            elif kind in (9, 11, 12) and device in (21, 40, 42) and mode in (0, 32):
-                operand = {21: "DT" + str(value), 40: "K" + str(value), 42: f"H{value:X}"}[device]
-                row.update(operand=operand, usage="argument")
+            elif kind in (9, 11, 12) and mode in (0, 32):
+                from .fpx_instructions import field
+
+                if kind == 11 and device in (2, 3, 4) and size != 65535:
+                    row.update(operand=f"T{value}", usage="argument")
+                elif operand := field(value, device, flags):
+                    row.update(operand=operand, usage="argument")
             yield row
 
     def mnemonic(self, kind, mode, start, size):
@@ -189,7 +193,9 @@ class Network:
         return ("OR", "AN", "ST")[last >> 14] + ("", "/", "↑", "↓")[mode]
 
     def base(self, fields):
-        value, kind, mode, device, _, _, _, size, index = fields
+        value, kind, mode, device, _, flags, layout, size, index = fields
+        if flags or layout != 0x1111:
+            return None
         if self.image[:2] != b"\x02\x00" or size != 1 or index >= self.count or value >= 1600:
             return None
         base = integer(self.words, index * 2) - value
@@ -295,18 +301,22 @@ class Native:
     """Pointers in self.refs are the only absolute addresses relocated on a length change."""
 
     @classmethod
-    def open(cls, raw):
+    def open(cls, raw, provider=None):
         profile = validate_header(raw[:HEADER])
         size = integer(raw, 422, 4)
         check(
             size >= 11 * len(LAYOUTS[profile]) and 0 < len(raw) - HEADER - size <= 16,
             "FPX 文件长度与目录不一致",
         )
-        payload = fpx_codec.transform(raw[HEADER:])
-        check(fpx_codec.transform(payload, encode=True) == raw[HEADER:], "FPX 容器回编码不一致")
-        return cls(raw[:HEADER] + payload)
+        if provider is not None:
+            provider.check_header(raw[:HEADER])
+        transform = provider.transform if provider is not None else fpx_codec.transform
+        payload = transform(raw[HEADER:])
+        check(transform(payload, encode=True) == raw[HEADER:], "FPX 容器回编码不一致")
+        return cls(raw[:HEADER] + payload, provider)
 
-    def __init__(self, data):
+    def __init__(self, data, provider=None):
+        self.provider = provider
         self.profile = validate_header(data[:HEADER])
         end = HEADER + integer(data, 422, 4)
         check(
@@ -469,6 +479,8 @@ class Native:
         return self.networks[i][number - 1]
 
     def summary(self):
+        from .fpx_instructions import summary as instruction_summary
+
         ops = Counter()
         total = Counter()
         mnemonics = Counter()
@@ -509,6 +521,7 @@ class Native:
             inferred_stack=dict(stack),
             step_coverage=dict(coverage),
             address_comments=len(self.comments),
+            **instruction_summary(self.networks),
             note=NOTE
             + (
                 " 本机 GR7 2.21 无法打开此 ET 机型样本，改写仅通过文件级复核。"
@@ -518,6 +531,8 @@ class Native:
         )
 
     def network(self, name, n, include_wires):
+        from .fpx_parallel import recover
+
         net = self.select(name, n)
         rows = list(net.rows(include_wires))
         enabled = self.programs[self.index(name)]["enabled"]
@@ -535,9 +550,22 @@ class Native:
             if row["editable"]:
                 row["editable"] = enabled and coverage[row["step_offset"]] == 1
             if row.get("operand"):
-                row["comments"] = self.comments.get((row["device_code"], row["value"]), (None, []))[1]
+                device = (
+                    4
+                    if row["kind_code"] == 11 and row["operand"].startswith("T")
+                    else row["device_code"]
+                )
+                row["comments"] = (
+                    self.comments.get((device, row["value"]), (None, []))[1]
+                    if row["operand"] == addr(device, row["value"])
+                    else []
+                )
         return net.meta(n) | dict(
-            name=name, enabled=enabled, language="FPX", includes_wires=include_wires
+            name=name,
+            enabled=enabled,
+            language="FPX",
+            includes_wires=include_wires,
+            topology=recover(net),
         ), rows
 
     def devices(self, query, usage):
@@ -611,10 +639,11 @@ class Native:
         if raw[398:416] in (bytes(18), b"-" * 18):
             raw[398:416] = self.data[380:398]
         raw.extend(bytes(16 - len(raw) % 16))
-        new = Native(bytes(raw))
+        new = Native(bytes(raw), self.provider)
         before, after = self.snapshot(), new.snapshot()
         check({int(k) for k in before if before[k] != after[k]} == allowed, "FPX 修改涉及未预期分区")
-        binary = bytes(raw[:HEADER]) + fpx_codec.transform(bytes(raw[HEADER:]), encode=True)
+        transform = self.provider.transform if self.provider is not None else fpx_codec.transform
+        binary = bytes(raw[:HEADER]) + transform(bytes(raw[HEADER:]), encode=True)
         return binary, new
 
     def edit_network(self, name, n, words, grid):
@@ -642,6 +671,21 @@ class Native:
                         "非目标网络发生了变化",
                     )
         return binary, new
+
+    def edit(self, operation, **args):
+        from .fpx_instructions import copy_network, set_operand
+        from .fpx_parallel import replace
+
+        methods = {
+            "rung": Native.set_rung,
+            "device": Native.set_device,
+            "comment": Native.set_comment,
+            "parallel": replace,
+            "operand": set_operand,
+            "copy": copy_network,
+        }
+        check(isinstance(operation, str) and operation in methods, "未知编辑方案")
+        return methods[operation](self, **args)
 
     def set_rung(self, name, number, contacts, coil):
         before = self.select(name, number).series()

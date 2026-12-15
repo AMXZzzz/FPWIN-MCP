@@ -6,7 +6,7 @@
 
 [![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
 
-**v0.8.0 · Python 3.11+ · MCP stdio · 43 tools in read-only mode · 62 in copy mode**
+**v0.9.0 · Python 3.11+ · MCP stdio · 44 tools in read-only mode · 66 in copy mode**
 
 ## Demo
 
@@ -55,7 +55,7 @@ Each stdio process has its own project snapshot. The service opens local files a
 | FPWIN Pro 7 `.pro` | Verified 7.7.4.0 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | Existing ST bodies, individual LD networks and selected settings on two verified FP-XH layouts |
 | `.asc` and ZIP exports | PRG, FB, FUN, DUT and GVL, declarations and code | Existing ST bodies, LD networks and supported fixed GVL addresses |
 | `lib/*.sul` | Inspect cached definitions and compare file digests | Companion files are copied unchanged |
-| GR7 `.fpx` | Inspect headers, native PBs, ladder cells, program words, and three sets of I/O comments | Edit simple series rungs, individual addresses and primary I/O comments in a new .fpx. Converted LD_GR remains read-only |
+| GR7 `.fpx` | Inspect headers, native PBs, ladder cells, program words, and three sets of I/O comments | Rebuild nested parallel paths and grouped outputs, copy verified networks and edit eligible operands, addresses and primary I/O comments in a new .fpx. Converted LD_GR remains read-only |
 
 Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html) into its GR/GR7 editor. Read the [conversion restrictions](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html) before migrating.
 
@@ -95,11 +95,13 @@ For write access install with `--root "D:\PLC\Projects" --output "D:\PLC\Review"
 
 ### Native GR7 projects
 
-Call `get_gr7_native_status` or run `--doctor`. Direct file access works without launching either IDE or converting to .pro. The outer file codec requires the verified `mew_lib.dll` from the tested Windows installation of Control FPWIN Pro 7.7.4.0 and the x86 .NET Framework 4.x C# compiler. The DLL is not bundled. Header inspection and exact copies remain available without it.
+Call `get_gr7_native_status` or run `--doctor`. The default outer codec uses the verified local `mew_lib.dll` and x86 C# compiler on Windows. To work without Panasonic DLLs on a second machine, prepare an authorized private `.fpxprofile` on the reference machine and pass it via `--fpx-profile`. This profile contains plaintext project data. It supports only the recorded blocks and combinations of them. Unknown blocks stop the operation. A new, unprepared .fpx generally still requires the reference machine. No Panasonic binaries or private files are bundled.
 
 Use `open_project`, `get_gr7_program`, then `get_gr7_network` and `get_gr7_steps` with a PB name or `#1` and a one-based network number. For a confirmed empty row, stage `set_gr7_rung` with `contacts=["R1","/R2"]` and `coil="R3"`. Each edit requires the latest whole-file `sha256`. Use `set_gr7_device` only for identified single-word X/Y/R fields of the same class, and `set_gr7_io_comment` for the primary label. Use the copy workflow above. Verification compares PBs, words and grids separately from the three sets of address labels. GR7 may reorder labels when saving.
 
-Tested on unprotected FP0R and FP-XH layouts. The FP-XH ET sample passed file checks only. The installed GR7 2.21 rejected both the unchanged and edited ET copies as an unsupported PLC model. [Native workflow and limits in Chinese](docs/gr7-native.md).
+Use `get_gr7_instructions` with `include_flow=true` to see the conditions feeding each output. For supported layouts, `set_gr7_parallel` builds nested branches and grouped coils, `copy_gr7_network` duplicates a verified network into an empty one in the same PB and `set_gr7_operand` replaces an eligible operand of the same type and width. [Runnable two-network example](examples/gr7_parallel.py) · [Profile workflow](docs/gr7-portable.md).
+
+GR7 2.21 opened and re-saved the 27-step FP0R and FP-XH test copies. On a separate FP-XH ET sample, all 340 networks with program words reassembled byte for byte. This result covers one file. GR7 2.21 rejected both the unchanged and edited ET copies as an unsupported PLC model. [Native workflow and limits in Chinese](docs/gr7-native.md).
 
 For supported FP-XH projects, call `get_plc_serial_ports` to check COM0 through COM3. Use `set_plc_serial_port` with `{"port":"COM1","station":2,"baud_rate":9600,"protocol":"Modbus RTU","expected_sha256":"<config_sha256>"}` and review the draft before saving. The workstation connection is separate. Protocol writes cover MEWTOCOL-COM and Modbus RTU. Model migration requires a matching target template created in Pro7.
 

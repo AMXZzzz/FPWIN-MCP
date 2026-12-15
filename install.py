@@ -47,6 +47,9 @@ def main():
         "--skip-index", action="store_true", help="Keep an existing index or skip manual discovery"
     )
     cli.add_argument("--manual-index", type=Path, help="Custom local SQLite index file")
+    cli.add_argument(
+        "--fpx-profile", type=Path, help="Use a private offline FPX profile without any DLL fallback"
+    )
     cli.add_argument("--source", action="store_true", help="Install from source even with a wheelhouse")
     args = cli.parse_args()
     if args.skip_index and (args.help_dir or args.gr7_dir):
@@ -57,6 +60,8 @@ def main():
         args.root = [HERE / "projects"]
         args.root[0].mkdir(exist_ok=True)
     params = []
+    if args.fpx_profile:
+        params.extend(["--fpx-profile", str(args.fpx_profile.resolve(strict=True))])
     if args.manual_index:
         params.extend(["--manual-index", str(args.manual_index.expanduser().absolute())])
     for p in args.root:
@@ -94,12 +99,16 @@ def main():
                 options.extend([flag, str(folder.expanduser().resolve())])
         invoke("--build-index", *(options or ["--if-present"]))
     info = json.loads(invoke("--doctor"))
-    expected_count = 43 if args.read_only else 62
+    expected_count = 44 if args.read_only else 66
     if info["version"] != __version__ or len(info["tools"]) != expected_count:
         raise SystemExit("Unexpected version or incomplete tool list")
     print(f"FPWIN-MCP {info['version']} | {info['status']['mode']} | {len(info['tools'])} tools")
     native = info["gr7_native"]
-    print("GR7 native FPX", native.get("codec") if native["available"] else native["reason"])
+    print(
+        "GR7 native FPX",
+        native["backend"],
+        native.get("codec", native.get("note", native.get("reason"))),
+    )
     manual = info["manual"]
     if manual["ready"]:
         print("Local index", manual["path"])

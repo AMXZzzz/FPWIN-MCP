@@ -35,7 +35,8 @@ class Gr7File:
     # Never let an observed header match implicitly select a Pro7 compatibility matrix.
     plc = None
 
-    def __init__(self, data):
+    def __init__(self, data, provider=None):
+        self.provider = provider
         check(
             len(data) > HEADER_SIZE and data.startswith(SIGNATURE), "非已识别的 GR7 .fpx 文件或文件截断"
         )
@@ -67,7 +68,7 @@ class Gr7File:
         if self.decoded is None:
             from .fpx import Native
 
-            self.decoded = Native.open(self.binary)
+            self.decoded = Native.open(self.binary, self.provider)
         return self.decoded
 
     def public(self):

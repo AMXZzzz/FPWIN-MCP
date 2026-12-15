@@ -49,7 +49,7 @@ async def verify(project, output, label, st, ld):
         print(status["plc"], status["counts"], status["networks"], "LD networks")
         assert status["sha256"] == sha256(original).hexdigest()
         assert (await call("get_project_status"))["project"] == str(project)
-        assert len(tools) == 62
+        assert len(tools) == 66
         if status["format"] == "pro":
             config = await call("get_plc_configuration")
             assert config["config_sha256"] == status["config_sha256"]
