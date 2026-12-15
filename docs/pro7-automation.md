@@ -1,6 +1,6 @@
 # 用本机 Pro7 导入 GR7 工程和编译离线副本
 
-FPWIN-MCP 0.7.0 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4.0，执行两个固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。两个任务单独发起，每次都需要核对 Pro7 的执行确认框。
+FPWIN-MCP 0.8.0 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4.0，执行两个固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。两个任务单独发起，每次都需要核对 Pro7 的执行确认框。
 
 已有导入后的 `.pro` 时，直接在只读模式使用下文的查询工具即可。无需安装 IDE 即可查阅已支持的工程格式。仅打开、检查、编辑、另存副本或建立手册索引均不会启动 Pro7。
 
@@ -55,7 +55,7 @@ $python = ".\.venv\Scripts\python.exe"
 
 ## 读 GR 梯形图
 
-转换后先打开返回的 `.pro`。原始 `.fpx` 快照只提供头部和摘要。程序视图由松下[从文件新建工程](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html)生成，使用 [GR/GR7 编辑器](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014352.html)。读出的名称、任务和网络号都属于转换稿。根据[松下导入限制](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html)，需关注加密块、未转换的网络、注释集和指令差异。保留原始工程，不能仅凭转换或编译成功判断程序等价。
+转换后先打开返回的 `.pro`。若需要原生编号和写回，请直接打开 `.fpx` 并按[原生读写指南](gr7-native.md)操作。程序视图由松下[从文件新建工程](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html)生成，使用 [GR/GR7 编辑器](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014352.html)。读出的名称、任务和网络号都属于转换稿。根据[松下导入限制](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html)，需关注加密块、未转换的网络、注释集和指令差异。保留原始工程，不能仅凭转换或编译成功判断程序等价。
 
 | 工具 | 示例参数 | 结果 |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ $python = ".\.venv\Scripts\python.exe"
 | `get_ladder_network` | `{"name":"Main","number":1}` | 获取原始 `NET_WORK` 文本和摘要，核对未识别记录或复杂分支 |
 | `get_pmx_runtime_writes` | `{}` | 定位包括 `F385_POS_WRITE_DATA` 在内的调用网络。梯形图的引脚与参数需结合图元核实 |
 
-`usage` 可选 `contact`、`coil`、`input`、`output`、`inout` 和 `unreferenced`。最后一项仅表示未找到显式引用的地址注释。索引寻址、批量读写、指令隐含范围和运行条件仍需人工核对。点位转换按已识别的位地址、[定时器触点](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014860.html)和[链接继电器](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014868.html)处理。其余地址保留原文。`LD_GR` 只读，不提供回写 `.fpx` 或双向转换。
+`usage` 可选 `contact`、`coil`、`input`、`output`、`inout` 和 `unreferenced`。最后一项仅表示未找到显式引用的地址注释。索引寻址、批量读写、指令隐含范围和运行条件仍需人工核对。点位转换按已识别的位地址、[定时器触点](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014860.html)和[链接继电器](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014868.html)处理。其余地址保留原文。转换后的 `LD_GR` 只读，不支持反向转换。
 
 ## 诊断、复核和故障处理
 

@@ -94,10 +94,12 @@ def main():
                 options.extend([flag, str(folder.expanduser().resolve())])
         invoke("--build-index", *(options or ["--if-present"]))
     info = json.loads(invoke("--doctor"))
-    expected_count = 41 if args.read_only else 57
+    expected_count = 43 if args.read_only else 62
     if info["version"] != __version__ or len(info["tools"]) != expected_count:
         raise SystemExit("Unexpected version or incomplete tool list")
     print(f"FPWIN-MCP {info['version']} | {info['status']['mode']} | {len(info['tools'])} tools")
+    native = info["gr7_native"]
+    print("GR7 native FPX", native.get("codec") if native["available"] else native["reason"])
     manual = info["manual"]
     if manual["ready"]:
         print("Local index", manual["path"])

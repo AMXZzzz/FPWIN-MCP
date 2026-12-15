@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import StrictInt
 
-from . import gr7_ladder
+from . import fpx_codec, gr7_ladder
 from .analysis import calls, declaration, inventory, validate
 from .compatibility import check_project
 from .compile_report import DEFAULT_LOG
@@ -39,7 +39,8 @@ def create_server(ws, manual_index=None):
         log_level="WARNING",
         instructions=(
             "FPWIN Pro 7.7.4.0 离线 .pro/.asc/.zip。每条连接独立。只读模式只能查阅。可写时按 open_project、读取、修改、preview_changes、"
-            "save_project 的顺序调用。只另存副本。保存沿用旧编译缓存。明确要求编译时使用 compile_project，导入 .fpx 时用 import_gr7_project。"
+            "save_project 的顺序调用。只另存副本。直接读 .fpx 用 get_gr7_program、get_gr7_network。set_gr7_* 仅暂存原生工程。"
+            "保存 .pro 沿用旧编译缓存。明确要求编译时使用 compile_project，显式转换 .fpx 到 .pro 时用 import_gr7_project。"
             "两种操作会启动本机 Pro7，需要核对执行确认框。用 get_pro7_status 查询任务，成功后用 open_project 打开输出的 .pro，再读 LD_GR。"
             "先区分电脑连接参数和 PLC 系统寄存器。FP-XH 串口优先用 get_plc_serial_ports。机型迁移只能使用兼容的目标模板。"
             "PMX 是工程里的定位初值。修改前用 get_pmx_runtime_writes 检查 F385 运行时写入。"
@@ -100,15 +101,28 @@ def create_server(ws, manual_index=None):
         return jobs.start("compile", expected_sha256)
 
     @tool(read)
+    def get_gr7_native_status() -> dict[str, object]:
+        """检查 Windows 本机 FPX 文件组件及 x86 桥接依赖，不启动 GR7 或 Pro7。"""
+        return fpx_codec.status()
+
+    @tool(read)
     def get_gr7_program() -> dict[str, object]:
-        """读取已转换的 LD_GR 程序、任务、网络数、指令及地址注释统计。单列 GR_1_README 转换说明。"""
+        """直接读取 .fpx 的原生程序块、网络、步数和注释统计，无需转换。已转换 .pro 则读取 LD_GR。两种编号不可混用。"""
+        if ws.opened.format == "fpx":
+            return ws.fpx().summary() | dict(sha256=ws.opened.sha256, editable=not ws.read_only)
         return gr7_ladder.program(ws.current)
 
     @tool(read)
     def get_gr7_network(
         name: str, number: StrictInt, include_wires: bool = True, offset: int = 0, limit: int = 100
     ) -> dict[str, object]:
-        """解析 LD_GR 整个网络中的触点、线圈、功能、变量、坐标与连线。原始文本另见 get_ladder_network。"""
+        """按原生 PB 名称或 #序号读 .fpx 网格及元件，序号从 1 起。返回 series 表示可识别的串联行。也可读取转换后的 LD_GR 网络。"""
+        if ws.opened.format == "fpx":
+            meta, rows = ws.fpx().network(name, number, include_wires)
+            if ws.read_only:
+                for row in rows:
+                    row["editable"] = False
+            return page(rows, offset, limit) | meta | dict(project_sha256=ws.opened.sha256)
         item, _, net = ws.network(name, number)
         meta, rows = gr7_ladder.network(ws.current, item, number, net[0], include_wires)
         return page(rows, offset, limit) | meta
@@ -117,12 +131,52 @@ def create_server(ws, manual_index=None):
     def search_gr7_devices(
         query: str = "", usage: str = "", offset: int = 0, limit: int = 100
     ) -> dict[str, object]:
-        """按 FP 地址、IEC 地址、操作数或注释查找 LD_GR 引用。usage 可选 contact、coil、input、output、inout 或 unreferenced。仅显式引用。"""
+        """按地址、操作数或注释查显式引用。用途选 contact、coil、unreferenced，原生 .fpx 另有 argument，转换稿另有 input、output、inout。"""
+        if ws.opened.format == "fpx":
+            return page(ws.fpx().devices(query, usage), offset, limit)
         return page(gr7_ladder.devices(ws.current, query, usage), offset, limit)
+
+    @tool(read)
+    def get_gr7_steps(
+        name: str, number: StrictInt, offset: int = 0, limit: int = 100
+    ) -> dict[str, object]:
+        """读取原生 .fpx 程序字及其图元、操作数和多字指令内偏移。PB 步号从零起。inferred_stack 表示无图元引用的栈指令推断，raw 表示未识别。"""
+        net = ws.fpx().select(name, number)
+        result = page(range(net.count), offset, limit)
+        result["items"] = net.steps(result["items"])
+        return result | net.meta(number) | dict(project_sha256=ws.opened.sha256)
+
+    @tool(edit)
+    def set_gr7_rung(
+        name: str, number: StrictInt, contacts: list[str], coil: str, expected_sha256: str
+    ) -> dict[str, object]:
+        """在 .fpx 普通空行或完全匹配的 R 串联行中暂存 1 至 9 个触点和普通 R 线圈。例 ["R1","/R2"] 和 "R3"。传当前整个文件的 sha256。"""
+        return ws.stage_fpx(
+            expected_sha256, "rung", name=name, number=number, contacts=contacts, coil=coil
+        )
+
+    @tool(edit)
+    def set_gr7_device(
+        name: str,
+        number: StrictInt,
+        row: StrictInt,
+        column: StrictInt,
+        address: str,
+        expected_sha256: str,
+    ) -> dict[str, object]:
+        """原生 .fpx 按行列替换可编辑单步触点或线圈的同类 X/Y/R 地址。传当前整个文件 sha256。只修改指定格与其对应的程序步。"""
+        return ws.stage_fpx(
+            expected_sha256, "device", name=name, number=number, row=row, column=column, address=address
+        )
+
+    @tool(edit)
+    def set_gr7_io_comment(address: str, comment: str, expected_sha256: str) -> dict[str, object]:
+        """新增或更新原生 X/Y/R 地址的第一套 I/O 注释。保留类型 2 和 3。传当前整个文件的 sha256。"""
+        return ws.stage_fpx(expected_sha256, "comment", address=address, comment=comment)
 
     @tool(session)
     def open_project(path: str) -> dict[str, object]:
-        """打开 .pro / .asc / .zip 或 GR7 .fpx 文件头快照，使用绝对路径或相对第一个根目录的路径。含有未保存修改时拒绝切换。"""
+        """打开 .pro / .asc / .zip 或 GR7 .fpx 快照。用 get_gr7_program 加载原生正文。含未保存修改时拒绝切换。"""
         return ws.load(path)
 
     @tool(read)
@@ -194,7 +248,10 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def list_ladder_networks(name: str) -> dict[str, object]:
-        """读取指定 LD 程序的全部网络标题及顺序。"""
+        """列出指定 LD、LD_GR 或原生 GR7 PB 的网络。原生 PB 也可用 #序号。"""
+        if ws.opened.format == "fpx":
+            p = ws.fpx()
+            return dict(items=[x.meta(n) for n, x in enumerate(p.networks[p.index(name)], 1)])
         item, src = ws.source(name)
         check(item["language"] in LADDERS, "请选择 LD 或 LD_GR 程序")
         return {
@@ -209,7 +266,7 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def compare_project(other_path: str, kind: str = "", shared_only: bool = False) -> dict[str, object]:
-        """对比本体、声明、任务和 PLC。可按 kind 筛选或仅比较重名对象。GR7 只比较两个 .fpx 文件头及正文摘要，不传筛选条件。"""
+        """对比本体、声明、任务和 PLC。GR7 比较两个 .fpx 的文件头及摘要，调用过 get_gr7_program 后还对比分区。"""
         return ws.compare(other_path, kind, shared_only)
 
     @tool(edit)
@@ -251,7 +308,7 @@ def create_server(ws, manual_index=None):
 
     @tool(edit)
     def save_project(name: str, diff_sha256: str) -> dict[str, object]:
-        """在输出目录新建同名子目录和同格式副本，复读验证后切换到副本。禁止覆盖。必须在 Pro7 编译全部。"""
+        """在输出目录新建同名子目录和同格式副本，复读验证后切换到副本。禁止覆盖。.fpx 应在 GR7 离线复核，.pro 需编译全部。"""
         return ws.save(name, diff_sha256)
 
     @tool(read)
@@ -365,7 +422,7 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def verify_saved_project(path: str) -> dict[str, object]:
-        """将磁盘副本与同目录 review.json 核对。GR7 比对文件头和正文摘要，其他格式区分对象、库、任务和 PLC 变化。"""
+        """将磁盘副本与 review.json 核对。GR7 原样副本查摘要，编辑副本另查程序和三套地址注释。其他格式区分对象、库、任务和 PLC 变化。"""
         return ws.verify_saved(path)
 
     @tool(session)

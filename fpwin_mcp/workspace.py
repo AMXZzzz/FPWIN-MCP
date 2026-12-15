@@ -23,7 +23,7 @@ from .configuration import (
     retention_changes,
 )
 from .gr7 import LIMIT as GR7_LIMIT
-from .gr7 import Gr7File
+from .gr7 import Gr7File, native_comparison
 from .pmx_usage import runtime_impact
 from .project import LADDERS, MAX_DATA, TITLE, Project, check, digest, network_title, networks
 
@@ -304,7 +304,15 @@ class Workspace:
         if self.project is None:
             return info | {"project": None}
         if isinstance(self.project, Gr7File):
-            return info | self.project.public() | dict(project=str(self.path), dirty=[])
+            return (
+                info
+                | self.project.public()
+                | dict(
+                    project=str(self.path),
+                    dirty=list(self.changes),
+                    editable=self.project.decoded is not None and not self.read_only,
+                )
+            )
         p = self.current
         edited = list(dict.fromkeys([*self.changes, *(p.addresses[r][-1] for r in self.locations)]))
         return info | dict(
@@ -561,7 +569,46 @@ class Workspace:
                 )
         return moves
 
+    def fpx(self):
+        check(isinstance(self.opened, Gr7File), "请先打开原生 .fpx 工程")
+        return self.opened.native()
+
+    def stage_fpx(self, expected_sha256, operation, **args):
+        self._writable()
+        check(self.opened.sha256 == expected_sha256, "FPX 工程摘要已变化，请获取当前 sha256")
+        self._unchanged()
+        native = self.fpx()
+        method = {"rung": native.set_rung, "device": native.set_device, "comment": native.set_comment}[
+            operation
+        ]
+        binary, prepared, change = method(**args)
+        edited = Gr7File(binary)
+        check(edited.native().data == prepared.data, "FPX 回读与暂存的正文不一致")
+        self.changes[f"{len(self.changes) + 1}.{operation}"] = change
+        self.project = edited
+        return dict(operation=operation, change=change, saved=False, sha256=edited.sha256)
+
     def preview(self, limit=12000, offset=0):
+        if isinstance(self.opened, Gr7File):
+            check(self.changes, "没有 GR7 暂存修改")
+            original, current = self.original.native(), self.fpx()
+            delta = native_comparison(
+                original.snapshot(),
+                current.snapshot(),
+                original.comment_digest(),
+                current.comment_digest(),
+            )
+            text = json.dumps(self.changes, ensure_ascii=False, indent=2)
+            return (
+                diff_slice(text, offset, limit)
+                | delta
+                | dict(
+                    changed=list(self.changes),
+                    source_sha256=self.original.sha256,
+                    staged_sha256=self.opened.sha256,
+                    diff_sha256=hash_json([self.original.sha256, self.opened.sha256, text]),
+                )
+            )
         current = self.current
         lines = []
         if self.migration_source:
@@ -611,7 +658,7 @@ class Workspace:
 
     def compare(self, other_path, kind="", shared_only=False):
         if isinstance(self.opened, Gr7File):
-            check(not kind and not shared_only, GR7_LIMIT)
+            check(not kind and not shared_only, "原生 FPX 比较不支持 kind 或 shared_only 筛选")
             return self.opened.compare(self.read(other_path, gr7=True))
         return compare(self.current, self.read(other_path), kind, shared_only)
 
@@ -692,7 +739,10 @@ class Workspace:
             out.write_bytes(p.binary)
             reread = read_file(out)
             check(reread == p.binary, "磁盘回读不一致")
-            if self.dirty:
+            native = isinstance(p, Gr7File) and self.dirty
+            if native:
+                check(Gr7File(reread).native().data == p.native().data, "GR7 副本正文回读不一致")
+            elif self.dirty:
                 args = {"settings": self.settings} if self.settings else {}
                 self.original.verify(reread, self.changes, self.locations, **args)
             manifest = result | {
@@ -700,6 +750,12 @@ class Workspace:
                 "manifest_version": 3 if isinstance(p, Gr7File) else 2,
                 "snapshot": snapshot(p),
             }
+            if native:
+                manifest.update(
+                    manifest_version=4,
+                    native_sections=p.native().snapshot(),
+                    address_comments_sha256=p.native().comment_digest(),
+                )
             (root / "review.json").write_text(
                 json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
             )
@@ -710,12 +766,33 @@ class Workspace:
 
     def save(self, name, diff_sha256):
         self._writable()
-        p = self.current
+        p = self.opened
         preview = self.preview() if self.dirty else None
         check(
             preview and preview["diff_sha256"] == diff_sha256,
             "缺少变更或差异已变化，请 preview_changes",
         )
+        if isinstance(p, Gr7File):
+            check(preview["changed_sections"], "没有实际程序或注释变化")
+            result = self._publish(
+                name,
+                p,
+                dict(
+                    operation="edit_fpx",
+                    sha256=p.sha256,
+                    source_sha256=self.original.sha256,
+                    diff_sha256=diff_sha256,
+                    changed=list(self.changes),
+                    changed_sections=preview["changed_sections"],
+                    libraries={},
+                    compiled_by_mcp=False,
+                    requires_gr7_review=True,
+                ),
+            )
+            self.path = Path(result["path"])
+            self.original = p
+            self.changes = {}
+            return result
         result = self._publish(
             name,
             p,
@@ -749,14 +826,15 @@ class Workspace:
         info = json.loads(read_file(manifest, 4 * 1024 * 1024).decode("utf-8"))
         gr7 = path.suffix.lower() == ".fpx"
         check(
-            info.get("manifest_version") in ((3,) if gr7 else (1, 2)) and info.get("path") == path.name,
+            info.get("manifest_version") in ((3, 4) if gr7 else (1, 2))
+            and info.get("path") == path.name,
             "复核清单与副本不对应",
         )
         saved = info["snapshot"]
         disk = self.read(path, gr7=gr7)
         actual = snapshot(disk)
         if gr7:
-            return dict(
+            result = dict(
                 scope="header_and_hashes",
                 same_binary=info["sha256"] == disk.sha256,
                 same_header=saved["header_sha256"] == actual["header_sha256"],
@@ -766,6 +844,16 @@ class Workspace:
                 actual_sha256=disk.sha256,
                 note=GR7_LIMIT,
             )
+            if info["manifest_version"] == 4:
+                result.update(
+                    native_comparison(
+                        info["native_sections"],
+                        disk.native().snapshot(),
+                        info.get("address_comments_sha256"),
+                        disk.native().comment_digest(),
+                    )
+                )
+            return result
 
         def indexed(s):
             index = {}

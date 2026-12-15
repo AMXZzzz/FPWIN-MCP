@@ -1,4 +1,4 @@
-"""Read the measured GR7 .fpx envelope without interpreting or rewriting its payload."""
+"""Header-only inspection is portable. Explicit program queries load the native reader."""
 
 from __future__ import annotations
 
@@ -14,8 +14,9 @@ HEADER_SIZE = 448
 SAMPLES = {
     "00c8004a": "FP0R C32CTT23",
     "006400a5": "FP-XH C30T, 40T, 60T",
+    "006400ae": "FP-XH C40ET, C60ET",
 }
-LIMIT = "当前 .fpx 快照只读文件头及摘要。用 import_gr7_project 调用本机 Pro7 转换副本，完成后打开返回的 .pro 读取 LD_GR 本体。"
+LIMIT = "当前为 .fpx 文件头快照。调用 get_gr7_program 直接读取原生 PB，或 import_gr7_project 单独转换至 .pro。"
 
 
 def _timestamp(raw):
@@ -48,6 +49,7 @@ class Gr7File:
         times = [_timestamp(data[i : i + 18]) for i in (362, 380, 398)]
         check(any(times), "GR7 文件头缺少有效时间")
         self.binary = data
+        self.decoded = None
         self.sha256 = digest(data)
         self.profile = data[8:12].hex()
         self.header = dict(
@@ -61,22 +63,31 @@ class Gr7File:
             payload_sha256=digest(memoryview(data)[start:]),
         )
 
+    def native(self):
+        if self.decoded is None:
+            from .fpx import Native
+
+            self.decoded = Native.open(self.binary)
+        return self.decoded
+
     def public(self):
         return dict(
             format=self.format,
-            scope="header_and_hashes",
+            scope="header_and_hashes" if self.decoded is None else "native_fpx",
             plc=None,
             sample_plc_hint=SAMPLES.get(self.profile),
             bytes=len(self.binary),
             sha256=self.sha256,
             **self.header,
-            program_decoded=False,
-            editable=False,
-            note=LIMIT,
+            program_decoded=self.decoded is not None,
+            editable=self.decoded is not None,
+            note=LIMIT
+            if self.decoded is None
+            else "已读取 FPX 原生程序，请用 get_gr7_network 查询网络。",
         )
 
     def compare(self, other):
-        return dict(
+        result = dict(
             scope="header_and_hashes",
             sha256=self.sha256,
             other_sha256=other.sha256,
@@ -91,3 +102,28 @@ class Gr7File:
             same_program=None,
             note=LIMIT,
         )
+        if self.decoded is not None:
+            result.update(
+                native_comparison(
+                    self.native().snapshot(),
+                    other.native().snapshot(),
+                    self.native().comment_digest(),
+                    other.native().comment_digest(),
+                )
+            )
+        return result
+
+
+def native_comparison(before, after, before_comments=None, after_comments=None):
+    changed = sorted(int(k) for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    return dict(
+        scope="native_fpx",
+        same_program=not {2, 3, 40}.intersection(changed),
+        same_address_comments=(
+            before_comments == after_comments
+            if before_comments is not None and after_comments is not None
+            else 61 not in changed
+        ),
+        changed_sections=changed,
+        note="程序比较覆盖 PB 记录、程序步及网格。I/O 注释按地址比较三套文本。分区摘要保留记录顺序，忽略重定位及文件头时间。",
+    )

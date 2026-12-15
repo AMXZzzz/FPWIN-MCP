@@ -51,9 +51,9 @@ def main():
             for f in z.namelist():
                 if f.endswith("/") or f == PREFIX + ".gitignore":
                     continue
-                if (
-                    Path(f).suffix.lower() not in (".py", ".md", ".toml")
-                    and f != PREFIX + ".gitattributes"
+                if Path(f).suffix.lower() not in (".py", ".md", ".toml") and f not in (
+                    PREFIX + ".gitattributes",
+                    PREFIX + "fpwin_mcp/ProjectFileCodec.cs",
                 ):
                     raise SystemExit(f"Unexpected tracked file {f}")
                 if ".local." in f or any(t in Path(f).parts for t in ("work", "projects", ".venv")):

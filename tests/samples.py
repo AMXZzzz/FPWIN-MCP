@@ -17,6 +17,49 @@ def gr7(profile="00c8004a", second=b"2026/01/0203:04:05", body=bytes(range(64)))
     return bytes(header) + body
 
 
+def plain_fpx():
+    """Artificial, unencoded FP0R-shaped records, including an empty PB and three labels."""
+    ids = (1, 2, 3, 4, 5, 6, 40, 56, 61, 62, 63, 60, 201, 202, 203, 301, 40960)
+    header = bytearray(gr7()[:448])
+    pack_into(">H", header, 20, len(ids))
+    header[416:422] = bytes.fromhex("000100000000")
+    header[426:] = b"\xff\xff" + bytes(4) + b"\xff" * 16
+
+    def text(s):
+        raw = s.encode("utf-16le")
+        return pack(">H", len(raw) // 2) + raw + bytes(len(raw))
+
+    def ptr(a):
+        return pack(">Q", a)
+
+    directory = bytearray()
+    data = bytearray()
+    for k in ids:
+        a = 448 + 11 * len(ids) + len(data)
+        directory += pack(">HBQ", k, 16, a)
+        if k == 2:
+            data += bytes(39) + pack(">H", 1) + ptr(a + 59) + bytes(10)
+            data += text("Fixture") + text("PB") + text("Demo") + pack(">2xB H B B 18x", 1, 1, 1, 1)
+        elif k == 3:
+            data += ptr(a + 8) + pack(">H14x", 2) + bytes(32)
+        elif k == 40:
+            data += ptr(a + 8) + pack(">B31xH", 10, 2) + ptr(a + 58) + ptr(a + 270)
+            grid = (bytes(16) + bytes([255]) * 4) * 10
+            data += (pack(">HIIH", 512, 0, 0, 1) + grid) * 2
+        elif k == 61:
+            info = pack(">I28xHHI", 1, 65535, 2, 1) + text("样本") + text("beta") + text("gamma")
+            data += ptr(a + 16) + ptr(a + 16 + len(info)) + info + ptr(a + 24 + len(info)) + bytes(32)
+        elif k in (62, 60):
+            data += ptr(a + 8) + bytes(32)
+        elif k == 63:
+            data += ptr(a) + ptr(a + 48) + bytes(32) + ptr(a + 56) + bytes(32)
+        elif k not in (4, 6, 56, 301):
+            data += b"opaque"
+    payload = directory + data
+    pack_into(">I", header, 422, len(payload))
+    return bytes(header + payload + bytes(16 - len(payload) % 16))
+
+
 HEADER = "(*FPWIN Pro:5033386F8EB641EA\n  VERSION:7.7.4.0*)\n"
 GLOBALS = """GLOBAL_VARIABLE_LIST Globals
 VAR_GLOBAL RETAIN

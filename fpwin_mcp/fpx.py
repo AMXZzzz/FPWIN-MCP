@@ -1,0 +1,710 @@
+"""Structural reader for the measured unprotected 16-bit GR7 FPX project layout.
+
+File pointers are absolute big-endian fields. A network contains both a drawing
+(section 40) and executable words (section 3). Neither representation is optional.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import struct
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime
+
+from . import fpx_codec
+from .gr7 import HEADER_SIZE as HEADER
+from .gr7 import SIGNATURE
+from .project import check, digest
+
+COMMON = (1, 2, 3, 4, 5, 6, 40, 56, 61, 62, 63, 60, 201, 202, 203, 301)
+LAYOUTS = {
+    "00c8004a": COMMON + (40960,),
+    "006400a5": COMMON + (501, 40960),
+    "006400ae": COMMON + (501, 7, 40960),
+}
+NOTE = "GR7 原生 PB 和网络编号从 1 开始。保留无程序步网络和未知图元。未验证运行行为，变更后应在 GR7 离线复核、转换。"
+CELL = struct.Struct(">QBBBBHHHH")
+KINDS = {
+    0: "space",
+    1: "contact",
+    2: "latch",
+    3: "coil",
+    4: "wire",
+    5: "continuation_5",
+    6: "continuation_6",
+    9: "function_field",
+    10: "instruction",
+    11: "instruction_field",
+    12: "instruction_field",
+}
+PREFIX = {0: "X", 1: "Y", 2: "R", 3: "L", 4: "T", 21: "DT"}
+MODES = ("normally_open", "normally_closed", "rising_edge", "falling_edge")
+# Inferred from the sampled networks, not a vendor-specified binary encoding.
+# Never interpret a word inside a multiword instruction as a stack operation.
+STACK_HINTS = {"FF80": "ORS", "FF88": "ANS", "FF90": "PSHS", "FF98": "RDS", "FFA0": "POPS"}
+# Only single-word, verified forms. Extended and computed operands are preserved.
+BASES = {
+    (1, 0, 0): (0x3800, 0x7800, 0xB800),
+    (1, 1, 0): (0x5800, 0x9800),
+    (1, 0, 1): (0x7000,),
+    (1, 0, 2): (0x2900, 0x6900, 0xA900),
+    (1, 1, 2): (0x0900, 0x4900, 0x8900),
+    (3, 0, 1): (0xD000,),
+    (3, 0, 2): (0xC900,),
+}
+
+
+def integer(data, pos, width=2):
+    check(0 <= pos <= len(data) - width, "FPX 数值字段被截断")
+    return int.from_bytes(data[pos : pos + width], "big")
+
+
+def addr(device, value):
+    if device not in PREFIX:
+        return ""
+    word, bit = divmod(value, 16)
+    return PREFIX[device] + (f"{word or ''}{bit:X}" if device < 4 else str(value))
+
+
+def bit_address(text):
+    m = re.fullmatch(r"([RXY])([1-9][0-9]?)?([0-9A-F])", text.upper())
+    check(m, "写入仅支持 X、Y、R 普通位地址，字编号 0 至 99，例如 R0、R1A")
+    return "XYR".index(m[1]), int(m[2] or 0) * 16 + int(m[3], 16)
+
+
+def read_text(data, pos, end):
+    size = integer(data, pos)
+    next_pos = pos + 2 + 4 * size
+    check(next_pos <= end, "GR7 字符串被截断")
+    text = data[pos + 2 : pos + 2 + size * 2].decode("utf-16le")
+    return text, next_pos
+
+
+def encoded_text(text):
+    raw = text.encode("utf-16le")
+    check(
+        len(raw) <= 64 and not any(ord(ch) < 32 for ch in text), "注释最多 32 个 UTF-16 单元，不含控制符"
+    )
+    return struct.pack(">H", len(raw) // 2) + raw + bytes(len(raw))
+
+
+def rung(contacts, coil):
+    """Generate a single row of 1..9 series contacts with an ordinary internal relay coil."""
+    check(1 <= len(contacts) <= 9, "需要 1 至 9 个串联触点")
+    fields = []
+    words = []
+    for i, s in enumerate(contacts):
+        inverse = s.startswith("/")
+        group, value = bit_address(s.removeprefix("/"))
+        check(group == 2, "串联网络只支持 R 内部继电器")
+        fields.append(CELL.pack(value, 1, int(inverse), 2, 1, 0, 0x1111, 1, i))
+        words.append((0x6900 if i else 0xA900) - (0x2000 if inverse else 0) + value)
+    for _ in range(9 - len(fields)):
+        fields.append(CELL.pack(0, 4, 0, 0, 1, 0, 0x1111, 65535, 65535))
+    group, value = bit_address(coil)
+    check(group == 2, "串联网络仅允许 R 线圈")
+    fields.append(CELL.pack(value, 3, 0, 2, 1, 0, 0x1111, 1, len(words)))
+    words.append(0xC900 + value)
+    return b"".join(struct.pack(">H", v) for v in words), b"".join(fields)
+
+
+@dataclass(frozen=True)
+class Network:
+    code: int
+    grid: int
+    words: bytes
+    image: bytes
+
+    @property
+    def sha(self):
+        return digest(self.words + self.image)
+
+    @property
+    def count(self):
+        return len(self.words) // 2
+
+    @property
+    def start(self):
+        return integer(self.image, 2, 4)
+
+    def rows(self, include_wires=True):
+        for i, fields in enumerate(CELL.iter_unpack(self.image[12:])):
+            value, kind, mode, device, links, flags, layout, size, offset = fields
+            if not include_wires and kind in (0, 4):
+                continue
+            row = dict(
+                row=i // 10 + 1,
+                column=i % 10 + 1,
+                kind=KINDS.get(kind, "unknown"),
+                kind_code=kind,
+                value=value,
+                mode_code=mode,
+                device_code=device,
+                links=links,
+                flags=flags,
+                layout=layout,
+                step_count=size if size != 65535 else None,
+                step_offset=offset if offset != 65535 else None,
+                editable=False,
+            )
+            if kind in (1, 2, 3):
+                row.update(operand=addr(device, value), usage="contact" if kind == 1 else "coil")
+                if kind == 1 and mode < len(MODES):
+                    row["mode"] = MODES[mode]
+                elif kind == 2 and mode in (0, 4):
+                    row["mode"] = "set" if mode == 0 else "reset"
+                elif kind == 3 and not mode:
+                    row["mode"] = "normal"
+                if mnemonic := self.mnemonic(kind, mode, offset, size):
+                    row["mnemonic"] = mnemonic
+                row["editable"] = self.base(fields) is not None
+            elif kind == 9 and mode == 32 and device == 31:
+                row.update(instruction="F" + str(value), kind="function")
+            elif kind in (9, 11, 12) and device in (21, 40, 42) and mode in (0, 32):
+                operand = {21: "DT" + str(value), 40: "K" + str(value), 42: f"H{value:X}"}[device]
+                row.update(operand=operand, usage="argument")
+            yield row
+
+    def mnemonic(self, kind, mode, start, size):
+        """Cross-check a measured contact or output word pattern against its grid mode."""
+        if not size or size > 3 or start + size > self.count:
+            return None
+        first = integer(self.words, 2 * start)
+        last = integer(self.words, 2 * (start + size - 1))
+        prefix = first & 0xFFF0
+        if kind == 2 and size == 3:
+            return {(0, 0xF8EE): "SET", (4, 0xF8EF): "RST"}.get((mode, first))
+        if size > 2:
+            return None
+        if kind == 3 and not mode and last >> 13 == 6 and (size == 1 or prefix == 0xFFF0):
+            return "OT"
+        if kind != 1 or mode >= len(MODES) or last >> 14 == 3 or bool(last & 0x2000) == (mode == 1):
+            return None
+        if mode < 2 and size == 2 and prefix != 0xFFF0:
+            return None
+        if mode >= 2 and (size != 2 or prefix not in (0xE8E0, 0xE8F0, 0xFFF0)):
+            return None
+        return ("OR", "AN", "ST")[last >> 14] + ("", "/", "↑", "↓")[mode]
+
+    def base(self, fields):
+        value, kind, mode, device, _, _, _, size, index = fields
+        if self.image[:2] != b"\x02\x00" or size != 1 or index >= self.count or value >= 1600:
+            return None
+        base = integer(self.words, index * 2) - value
+        if base in BASES.get((kind, mode, device), ()):
+            return base
+        return None
+
+    def steps(self, indices):
+        """Map a page of 16-bit words to exactly the spans recorded by the GR7 editor."""
+        items = {
+            i: dict(
+                step=self.start + i,
+                word=self.words[2 * i : 2 * i + 2].hex().upper(),
+                cells=[],
+                source="raw",
+            )
+            for i in indices
+        }
+        if not items:
+            return []
+        for cell in self.rows():
+            start, size = cell["step_offset"], cell["step_count"]
+            if start is None or not size:
+                continue
+            for i in range(max(start, indices.start), min(start + size, indices.stop)):
+                details = {
+                    k: cell[k]
+                    for k in (
+                        "row",
+                        "column",
+                        "kind",
+                        "mode",
+                        "operand",
+                        "mnemonic",
+                        "instruction",
+                        "step_count",
+                    )
+                    if k in cell
+                }
+                items[i]["cells"].append(dict(word_in_cell=i - start, **details))
+                items[i]["source"] = "grid"
+        for item in items.values():
+            if not item["cells"] and item["word"] in STACK_HINTS:
+                item.update(source="inferred_stack", inferred_mnemonic=STACK_HINTS[item["word"]])
+        return list(items.values())
+
+    def series(self):
+        """Reject branches and noncanonical grid records, even when they look like a simple row."""
+        if self.image[:2] != b"\x02\x00" or len(self.image) != 212:
+            return None
+        raw = self.image[12:]
+        if not self.words and raw == (bytes(16) + b"\xff" * 4) * 10:
+            return dict(contacts=[], coil="")
+        cells = list(CELL.iter_unpack(raw))
+        args = []
+        for value, kind, mode, dev, *_ in cells[:9]:
+            if kind == 4:
+                break
+            if kind != 1 or mode not in (0, 1) or dev != 2 or value >= 1600:
+                return None
+            args.append(("/" if mode else "") + addr(2, value))
+        if not args or cells[-1][0] >= 1600:
+            return None
+        dest = addr(2, cells[-1][0])
+        if rung(args, dest) == (self.words, raw):
+            return dict(contacts=args, coil=dest)
+        return None
+
+    def meta(self, n):
+        return dict(
+            number=n,
+            sha256=self.sha,
+            start_step=self.start,
+            steps=self.count,
+            rows=integer(self.image, 10),
+            type_code=self.image[0],
+            flag=self.image[1],
+            series=self.series(),
+        )
+
+
+def validate_header(header):
+    check(
+        len(header) == HEADER and header.startswith(SIGNATURE) and integer(header, 16, 4) == HEADER,
+        "FPX 文件头签名或长度异常",
+    )
+    profile = header[8:12].hex()
+    check(
+        profile in LAYOUTS and integer(header, 20) == len(LAYOUTS[profile]),
+        "未验证的 GR7 机型或文件目录布局",
+    )
+    check(
+        header[12:16] == bytes(4)
+        and header[22:362] == bytes(340)
+        and header[416:422] == b"\x00\x01" + bytes(4)
+        and header[426:] == b"\xff\xff" + bytes(4) + b"\xff" * 16,
+        "文件保护标记或头部布局不受支持，仅处理已验证的普通工程",
+    )
+    return profile
+
+
+class Native:
+    """Pointers in self.refs are the only absolute addresses relocated on a length change."""
+
+    @classmethod
+    def open(cls, raw):
+        profile = validate_header(raw[:HEADER])
+        size = integer(raw, 422, 4)
+        check(
+            size >= 11 * len(LAYOUTS[profile]) and 0 < len(raw) - HEADER - size <= 16,
+            "FPX 文件长度与目录不一致",
+        )
+        payload = fpx_codec.transform(raw[HEADER:])
+        check(fpx_codec.transform(payload, encode=True) == raw[HEADER:], "FPX 容器回编码不一致")
+        return cls(raw[:HEADER] + payload)
+
+    def __init__(self, data):
+        self.profile = validate_header(data[:HEADER])
+        end = HEADER + integer(data, 422, 4)
+        check(
+            0 < len(data) - end <= 16 and len(data) % 16 == 0 and not any(data[end:]),
+            "正文长度或尾部填充异常",
+        )
+        self.data = data[:end]
+        self.refs = {}
+        self.sections = {}
+        self.programs = []
+        self.networks = []
+        self.comments = {}
+        ids = LAYOUTS[self.profile]
+        check(end >= HEADER + 11 * len(ids), "FPX 目录被截断")
+        starts = []
+        for i, k in enumerate(ids):
+            pos = HEADER + 11 * i
+            check(integer(data, pos) == k and data[pos + 2] == 16, "FPX 目录记录类型异常")
+            starts.append(self.ptr(pos + 3))
+        check(
+            starts[0] == HEADER + 11 * len(ids) and starts == sorted(starts) and starts[-1] < end,
+            "FPX 分区越界",
+        )
+        for i, k in enumerate(ids):
+            self.sections[k] = (starts[i], starts[i + 1] if i + 1 < len(ids) else end)
+        self.read_programs()
+        self.read_other_sections()
+        self.read_comments()
+
+    def ptr(self, pos):
+        target = integer(self.data, pos, 8)
+        check(HEADER <= target < len(self.data), "FPX 指针越界")
+        self.refs[pos] = target
+        return target
+
+    def spans(self, pos, count, end, gap=0):
+        check(0 < count <= 65535 and pos + count * 8 + gap <= end, "FPX 指针表超出分区")
+        starts = [self.ptr(pos + 8 * i) for i in range(count)] + [end]
+        check(
+            starts[0] == pos + count * 8 + gap
+            and all(a < b for a, b in zip(starts[:-1], starts[1:], strict=True)),
+            "FPX 索引与记录区不一致",
+        )
+        return list(zip(starts[:-1], starts[1:], strict=True))
+
+    def read_programs(self):
+        buf = self.data
+        pb, end = self.sections[2]
+        n = integer(buf, pb + 39)
+        check(1 <= n <= 1024, "程序块数量异常")
+        names = self.spans(pb + 41, n, end, 10)
+        codes = self.spans(self.sections[3][0], n, self.sections[3][1])
+        grids = self.spans(self.sections[40][0], n, self.sections[40][1])
+        for i, ((p, e), (c, ce), (g, ge)) in enumerate(zip(names, codes, grids, strict=True), 1):
+            labels = []
+            for _ in range(3):
+                text, p = read_text(buf, p, e)
+                labels.append(text)
+            check(
+                p + 25 == e
+                and integer(buf, p + 3) == i
+                and buf[p + 2] in (0, 1)
+                and buf[p + 5] == 1
+                and buf[p + 6] == buf[p + 2]
+                and not any(buf[p + 7 : e]),
+                "未支持的 PB 标志或程序块顺序",
+            )
+            count = integer(buf, c)
+            check(
+                c + 16 <= ce
+                and not any(buf[c + 2 : c + 16])
+                and buf[g : g + 32] == b"\x0a" + bytes(31)
+                and integer(buf, g + 32) == count,
+                "程序区和梯形图区网络数量不一致",
+            )
+            c += 16
+            nets = []
+            step = 0
+            for start, stop in self.spans(g + 34, count, ge):
+                size = integer(buf, c, 4)
+                nxt = c + 16 + 2 * size
+                image = buf[start:stop]
+                check(
+                    nxt <= ce
+                    and not any(buf[c + 4 : c + 16])
+                    and len(image) >= 212
+                    and len(image) == 12 + 200 * integer(image, 10)
+                    and integer(image, 2, 4) == step
+                    and integer(image, 6, 4) == size,
+                    "原生程序步、网络位置或网格尺寸不一致",
+                )
+                net = Network(c, start, buf[c + 16 : nxt], image)
+                if size:
+                    for *_, length, idx in CELL.iter_unpack(image[12:]):
+                        check((length == idx == 65535) or idx + length <= size, "元件的程序步引用越界")
+                nets.append(net)
+                c = nxt
+                step += size
+            check(c == ce, "程序步区存在未解析数据")
+            self.programs.append(
+                dict(
+                    object_id=i,
+                    name=labels[0],
+                    names=labels,
+                    enabled=bool(buf[p + 2]),
+                    networks=count,
+                    networks_with_steps=sum(bool(x.count) for x in nets),
+                    steps=step,
+                )
+            )
+            self.networks.append(nets)
+
+    def read_other_sections(self):
+        size = len(self.programs)
+        for k in (60, 62):
+            a, b = self.sections[k]
+            self.spans(a, size, b)
+        a, b = self.sections[63]
+        check(self.ptr(a) == a and self.ptr(a + 8) == a + 48, "不支持的局部数据布局")
+        self.spans(a + 48, size, b)
+        a, b = self.sections[61]
+        (self.comment_start, self.comment_end), (local, stop) = self.spans(a, 2, b)
+        self.spans(local, size, stop)
+        if 501 in self.sections:
+            a, b = self.sections[501]
+            check(integer(self.data, a, 4) == 3 and b - a == 3512, "未支持的 PMX 子表")
+            for i, off in enumerate((40, 104, 508)):
+                check(self.ptr(a + 8 + 12 * i) == a + off, "PMX 子表地址异常")
+
+    def read_comments(self):
+        b = self.data
+        p = self.comment_start
+        n = integer(b, p, 4)
+        p += 32
+        check(n * 14 <= self.comment_end - p, "I/O 注释记录数异常")
+        for _ in range(n):
+            check(integer(b, p) == 65535, "未识别的 I/O 注释记录")
+            key = (integer(b, p + 2), integer(b, p + 4, 4))
+            check(key not in self.comments, "I/O 注释键重复")
+            pos = p + 8
+            labels = []
+            p = pos
+            for _ in range(3):
+                text, p = read_text(b, p, self.comment_end)
+                labels.append(text)
+            self.comments[key] = (pos, labels)
+        check(p == self.comment_end, "I/O 注释表长度不一致")
+
+    def index(self, name):
+        candidates = [i for i, p in enumerate(self.programs) if name.casefold() == p["name"].casefold()]
+        if re.fullmatch(r"#[1-9][0-9]{0,3}", name):
+            i = int(name[1:]) - 1
+            candidates = [i] if i < len(self.programs) else []
+        check(len(candidates) == 1, "请指定唯一的 PB 名称或 #序号")
+        return candidates[0]
+
+    def select(self, name, number):
+        i = self.index(name)
+        check(1 <= number <= len(self.networks[i]), "GR7 网络编号越界")
+        return self.networks[i][number - 1]
+
+    def summary(self):
+        ops = Counter()
+        total = Counter()
+        mnemonics = Counter()
+        stack = Counter()
+        coverage = Counter(grid=0, inferred_stack=0, raw=0)
+        for nets in self.networks:
+            for net in nets:
+                bound = bytearray(net.count)
+                for row in net.rows():
+                    total[row["kind"]] += 1
+                    if "instruction" in row:
+                        ops[row["instruction"]] += 1
+                    if "mnemonic" in row:
+                        mnemonics[row["mnemonic"]] += 1
+                    start, size = row["step_offset"], row["step_count"]
+                    if net.count and start is not None and size:
+                        bound[start : start + size] = b"\x01" * size
+                coverage["grid"] += bound.count(1)
+                for i, used in enumerate(bound):
+                    if not used:
+                        word = net.words[2 * i : 2 * i + 2].hex().upper()
+                        if word in STACK_HINTS:
+                            stack[STACK_HINTS[word]] += 1
+                            coverage["inferred_stack"] += 1
+                        else:
+                            coverage["raw"] += 1
+        return dict(
+            language="FPX",
+            program_decoded=True,
+            programs=self.programs,
+            profile_code=self.profile,
+            total_networks=sum(len(nets) for nets in self.networks),
+            networks_with_steps=sum(p["networks_with_steps"] for p in self.programs),
+            steps=sum(p["steps"] for p in self.programs),
+            elements=dict(total),
+            instructions=dict(ops),
+            mnemonics=dict(mnemonics),
+            inferred_stack=dict(stack),
+            step_coverage=dict(coverage),
+            address_comments=len(self.comments),
+            note=NOTE
+            + (
+                " 本机 GR7 2.21 无法打开此 ET 机型样本，改写仅通过文件级复核。"
+                if self.profile == "006400ae"
+                else ""
+            ),
+        )
+
+    def network(self, name, n, include_wires):
+        net = self.select(name, n)
+        rows = list(net.rows(include_wires))
+        enabled = self.programs[self.index(name)]["enabled"]
+        # A single instruction may span several fields. Never advertise its
+        # operands as individually writable when their step ranges intersect.
+        coverage = [0] * (net.count + 1)
+        if net.count:
+            for *_, length, start in CELL.iter_unpack(net.image[12:]):
+                if length != 65535:
+                    coverage[start] += 1
+                    coverage[start + length] -= 1
+            for i in range(1, net.count):
+                coverage[i] += coverage[i - 1]
+        for row in rows:
+            if row["editable"]:
+                row["editable"] = enabled and coverage[row["step_offset"]] == 1
+            if row.get("operand"):
+                row["comments"] = self.comments.get((row["device_code"], row["value"]), (None, []))[1]
+        return net.meta(n) | dict(
+            name=name, enabled=enabled, language="FPX", includes_wires=include_wires
+        ), rows
+
+    def devices(self, query, usage):
+        check(
+            usage in ("", "coil", "contact", "argument", "unreferenced"),
+            "原生用途可选 contact、coil、argument、unreferenced",
+        )
+        groups = {}
+        for (dev, value), (_, labels) in self.comments.items():
+            name = addr(dev, value) or f"#{dev}/{value}"
+            groups[name] = (labels, [])
+        for pb, nets in zip(self.programs, self.networks, strict=True):
+            for n, net in enumerate(nets, 1):
+                for r in net.rows(False):
+                    if name := r.get("operand"):
+                        groups.setdefault(name, ([], []))[1].append(
+                            dict(
+                                name=pb["name"],
+                                object_id=pb["object_id"],
+                                network=n,
+                                row=r["row"],
+                                column=r["column"],
+                                usage=r["usage"],
+                                has_steps=bool(net.count),
+                            )
+                        )
+        needle = query.strip().upper()
+        matches = []
+        for name, (labels, refs) in groups.items():
+            if needle in groups:
+                if name != needle:
+                    continue
+            elif needle not in name and not any(needle in label.upper() for label in labels):
+                continue
+            if usage == "unreferenced" and refs:
+                continue
+            for ref in refs or [None]:
+                if usage in ("", "unreferenced") or (ref and ref["usage"] == usage):
+                    matches.append(dict(operand=name, comments=labels, reference=ref))
+        return matches
+
+    def comment_digest(self):
+        # GR7 can reorder its I/O table on save. Compare by address, including all languages.
+        values = sorted(
+            (device, value, labels) for (device, value), (_, labels) in self.comments.items()
+        )
+        return digest(json.dumps(values, separators=(",", ":")).encode("ascii"))
+
+    def snapshot(self):
+        # Remove only relocation fields so untouched sections compare across length changes.
+        raw = bytearray(self.data)
+        for k in self.refs:
+            raw[k : k + 8] = bytes(8)
+        return {str(k): digest(raw[a:b]) for k, (a, b) in self.sections.items()}
+
+    def rewrite(self, changes, allowed):
+        """Splice validated records, relocate known pointers, reparse and compare other sections."""
+        raw = bytearray(self.data)
+        moves = [(pos + size, len(new) - size) for pos, size, new in changes if len(new) != size]
+        for pos, target in self.refs.items():
+            delta = sum(shift for end, shift in moves if end <= target)
+            if delta:
+                struct.pack_into(">Q", raw, pos, target + delta)
+        last = len(raw)
+        for start, length, new in sorted(changes, reverse=True):
+            check(HEADER <= start and start + length <= last, "FPX 修改区间重叠")
+            raw[start : start + length] = new
+            last = start
+        struct.pack_into(">I", raw, 422, len(raw) - HEADER)
+        raw[380:398] = datetime.now().strftime("%Y/%m/%d%H:%M:%S").encode("ascii")
+        if raw[398:416] in (bytes(18), b"-" * 18):
+            raw[398:416] = self.data[380:398]
+        raw.extend(bytes(16 - len(raw) % 16))
+        new = Native(bytes(raw))
+        before, after = self.snapshot(), new.snapshot()
+        check({int(k) for k in before if before[k] != after[k]} == allowed, "FPX 修改涉及未预期分区")
+        binary = bytes(raw[:HEADER]) + fpx_codec.transform(bytes(raw[HEADER:]), encode=True)
+        return binary, new
+
+    def edit_network(self, name, n, words, grid):
+        i = self.index(name)
+        old = self.select(name, n)
+        check(self.programs[i]["enabled"] and old.image[:2] == b"\x02\x00", "仅编辑已启用的普通网络")
+        check(old.words != words or old.image[12:] != grid, "网络没有变化")
+        size = len(words) // 2
+        changes = [
+            (old.code, 16 + len(old.words), struct.pack(">I12x", size) + words),
+            (old.grid + 6, len(old.image) - 6, struct.pack(">IH", size, len(grid) // 200) + grid),
+        ]
+        if delta := size - old.count:
+            for later in self.networks[i][n:]:
+                changes.append((later.grid + 2, 4, struct.pack(">I", later.start + delta)))
+        binary, new = self.rewrite(changes, {3, 40})
+        current = new.select(name, n)
+        check(current.words == words and current.image[12:] == grid, "程序步与网格回读不一致")
+        for previous, updated in zip(self.networks, new.networks, strict=True):
+            for a, b in zip(previous, updated, strict=True):
+                if a is not old:
+                    # Only the absolute start step can move in a subsequent network.
+                    check(
+                        a.words == b.words and a.image[:2] == b.image[:2] and a.image[6:] == b.image[6:],
+                        "非目标网络发生了变化",
+                    )
+        return binary, new
+
+    def set_rung(self, name, number, contacts, coil):
+        before = self.select(name, number).series()
+        check(before is not None, "仅替换原生空白行或完全匹配的 R 串联网络")
+        code, grid = rung(contacts, coil)
+        binary, new = self.edit_network(name, number, code, grid)
+        after = new.select(name, number).series()
+        check(after is not None, "串联网络复核失败")
+        return binary, new, dict(pb=name, network=number, before=before, after=after)
+
+    def set_device(self, name, number, row, column, address):
+        net = self.select(name, number)
+        check(1 <= row <= integer(net.image, 10) and 1 <= column <= 10, "元件行列越界")
+        pos = ((row - 1) * 10 + column - 1) * 20
+        fields = CELL.unpack_from(net.image, 12 + pos)
+        base = net.base(fields)
+        check(base is not None, "仅支持已识别的普通单步触点、线圈")
+        device, value = bit_address(address)
+        check(device == fields[3] and value != fields[0], "请选择同一元件类型的其他地址")
+        idx = fields[-1]
+        check(
+            sum(
+                1
+                for *_, count, offset in CELL.iter_unpack(net.image[12:])
+                if offset <= idx < offset + count
+            )
+            == 1,
+            "元件共享程序步，拒绝局部替换",
+        )
+        words, grid = bytearray(net.words), bytearray(net.image[12:])
+        struct.pack_into(">H", words, 2 * idx, base + value)
+        struct.pack_into(">Q", grid, pos, value)
+        binary, new = self.edit_network(name, number, bytes(words), bytes(grid))
+        return (
+            binary,
+            new,
+            dict(
+                pb=name,
+                network=number,
+                row=row,
+                column=column,
+                before=addr(device, fields[0]),
+                after=addr(device, value),
+            ),
+        )
+
+    def set_comment(self, address, comment):
+        key = bit_address(address)
+        encoded = encoded_text(comment)
+        check(comment.strip(), "请填写非空注释")
+        if key in self.comments:
+            pos, labels = self.comments[key]
+            before = labels[0]
+            check(before != comment, "注释没有变化")
+            changes = [(pos, 2 + 4 * integer(self.data, pos), encoded)]
+        else:
+            before = None
+            changes = [
+                (self.comment_start, 4, struct.pack(">I", len(self.comments) + 1)),
+                (self.comment_start + 32, 0, struct.pack(">HHI", 65535, *key) + encoded + bytes(4)),
+            ]
+        binary, new = self.rewrite(changes, {61})
+        expected = {k: texts for k, (_, texts) in self.comments.items()}
+        expected[key] = [comment, *expected.get(key, ["", "", ""])[1:]]
+        check({k: texts for k, (_, texts) in new.comments.items()} == expected, "注释复核失败")
+        return binary, new, dict(address=address, before=before, after=comment)

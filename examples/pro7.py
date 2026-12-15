@@ -1,4 +1,4 @@
-"""Run one local MCP operation. The default reads an already converted .pro without an IDE."""
+"""Run one local MCP operation. By default inspect a native .fpx or converted .pro without an IDE."""
 
 from __future__ import annotations
 
@@ -63,9 +63,9 @@ def main():
     cli.add_argument("--action", choices=("inspect", "import", "compile"), default="inspect")
     cli.add_argument("--output", type=Path)
     args = cli.parse_args()
-    required = ".fpx" if args.action == "import" else ".pro"
-    if args.project.suffix.lower() != required or not args.project.is_file():
-        cli.error(f"Expected an existing {required} file")
+    required = {"inspect": (".fpx", ".pro"), "import": (".fpx",), "compile": (".pro",)}[args.action]
+    if args.project.suffix.lower() not in required or not args.project.is_file():
+        cli.error(f"Expected an existing {' or '.join(required)} file")
     if (args.action == "inspect") != (args.output is None):
         cli.error("Supply --output only for import or compile. Both actions require it.")
     result = asyncio.run(

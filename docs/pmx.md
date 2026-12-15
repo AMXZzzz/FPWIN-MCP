@@ -1,6 +1,6 @@
 # FP-XH 的 PMX 定位参数与 F385 写入复核
 
-FPWIN-MCP 0.7.0 支持在 Pro7 7.7.4.0 的两种 [FP-XH 工程布局](plc-configuration.md#支持的记录布局) 中读取 PMX 定位初值、比较差异并修改副本。即使工程里的初值已经改变，程序也可能通过 [F385_Positioning_WriteData](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000018942.html) 再次写入同一位置。
+FPWIN-MCP 0.8.0 支持在 Pro7 7.7.4.0 的两种 [FP-XH 工程布局](plc-configuration.md#支持的记录布局) 中读取 PMX 定位初值、比较差异并修改副本。即使工程里的初值已经改变，程序也可能通过 [F385_Positioning_WriteData](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000018942.html) 再次写入同一位置。
 
 ## 先查程序会写哪些字段
 

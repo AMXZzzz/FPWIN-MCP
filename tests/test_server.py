@@ -12,11 +12,15 @@ from subprocess import check_output
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from tests.samples import GR_BODY, ST, archive, asc, gr7, native, positioning
+from fpwin_mcp import fpx_codec
+from tests.samples import GR_BODY, ST, archive, asc, gr7, native, plain_fpx, positioning
 from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "set_gr7_rung",
+    "set_gr7_device",
+    "set_gr7_io_comment",
     "compile_project",
     "import_gr7_project",
     "set_pmx_axis",
@@ -35,6 +39,8 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "get_gr7_native_status",
+    "get_gr7_steps",
     "get_pro7_status",
     "get_gr7_program",
     "get_gr7_network",
@@ -168,6 +174,38 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             await call("open_project", path="main.asc")
             await call("get_compile_report", fail=True)
 
+    @unittest.skipUnless(fpx_codec.status()["available"], "未安装已验证的松下文件组件")
+    async def test_gr7_native_stdio(self):
+        src = self.root / "blank.fpx"
+        raw = plain_fpx()
+        src.write_bytes(raw[:448] + fpx_codec.transform(raw[448:], encode=True))
+        loc = dict(name="#1", number=1)
+        async with self.client() as call:
+            await call("open_project", path=src.name)
+            doc = await call("get_gr7_program")
+            self.assertTrue(doc["editable"])
+            a = await call(
+                "set_gr7_rung", **loc, contacts=["R1", "/R2"], coil="R3", expected_sha256=doc["sha256"]
+            )
+            b = await call(
+                "set_gr7_device", **loc, row=1, column=10, address="R4", expected_sha256=a["sha256"]
+            )
+            await call("set_gr7_io_comment", address="R4", comment="测试", expected_sha256=b["sha256"])
+            diff = await call("preview_changes")
+            result = await call("save_project", name="test", diff_sha256=diff["diff_sha256"])
+            self.assertTrue((await call("verify_saved_project", path=result["path"]))["same_program"])
+        self.cli += ["--root", str(self.out)]
+        async with self.client(True) as call:
+            await call("open_project", path=result["path"])
+            steps = await call("get_gr7_steps", **loc, offset=1, limit=1)
+            self.assertEqual(steps["next_offset"], 2)
+            self.assertEqual(steps["items"][0]["word"], "4902")
+            self.assertEqual(steps["items"][0]["cells"][0]["mode"], "normally_closed")
+            net = await call("get_gr7_network", **loc, include_wires=False)
+            self.assertFalse(any(r["editable"] for r in net["items"]))
+            self.assertEqual(net["series"]["coil"], "R4")
+            self.assertEqual(net["items"][-1]["comments"][0], "测试")
+
     async def test_gr7_inspection_and_copies(self):
         a = self.root / "工位.FPX"
         a.write_bytes(gr7())
@@ -182,6 +220,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             current = await call("open_project", path=a.name)
             self.assertEqual(current["sample_plc_hint"], "FP0R C32CTT23")
             self.assertFalse(current["editable"])
+            self.assertIsInstance((await call("get_gr7_native_status"))["available"], bool)
+            await call("get_gr7_program", fail=True)
+            self.assertFalse((await call("get_project_status"))["program_decoded"])
             for tool in ("list_objects", "validate_project", "get_plc_configuration", "get_call_graph"):
                 await call(tool, fail=True)
             result = await call("compare_project", other_path="other.fpx")
