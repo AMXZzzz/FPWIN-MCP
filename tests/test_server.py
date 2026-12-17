@@ -13,7 +13,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from examples.sul import DUT, FUN
-from fpwin_mcp import fpx_codec, sul_codec
+from fpwin_mcp import fpx_codec
 from tests.samples import GR_BODY, ST, archive, asc, gr7, native, plain_fpx, positioning
 from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
@@ -168,9 +168,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await call("list_projects"))["total"], 3)
         self.assertFalse((self.root / "missing.sqlite3").exists())
 
-    @unittest.skipUnless(sul_codec.status()["available"], "local Pro7 user library component required")
     async def test_native_sul_stdio(self):
         async with self.client() as call:
+            status = await call("get_sul_status")
+            self.assertTrue(status["available"])
+            self.assertEqual(status["backend"], "portable")
+            self.assertFalse(status["vendor_dll"])
+            self.assertFalse(status["compiler_required"])
             await call("open_project", path="main.asc")
             await call("get_sul_object", name="FB_Count", fail=True)
             created = await call("create_sul_library", objects=[DUT])

@@ -82,7 +82,7 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def get_sul_status() -> dict[str, object]:
-        """检查本机 Pro7 7.7.4.0 用户库组件、编译器和支持的格式号。无需启动 IDE。"""
+        """自检独立 SUL 编解码器的格式 99 和 101。仅限未保护的 Pro7 7.7.4.0 用户库，无需安装 Pro7。"""
         return sul_codec.status()
 
     @tool(read)

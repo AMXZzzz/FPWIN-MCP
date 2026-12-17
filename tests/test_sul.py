@@ -15,14 +15,8 @@ from fpwin_mcp.workspace import Workspace, sha
 from tests.samples import LD
 
 
-def fixture_transport(payload, fmt, size, *, encode):
-    # Identity transport for portable tests only. Production never falls back to it.
-    return payload.ljust((size + 7) & ~7, b"\x00") if encode else payload[:size]
-
-
 class LibraryTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.object(codec, "_transport", side_effect=fixture_transport))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.file = self.root / "原库.sul"
         self.ws = Workspace([self.root], self.root / "out")
@@ -213,8 +207,73 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(result["same_library_content"])
 
 
-@unittest.skipUnless(codec.status()["available"], "local Pro7 library component is not installed")
 class NativeLibraryTests(unittest.TestCase):
+    def test_vendor_reference_vectors(self):
+        # Generated from bytes 0x00..0x12 with the Pro7 7.7.4.0 file component.
+        payload = bytes(range(19))
+        for fmt, expected in [
+            (99, "028a55a945bf9f6b488008342fd8687564886c14aaba6721"),
+            (101, "2947b4b94ba5ddaceb538a71ca5335c17f8730d1b7ff8c19"),
+        ]:
+            stored = bytes.fromhex(expected)
+            self.assertEqual(codec._transport(payload, fmt, 19, encode=True), stored)
+            self.assertEqual(codec._transport(stored, fmt, 19, encode=False), payload)
+            with self.assertRaisesRegex(ValueError, "末尾填充"):
+                codec._transport(stored, fmt, 18, encode=False)
+
+    def test_reference_across_2k_boundary(self):
+        # Independent Pro7 outputs for every byte value and a partial final block.
+        payload = bytes(range(256)) * 8 + b"abc"
+        for fmt, digest in [
+            (99, "fbf9b63de4e7caebe2b8d468ab3715cf530160ce0a397e53b4ba11b656d97b9a"),
+            (101, "ff53b614a5cf0ec09aa2387eef7d1dfe6e9589589117cab8c02ed0b2ca126a86"),
+        ]:
+            stored = codec._transport(payload, fmt, len(payload), encode=True)
+            self.assertEqual(hashlib.sha256(stored).hexdigest(), digest)
+            self.assertEqual(codec._transport(stored, fmt, len(payload), encode=False), payload)
+
+    def test_every_tail_length(self):
+        for fmt in (99, 101):
+            for n in (1, 7, 8, 9, *range(2045, 2054), 8192):
+                payload = hashlib.shake_256(str(n).encode()).digest(n)
+                stored = codec._transport(payload, fmt, n, encode=True)
+                self.assertEqual(len(stored), (n + 7) & ~7)
+                self.assertEqual(codec._transport(stored, fmt, n, encode=False), payload)
+            for data, n in [(b"", 0), (b"012345", 4), (b"x" * 8, 9)]:
+                with self.assertRaises(ValueError):
+                    codec._transport(data, fmt, n, encode=False)
+
+    def test_no_native_bridge_or_child_process(self):
+        with (
+            patch("fpwin_mcp.native_bridge.component", side_effect=AssertionError),
+            patch("fpwin_mcp.native_bridge.build", side_effect=AssertionError),
+            patch("fpwin_mcp.native_bridge.run", side_effect=AssertionError),
+            patch("subprocess.Popen", side_effect=AssertionError),
+        ):
+            state = codec.status()
+            self.assertTrue(state["available"])
+            self.assertFalse(state["vendor_dll"])
+            self.assertFalse(state["ide_required"])
+            for fmt in (99, 101):
+                p = SulLibrary.create(fmt, OBJECTS)
+                q = p.edit("replace", "F_McpAdd", FUN.replace("+ 1", "+ 5"))
+                self.assertIn("+ 5", SulLibrary(q.binary).sources[2])
+
+    def test_no_native_fallback(self):
+        with patch.dict("sys.modules", {"cryptography.hazmat.decrepit.ciphers.algorithms": None}):
+            result = codec.status()
+            self.assertFalse(result["available"])
+            self.assertFalse(result["vendor_dll"])
+            self.assertIn("cryptography", result["reason"])
+            with self.assertRaisesRegex(ValueError, "cryptography"):
+                SulLibrary.create()
+
+    def test_status_detects_incompatible_but_reversible_encoding(self):
+        with patch.object(codec, "_blocks", side_effect=lambda data, fmt, encode: data):
+            result = codec.status()
+            self.assertFalse(result["available"])
+            self.assertIn("自检失败", result["reason"])
+
     def test_native_multiblock(self):
         marker = "".join(hashlib.sha256(str(i).encode()).hexdigest() for i in range(140))
         for fmt in (99, 101):

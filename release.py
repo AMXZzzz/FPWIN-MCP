@@ -54,7 +54,6 @@ def main():
                 if Path(f).suffix.lower() not in (".py", ".md", ".toml") and f not in (
                     PREFIX + ".gitattributes",
                     PREFIX + "fpwin_mcp/ProjectFileCodec.cs",
-                    PREFIX + "fpwin_mcp/LibraryFileCodec.cs",
                 ):
                     raise SystemExit(f"Unexpected tracked file {f}")
                 if ".local." in f or any(t in Path(f).parts for t in ("work", "projects", ".venv")):

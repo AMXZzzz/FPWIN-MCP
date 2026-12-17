@@ -6,7 +6,7 @@
 
 [![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
 
-**v0.10.1 · Python 3.11+ · MCP stdio · 47 tools in read-only mode · 71 in copy mode**
+**v0.11.0 · Python 3.11+ · MCP stdio · 47 tools in read-only mode · 71 in copy mode**
 
 ## Demo
 
@@ -64,9 +64,9 @@ Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/
 
 Before starting an installation, call `check_sul_install` with `name`, `path` and optionally `project_path`. Relative library paths use the saved project directory. An existing name and path return `action="skip"` to prevent C5042. Continue only on `should_install=true`. A conflicting registration or missing target stops the operation. This read-only check needs no IDE or vendor DLL. Python builders can use [install_sul_if_needed](fpwin_mcp/sul_install.py) to guard their existing installer.
 
-Open an unprotected Unicode `.sul` directly with `open_project` or start with `create_sul_library`. Formats 99 and 101 use a verified Windows Pro7 7.7.4.0 installation, its local `sc_base.dll` and the .NET Framework x86 compiler. No host project or running IDE is required. Manufacturer system libraries and protected files are outside this scope.
+Open an unprotected Unicode `.sul` directly with `open_project` or start with `create_sul_library`. The portable codec reads and writes formats 99 and 101 tested with Pro7 7.7.4.0. It uses the existing `cryptography>=43` dependency. No host project, Panasonic DLL, Pro7 installation or .NET compiler is required for file operations. System libraries and protected files are outside this scope.
 
-Check `get_sul_status`, then use `list_objects` and `get_sul_object`. For structural changes pass the current `staged_sha256` to `edit_sul_object`. For ST edits pass the body digest to `set_pou_code`. Preview, save and verify the copy. Review it in an isolated Pro7 project and rebuild the caller.
+Call `get_sul_status` to test both formats. Expect `available=true`, `backend="portable"` and `vendor_dll=false`. If the test fails, check `reason`. There is no fallback to a vendor component. Use `list_objects` and `get_sul_object` to read definitions. For structural changes pass the current `staged_sha256` to `edit_sul_object`. For ST edits pass the body digest to `set_pou_code`. Preview, save and verify the copy. To validate a caller, install the library in an isolated Pro7 project and rebuild it with the IDE.
 
 Run `python examples/sul.py --output work/sul-demo --name McpCheck` with the installed environment to create, reopen and revise a sample. See the [library guide in Chinese](docs/sul.md).
 

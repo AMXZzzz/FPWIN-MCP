@@ -8,7 +8,7 @@
 
 [![对比两个合成 ASC 工程，定位 FB_Count 的步长差异和 Main 中的梯形图调用](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-zh.png)](https://amxzzzz.github.io/FPWIN-MCP/)
 
-**v0.10.1 · Python 3.11+ · MCP stdio · 47 个只读模式工具 · 71 个副本模式工具**
+**v0.11.0 · Python 3.11+ · MCP stdio · 47 个只读模式工具 · 71 个副本模式工具**
 
 ## 先试用，再接入工程
 
@@ -34,7 +34,7 @@ py -3.12 .\install.py --read-only --skip-index
 
 ## 能力范围
 
-**Pro7 原生用户库**　无需引用工程或启动 IDE，直接打开、创建并另存未保护的 `.sul`。支持格式号 99 和 101。依赖本机已验证的 Pro7 7.7.4.0 文件组件。见[用户库操作与验收](docs/sul.md)和[可运行示例](examples/sul.py)。
+**Pro7 原生用户库**　无需安装 Pro7、松下 DLL 或 .NET 编译器，即可读取、创建、修改并另存未保护的 Unicode `.sul`（格式 99、101）。调用 `get_sul_status` 可自检两种格式。安装到工程并编译调用方仍需 Pro7。见[用户库操作与验收](docs/sul.md)和[可运行示例](examples/sul.py)。
 
 **本机知识库与机型核对**　从电脑上已安装的 Pro7 帮助和 GR7 操作指南建立索引。可检索参数、代码示例和 GR7 手册页，按子型号核对指令、系统变量与地址变动。见[本机建库与检索](docs/offline-manual.md)和[功能支持表](docs/status.md)。
 
@@ -65,9 +65,9 @@ py -3.12 .\install.py --read-only --skip-index
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| `FPWIN-MCP-0.10.1-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| `FPWIN-MCP-0.10.1-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| `fpwin_mcp-0.10.1-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| `FPWIN-MCP-0.11.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| `FPWIN-MCP-0.11.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| `fpwin_mcp-0.11.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
 
@@ -240,7 +240,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 分类 | 工具 | 用途 |
 | --- | --- | --- |
 | 会话 | `list_projects`、`open_project`、`get_project_status`、`close_project` | 列出候选文件、打开快照、查看状态、关闭 |
-| 用户库读取 | `get_sul_status`、`get_sul_object` | 检查本机组件，分页读取单个库对象的可编辑定义 |
+| 用户库读取 | `get_sul_status`、`get_sul_object` | 自检两种格式的独立编解码，分页读取单个库对象的可编辑定义 |
 | 用户库安装前检查 | `check_sul_install` | 按工程内登记的库名和路径判断是否跳过安装，返回冲突原因和已有引用 |
 | 用户库写入¹ | `create_sul_library`、`edit_sul_object` | 新建用户库，暂存单对象的新增、替换或移除 |
 | GR7 | `inspect_gr7_project`、`get_gr7_native_status` | 不切换工程即可查看文件头，检查本机文件组件 |
@@ -311,8 +311,8 @@ fpwin_mcp/
 ├── pro7.py           # 本机导入、编译、诊断与输出复核
 ├── sul.py            # Pro7 用户库目录、对象定义和 GUID
 ├── sul_install.py    # 用户库安装前检查与本地构建脚本入口
-├── sul_codec.py      # 用户库文件格式、压缩和回读校验
-├── native_bridge.py  # 本地文件组件校验与隔离调用
+├── sul_codec.py      # 独立编解码格式 99、101，压缩与回读校验
+├── native_bridge.py  # GR7 可选文件组件的校验与隔离调用
 ├── manual_index.py   # 本机 Pro7 HTML 和 GR7 PDF 建库
 ├── manual.py         # 全文检索、型号与适用条件
 ├── compatibility.py  # ST 与 LD 引用和机型核对

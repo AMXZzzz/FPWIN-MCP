@@ -43,7 +43,7 @@ async def doctor(config):
         native = await client.call_tool("get_gr7_native_status", {})
         sul = await client.call_tool("get_sul_status", {})
         if sul.isError or not sul.structuredContent:
-            raise RuntimeError("无法读取 Pro7 用户库组件状态")
+            raise RuntimeError("无法读取独立 SUL 编解码器状态")
         if native.isError or not native.structuredContent:
             raise RuntimeError("无法读取 GR7 文件组件状态")
         if knowledge.isError or not knowledge.structuredContent:

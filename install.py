@@ -104,7 +104,7 @@ def main():
         raise SystemExit("Unexpected version or incomplete tool list")
     print(f"FPWIN-MCP {info['version']} | {info['status']['mode']} | {len(info['tools'])} tools")
     sul = info["sul_native"]
-    print("Pro7 native SUL", sul.get("codec", sul.get("reason")))
+    print("Pro7 SUL", sul["backend"], sul["note"] if sul["available"] else sul["reason"])
     native = info["gr7_native"]
     print(
         "GR7 native FPX",

@@ -1,56 +1,83 @@
-"""Pro7 user-library framing. Never load an external path supplied by a library."""
+"""Portable Pro7 7.7.4.0 reader/writer for unprotected Unicode user libraries only."""
 
 from __future__ import annotations
 
 import struct
 import zlib
-from functools import lru_cache
 
-from . import native_bridge
 from .project import MAX_DATA, VERSION, check
 
-DLL_SHA = "4ee555515801fc903dfd197eb83b16a6cb6601a874849eeee8204612cb907f3f"
 FRAME = struct.Struct("<2sHI")
 BOM = b"\xff\xfe"
-FORMATS = (99, 101)
-# Exact preamble emitted by a new, unprotected Pro7 user library.
+# The two ordinary user-library formats use fixed per-version block parameters.
+# They are part of the legacy file representation, independent of user credentials.
+_PROFILE = {
+    99: bytes.fromhex("3930313438353733"),
+    101: bytes.fromhex("3634363335383130"),
+}
+FORMATS = tuple(_PROFILE)
 HEADER = f"(*FPWIN Pro:5033386F8EB641EA;;\r\n  VERSION:{VERSION}*)\r\n"
 
+# Pro7 orders the four two-bit groups within each byte in reverse order relative
+# to standard block I/O. The same permutation converts in either direction.
+_PAIR_ORDER = bytes(((b & 3) << 6) | ((b & 12) << 2) | ((b & 48) >> 2) | (b >> 6) for b in range(256))
 
-def paths():
-    return native_bridge.component("sc_base.dll", DLL_SHA)
 
-
-def status():
+def _blocks(data, fmt, encode):
+    """Legacy file compatibility only. No vendor DLL, subprocess or native fallback."""
     try:
-        dll, _ = paths()
-        return dict(
-            available=True,
-            formats=list(FORMATS),
-            version=VERSION,
-            codec=str(dll),
-            codec_sha256=DLL_SHA,
-            ide_required=False,
-            vendor_dll=True,
-            note="独立读写未保护的 Unicode .sul 副本，无需 .pro。首次读写时在临时目录编译本机桥接器。",
-        )
-    except (OSError, ValueError, ImportError) as exc:
-        return dict(available=False, reason=str(exc), vendor_dll=True)
-
-
-@lru_cache(maxsize=1)
-def bridge():
-    return native_bridge.build(paths()[1], "LibraryFileCodec.cs")
+        from cryptography.exceptions import UnsupportedAlgorithm
+        from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+        from cryptography.hazmat.primitives.ciphers import Cipher, modes
+    except ImportError as exc:
+        raise ValueError("独立 SUL 编解码需要 cryptography >= 43") from exc
+    try:
+        # Identical EDE stages implement the single DES operation used by Pro7.
+        cipher = Cipher(TripleDES(_PROFILE[fmt] * 3), modes.ECB())
+        ctx = cipher.encryptor() if encode else cipher.decryptor()
+        result = ctx.update(data.translate(_PAIR_ORDER)) + ctx.finalize()
+    except UnsupportedAlgorithm as exc:
+        raise ValueError("本机 cryptography 后端不支持 SUL 所需的旧版文件算法") from exc
+    return result.translate(_PAIR_ORDER)
 
 
 def _transport(payload, fmt, size, *, encode):
-    expected = (size + 7) & ~7
+    aligned = (size + 7) & ~7
     check(
-        fmt in FORMATS and 0 < size <= MAX_DATA and len(payload) == (size if encode else expected),
+        fmt in FORMATS and 0 < size <= MAX_DATA and len(payload) == (size if encode else aligned),
         "用户库记录长度或格式无效",
     )
-    return native_bridge.run(
-        bridge(), struct.pack("<HI", fmt, size) + payload, encode, expected if encode else size
+    if encode:
+        return _blocks(payload.ljust(aligned, b"\0"), fmt, True)
+    decoded = _blocks(payload, fmt, False)
+    check(not any(decoded[size:]), "SUL 末尾填充无效")
+    return decoded[:size]
+
+
+def status():
+    info = dict(
+        backend="portable",
+        codec="cryptography",
+        formats=list(FORMATS),
+        version=VERSION,
+        ide_required=False,
+        vendor_dll=False,
+        compiler_required=False,
+    )
+    # Known results for a synthetic block produced by the former Pro7 file adapter.
+    test = bytes(range(8))
+    try:
+        for fmt, expected in ((99, "028a55a945bf9f6b"), (101, "2947b4b94ba5ddac")):
+            data = _transport(test, fmt, len(test), encode=True)
+            check(
+                data.hex() == expected and _transport(data, fmt, len(test), encode=False) == test,
+                f"SUL 格式 {fmt} 自检失败",
+            )
+    except ValueError as exc:
+        return info | dict(available=False, reason=str(exc))
+    return info | dict(
+        available=True,
+        note="格式 99、101 自检通过。可直接读写未保护的 Unicode .sul，无需安装 Pro7 或松下文件组件。",
     )
 
 

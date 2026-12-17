@@ -103,6 +103,8 @@ async def run(output: Path, name: str, fmt: int):
         if "F_McpAdd := iValue + 2;" not in body["definition"]:
             raise RuntimeError("Unexpected function body")
         return dict(
+            backend=status["backend"],
+            vendor_dll=status["vendor_dll"],
             format_code=fmt,
             counts=start["counts"],
             created=first["path"],

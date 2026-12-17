@@ -25,7 +25,7 @@ fpwin-mcp = "fpwin_mcp.__main__:main"
 packages = ["fpwin_mcp"]
 
 [tool.setuptools.package-data]
-fpwin_mcp = ["ProjectFileCodec.cs", "LibraryFileCodec.cs"]
+fpwin_mcp = ["ProjectFileCodec.cs"]
 
 [tool.setuptools.dynamic]
 version = {attr = "fpwin_mcp.__version__"}

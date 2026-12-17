@@ -1,4 +1,4 @@
-"""Shared, hash-checked local x86 file components for FPX and SUL."""
+"""Hash-checked local x86 file component for the optional GR7 FPX backend."""
 
 from __future__ import annotations
 
