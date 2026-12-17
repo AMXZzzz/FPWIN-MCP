@@ -4,11 +4,11 @@
 
 **FPWIN-MCP** 是面向 Panasonic FPWIN Pro 7 的本地 Model Context Protocol（MCP）服务。用 Codex 或其他支持 stdio 的客户端比较松下 PLC 工程，查看结构化文本（ST）的改动，定位调用该功能块的梯形图（LD）网络。
 
-**Panasonic PLC MCP server** for native GR7 .fpx editing, local .pro, ASC and ZIP project comparison, Structured Text diffs, ladder logic call tracing and offline Pro7 / GR7 manual search. [Try the English quick start →](README.en.md#demo)
+**Panasonic PLC MCP server** for native Pro7 .sul user libraries, GR7 .fpx editing, local .pro, ASC and ZIP project comparison, Structured Text diffs, ladder logic call tracing and offline Pro7 / GR7 manual search. [Try the English quick start →](README.en.md#demo)
 
 [![对比两个合成 ASC 工程，定位 FB_Count 的步长差异和 Main 中的梯形图调用](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-zh.png)](https://amxzzzz.github.io/FPWIN-MCP/)
 
-**v0.9.0 · Python 3.11+ · MCP stdio · 44 个只读模式工具 · 66 个副本模式工具**
+**v0.10.0 · Python 3.11+ · MCP stdio · 46 个只读模式工具 · 70 个副本模式工具**
 
 ## 先试用，再接入工程
 
@@ -34,6 +34,8 @@ py -3.12 .\install.py --read-only --skip-index
 
 ## 能力范围
 
+**Pro7 原生用户库**　无需引用工程或启动 IDE，直接打开、创建并另存未保护的 `.sul`。支持格式号 99 和 101。依赖本机已验证的 Pro7 7.7.4.0 文件组件。见[用户库操作与验收](docs/sul.md)和[可运行示例](examples/sul.py)。
+
 **本机知识库与机型核对**　从电脑上已安装的 Pro7 帮助和 GR7 操作指南建立索引。可检索参数、代码示例和 GR7 手册页，按子型号核对指令、系统变量与地址变动。见[本机建库与检索](docs/offline-manual.md)和[功能支持表](docs/status.md)。
 
 **PLC 配置工具**　可在两种 FP-XH 布局中直接按端口、站号、波特率和协议名编辑 PLC 串口。支持分别查看电脑连接、系统配置、保持区变化和任务顺序，按目标模板迁移同一应用。详见 [PLC 配置操作指南](docs/plc-configuration.md)。
@@ -50,7 +52,8 @@ py -3.12 .\install.py --read-only --skip-index
 | `.asc` 导出文件 | 支持的 PRG、FB、FUN、DUT、GVL 及其声明和代码 | ST 本体、单个 LD 网络、已有 GVL 变量的固定地址 |
 | `.zip` 导入包 | 逐个读取包内 ASC，保留其余成员 | 与 ASC 相同，按原成员路径重新封装 |
 | GR7 `.fpx` | 文件头和摘要。外层编解码可用时，查程序步、指令、网格、地址引用与注释 | 限定的串并联编辑、网络复制和操作数修改后另存 `.fpx`。也可原样复制或单独导入 Pro7。转换后的 `LD_GR` 只读 |
-| `lib/*.sul` 配套库 | 读取工程缓存中的库对象，核对独立库文件的 SHA-256 | 另存工程时原样复制库文件。禁止改写库缓存和 `.sul` |
+| 独立 `.sul` 用户库 | FB、FUN、结构体 DUT、GVL、字段、注释和本体 | 新建空库或带对象的库，增删替换对象，编辑 ST 或 LD。GVL 可替换 |
+| `.pro` 引用的 `lib/*.sul` | 读取缓存中的库对象，核对配套文件摘要 | 另存工程时原样复制库文件。库缓存只读，单独编辑库需打开对应的 `.sul` |
 
 **交付边界**　只读、建库和保存副本均不会启动 IDE。仅显式调用导入和编译工具才启动本机 Pro7。保存副本沿用原有编译缓存，需单独编译全部。未开放增删工程对象、修改二进制声明、在线读写、下载、强制 I/O 或控制运动。
 
@@ -62,9 +65,9 @@ py -3.12 .\install.py --read-only --skip-index
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| `FPWIN-MCP-0.9.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| `FPWIN-MCP-0.9.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| `fpwin_mcp-0.9.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| `FPWIN-MCP-0.10.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| `FPWIN-MCP-0.10.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| `fpwin_mcp-0.10.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
 
@@ -80,7 +83,7 @@ py -3.12 .\install.py --root "D:\PLC\标准化" --root "D:\PLC\发布包" --outp
 
 如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
 
-安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **44** 个，副本模式为 **66** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **46** 个，副本模式为 **70** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
 
 ### 各自在本机建立索引
 
@@ -115,6 +118,16 @@ $python = ".\.venv\Scripts\python.exe"
 升级前结束当前 MCP 会话并保留需要的副本。将新版本解压到独立目录，按原来的根目录及模式重新运行安装程序，更新客户端条目。若需回退，重新指向上一版虚拟环境。移除时先从客户端移除 `fpwin` 条目，确认 `projects/`、`work/` 和自定义输出目录中没有待保留的工程，再清理本地安装目录。
 
 ## 典型工作流
+
+### 新建和编辑 Pro7 用户库
+
+安装后运行下列示例。它通过 stdio 创建一个包含 4 类对象的库，重开后将函数的 `+ 1` 改成 `+ 2`，另存第二份并校验两份文件。重复执行请换一个 `--name`。
+
+```powershell
+& .\.venv\Scripts\python.exe -I -X utf8 .\examples\sul.py --output .\work\sul-demo --name McpCheck
+```
+
+对现有库，先调用 `get_sul_status`，再用 `open_project` 打开库文件。读取对象、变量、函数和梯形图沿用工程工具。更改整份定义传入最新 `staged_sha256`，只改 ST 则传入本体摘要。见[用户库指南](docs/sul.md)。
 
 ### 查看官方依据并检查机型
 
@@ -159,6 +172,8 @@ $python = ".\.venv\Scripts\python.exe"
 ### 比较统一库和多台整机
 
 将统一库作为当前工程，可以在一次调用中对比最多八份其他文件。工具使用对象类型和名称配对，摘要包含语言、返回类型、声明、变量注释和完整本体。对象内部编号不参与摘要。换行、空白或注释变化也可能导致差异。
+
+直接对照 `.sul` 用户库和 `.pro` 工程缓存时，`compare_libraries` 会排除默认 EN/ENO 引脚及正文末尾换行的存储差异，具体条件见[用户库指南](docs/sul.md)。
 
 | 步骤 | 工具 | 示例参数 |
 | --- | --- | --- |
@@ -223,6 +238,8 @@ $python = ".\.venv\Scripts\python.exe"
 | 分类 | 工具 | 用途 |
 | --- | --- | --- |
 | 会话 | `list_projects`、`open_project`、`get_project_status`、`close_project` | 列出候选文件、打开快照、查看状态、关闭 |
+| 用户库读取 | `get_sul_status`、`get_sul_object` | 检查本机组件，分页读取单个库对象的可编辑定义 |
+| 用户库写入¹ | `create_sul_library`、`edit_sul_object` | 新建用户库，暂存单对象的新增、替换或移除 |
 | GR7 | `inspect_gr7_project`、`get_gr7_native_status` | 不切换工程即可查看文件头，检查本机文件组件 |
 | GR 梯形图 | `get_gr7_program`、`get_gr7_network`、`search_gr7_devices`、`get_gr7_steps`、`get_gr7_instructions` | 查网络、图元、地址引用、程序字及指令条件关系。前三个也可查 Pro7 转换稿 |
 | GR7 编辑¹ | `set_gr7_rung`、`set_gr7_parallel`、`copy_gr7_network`、`set_gr7_operand`、`set_gr7_device`、`set_gr7_io_comment` | 暂存串并联、同 PB 网络复制、同类操作数或地址替换、第一套 I/O 注释 |
@@ -261,7 +278,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 `fpwin_mcp` 或客户端启动后退出 | 重新运行安装程序，检查配置中是否指向项目自己的 `.venv`，再运行 `--doctor` |
-| 工具只有 44 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
+| 工具只有 46 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
 | 无法打开或版本不符 | 检查是否为受支持的工程、导出文件或导入包。`list_projects` 会显示扩展名匹配的候选 ZIP |
 | 压缩后超出原记录 | 保留预览差异，改用 ASC 导入或在 Pro7 内编辑。不要手动扩展二进制记录 |
 | 工程、库或差异摘要已变化 | 先保留差异，再重新打开最新文件，按最新内容重新应用并预览 |
@@ -289,6 +306,9 @@ fpwin_mcp/
 ├── fpx_codec.py      # 可选的本机松下文件组件桥接器
 ├── gr7_ladder.py     # 转换后的 LD_GR 梯形图、元件与注释
 ├── pro7.py           # 本机导入、编译、诊断与输出复核
+├── sul.py            # Pro7 用户库目录、对象定义和 GUID
+├── sul_codec.py      # 用户库文件格式、压缩和回读校验
+├── native_bridge.py  # 本地文件组件校验与隔离调用
 ├── manual_index.py   # 本机 Pro7 HTML 和 GR7 PDF 建库
 ├── manual.py         # 全文检索、型号与适用条件
 ├── compatibility.py  # ST 与 LD 引用和机型核对

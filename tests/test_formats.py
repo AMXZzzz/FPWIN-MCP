@@ -168,7 +168,7 @@ class WorkspaceTests(unittest.TestCase):
             "sample.zip:evil.asc",
             "CON.asc",
             r"\\host\folder\a.asc",
-            "s.sul",
+            "s.lib",
         ):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.ws.load(path)

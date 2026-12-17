@@ -6,7 +6,7 @@
 
 [![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
 
-**v0.9.0 · Python 3.11+ · MCP stdio · 44 tools in read-only mode · 66 in copy mode**
+**v0.10.0 · Python 3.11+ · MCP stdio · 46 tools in read-only mode · 70 in copy mode**
 
 ## Demo
 
@@ -54,10 +54,19 @@ Each stdio process has its own project snapshot. The service opens local files a
 | --- | --- | --- |
 | FPWIN Pro 7 `.pro` | Verified 7.7.4.0 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | Existing ST bodies, individual LD networks and selected settings on two verified FP-XH layouts |
 | `.asc` and ZIP exports | PRG, FB, FUN, DUT and GVL, declarations and code | Existing ST bodies, LD networks and supported fixed GVL addresses |
-| `lib/*.sul` | Inspect cached definitions and compare file digests | Companion files are copied unchanged |
+| Standalone Pro7 `.sul` | Read FB, FUN, struct DUT and GVL definitions, fields and bodies | Create a library, add, replace or remove objects, edit ST or LD and save a copy. The GVL can be replaced |
+| `lib/*.sul` referenced from a project | Inspect cached definitions and compare file digests | Companion files are copied unchanged |
 | GR7 `.fpx` | Inspect headers, native PBs, ladder cells, program words, and three sets of I/O comments | Rebuild nested parallel paths and grouped outputs, copy verified networks and edit eligible operands, addresses and primary I/O comments in a new .fpx. Converted LD_GR remains read-only |
 
 Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html) into its GR/GR7 editor. Read the [conversion restrictions](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html) before migrating.
+
+### Native Pro7 user libraries
+
+Open an unprotected Unicode `.sul` directly with `open_project` or start with `create_sul_library`. Formats 99 and 101 use a verified Windows Pro7 7.7.4.0 installation, its local `sc_base.dll` and the .NET Framework x86 compiler. No host project or running IDE is required. Manufacturer system libraries and protected files are outside this scope.
+
+Check `get_sul_status`, then use `list_objects` and `get_sul_object`. For structural changes pass the current `staged_sha256` to `edit_sul_object`. For ST edits pass the body digest to `set_pou_code`. Preview, save and verify the copy. Review it in an isolated Pro7 project and rebuild the caller.
+
+Run `python examples/sul.py --output work/sul-demo --name McpCheck` with the installed environment to create, reopen and revise a sample. See the [library guide in Chinese](docs/sul.md).
 
 ### Local import and offline build
 

@@ -24,7 +24,7 @@
   <meta name="twitter:image" content="https://amxzzzz.github.io/FPWIN-MCP/assets/preview-zh.png">
   <link rel="icon" href="./assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./assets/style.css">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"FPWIN-MCP","description":"用 FPWIN-MCP 在本机审阅松下 Panasonic FPWIN Pro 7 工程。比较 .pro、ASC 与 ZIP 中的功能块，定位 ST 代码差异和 LD 梯形图调用，读写 GR7 原生 .fpx 副本，调用本机 Pro7 编译并检索手册。","url":"https://amxzzzz.github.io/FPWIN-MCP/","image":"https://amxzzzz.github.io/FPWIN-MCP/assets/preview-zh.png","codeRepository":"https://github.com/AMXZzzz/FPWIN-MCP","programmingLanguage":"Python","runtimePlatform":"Python 3.11+","version":"0.9.0","inLanguage":"zh-Hans","keywords":["Panasonic","PLC","FPWIN Pro 7","FP-XH","PMX","F385","GR7","MCP server","Structured Text","ladder logic"]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"FPWIN-MCP","description":"用 FPWIN-MCP 在本机审阅松下 Panasonic FPWIN Pro 7 工程。比较 .pro、ASC 与 ZIP 中的功能块，定位 ST 代码差异和 LD 梯形图调用，读写 GR7 原生 .fpx 副本，调用本机 Pro7 编译并检索手册。","url":"https://amxzzzz.github.io/FPWIN-MCP/","image":"https://amxzzzz.github.io/FPWIN-MCP/assets/preview-zh.png","codeRepository":"https://github.com/AMXZzzz/FPWIN-MCP","programmingLanguage":"Python","runtimePlatform":"Python 3.11+","version":"0.10.0","inLanguage":"zh-Hans","keywords":["Panasonic","PLC","FPWIN Pro 7","FP-XH","PMX","F385","GR7","MCP server","Structured Text","ladder logic"]}</script>
   <script src="./assets/copy.js" defer></script>
 </head>
 <body>
@@ -38,7 +38,7 @@
   <main>
     <section class="hero wrap">
       <div class="intro">
-        <div class="eyebrow"><span class="chip">v0.9.0</span>Panasonic FPWIN Pro 7</div>
+        <div class="eyebrow"><span class="chip">v0.10.0</span>Panasonic FPWIN Pro 7</div>
         <h1>对比松下 PLC 工程<br><span>追踪梯形图调用</span></h1>
         <p>让支持 MCP 的 AI 客户端在本机比较功能块，找到变更的 ST 代码和调用它的梯形图网络。支持 .pro、.asc 和 ZIP。用本机松下组件或预先准备的工程档案读写 GR7 原生 .fpx 副本，重建嵌套并联并检查操作数，也可调用 Pro7 离线编译。</p>
         <div class="buttons">
@@ -64,12 +64,12 @@
         <figcaption>步长从 1 改为 2，调用位置在 Main 的第 1 个网络。</figcaption>
       </figure>
     </section>
-    <dl class="stats wrap"><div><dt>MCP 工具</dt><dd>66</dd></div><div><dt>只读模式工具</dt><dd>44</dd></div><div><dt>机型表条目</dt><dd>44</dd></div><div><dt>Pro7 指令</dt><dd>1,188</dd></div></dl>
+    <dl class="stats wrap"><div><dt>MCP 工具</dt><dd>70</dd></div><div><dt>只读模式工具</dt><dd>46</dd></div><div><dt>机型表条目</dt><dd>44</dd></div><div><dt>Pro7 指令</dt><dd>1,188</dd></div></dl>
     <section class="features wrap" id="features">
       <div class="eyebrow">项目能力</div>
       <h2>工程审阅能查到什么？</h2>
       <div class="columns">
-        <article><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M20 4v16M4 8h6M14 8h6M10 5v6M14 5v6M4 16h16M10 13v6M14 13v6M10 19l4-6"/></svg></div><h3>工程和标准库对比</h3><p>比较原生 .pro、ASC 或 ZIP 中的 FB、FUN、DUT。查看变量声明、ST 正文和梯形图网络，按名称找出缺失或变化的对象。</p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/status.md">查看功能范围<svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a></article>
+        <article><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M20 4v16M4 8h6M14 8h6M10 5v6M14 5v6M4 16h16M10 13v6M14 13v6M10 19l4-6"/></svg></div><h3>工程和标准库对比</h3><p>比较原生 .pro、.sul、ASC 或 ZIP 中的 FB、FUN、DUT。使用本机 Pro7 文件组件独立新建、编辑和复核用户库副本。</p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/status.md">查看功能范围<svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a></article>
         <article><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4zM9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3M8 12l3 3 5-6"/></svg></div><h3>目标机型核对</h3><p>按 Pro7 官方表检查指令、子型号例外和系统变量地址变化。可调用本机 Pro7 编译副本，跟踪到出错的行或网络。</p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/offline-manual.md">了解机型检查<svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a></article>
         <article><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7l2 2 2-2h7v16h-7l-2 2-2-2H3zM12 5v16M6 8h3M6 12h3M15 8h3M15 12h3"/></svg></div><h3>离线手册检索</h3><p>从本机安装的 Pro7 帮助和 GR7 操作指南建立索引，按关键词查原文、参数和 PDF 页码。可直接查 GR7 梯形图、程序步、地址注释和引用。</p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/offline-manual.md">查看建库方法<svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a></article>
       </div>

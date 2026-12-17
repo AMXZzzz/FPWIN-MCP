@@ -12,12 +12,15 @@ from subprocess import check_output
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from fpwin_mcp import fpx_codec
+from examples.sul import DUT, FUN
+from fpwin_mcp import fpx_codec, sul_codec
 from tests.samples import GR_BODY, ST, archive, asc, gr7, native, plain_fpx, positioning
 from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "create_sul_library",
+    "edit_sul_object",
     "copy_gr7_network",
     "set_gr7_operand",
     "set_gr7_parallel",
@@ -42,6 +45,8 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "get_sul_status",
+    "get_sul_object",
     "get_gr7_instructions",
     "get_gr7_native_status",
     "get_gr7_steps",
@@ -124,12 +129,62 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_manual_unavailable(self):
         self.cli += ["--manual-index", str(self.root / "missing.sqlite3")]
         async with self.client(True) as call:
+            self.assertIsInstance((await call("get_sul_status"))["available"], bool)
+            await call("get_sul_object", name="GVL", fail=True)
             self.assertFalse((await call("get_manual_status"))["ready"])
             await call("search_manual", query="GR7", fail=True)
             await call("open_project", path="doc.fpx", fail=True)
             await call("open_project", path="main.asc")
             self.assertEqual((await call("list_projects"))["total"], 3)
         self.assertFalse((self.root / "missing.sqlite3").exists())
+
+    @unittest.skipUnless(sul_codec.status()["available"], "local Pro7 user library component required")
+    async def test_native_sul_stdio(self):
+        async with self.client() as call:
+            await call("open_project", path="main.asc")
+            await call("get_sul_object", name="FB_Count", fail=True)
+            created = await call("create_sul_library", objects=[DUT])
+            staged = await call(
+                "edit_sul_object",
+                operation="add",
+                name="F_McpAdd",
+                definition=FUN,
+                expected_sha256=created["staged_sha256"],
+            )
+            await call(
+                "edit_sul_object",
+                operation="remove",
+                name="F_McpAdd",
+                expected_sha256=created["staged_sha256"],
+                fail=True,
+            )
+            first = await call("get_sul_object", name="F_McpAdd", limit=100)
+            self.assertEqual(first["staged_sha256"], staged["staged_sha256"])
+            rest = await call("get_sul_object", name="F_McpAdd", offset=first["next_offset"])
+            definition = first["definition"] + rest["definition"]
+            self.assertEqual(definition.strip(), FUN.replace("\n", "\r\n"))
+            await call(
+                "edit_sul_object",
+                operation="replace",
+                name="F_McpAdd",
+                definition=definition.replace("+ 1", "+ 2"),
+                expected_sha256=first["staged_sha256"],
+            )
+            preview = await call("preview_changes")
+            saved = await call("save_project", name="sulTest", diff_sha256=preview["diff_sha256"])
+            self.assertTrue(
+                (await call("verify_saved_project", path=saved["path"]))["same_library_content"]
+            )
+            await call("compile_project", expected_sha256=saved["sha256"], fail=True)
+            (self.root / "check.sul").write_bytes(Path(saved["path"]).read_bytes())
+        async with self.client(True) as call:
+            opened = await call("open_project", path="check.sul")
+            self.assertEqual(opened["counts"], dict(DUT=1, FUN=1, GVL=1))
+            self.assertFalse((await call("get_sul_object", name="GVL"))["definition_editable"])
+            self.assertIn("+ 2", (await call("get_pou_code", name="F_McpAdd"))["code"])
+            self.assertEqual(
+                (await call("get_variables", name="ST_McpState"))["items"][0]["comment"], "计数值"
+            )
 
     async def test_gr_ladder_and_no_implicit_ide_launch(self):
         (self.root / "import.pro").write_bytes(native(hardware={"gr_body": GR_BODY}))

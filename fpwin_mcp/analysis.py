@@ -25,14 +25,32 @@ def fingerprint(item, text):
     return hash_json([item.get("language"), item.get("return_type"), declaration(item), text])
 
 
-def inventory(project, sources, kind=""):
+def library_fingerprint(project, obj, text):
+    """Canonicalize only the representation differences observed in Pro7's library cache."""
+    if project.format == "sul" and obj["kind"] == "FB":
+        rows = obj["variables"]
+        pins = [
+            (v["name"], v["scope"], v["type"], v["initial"], v["address"], v["comment"])
+            for v in rows[:2]
+        ]
+        if pins == [
+            ("EN", "VAR_INPUT", "BOOL", "FALSE", "", ""),
+            ("ENO", "VAR_OUTPUT", "BOOL", "FALSE", "", ""),
+        ]:
+            obj = obj | {"variables": rows[2:]}
+    return fingerprint(obj, text.rstrip("\r\n") if text is not None else None)
+
+
+def inventory(project, sources, kind="", *, library_cache=False):
     return [
         {
             "name": obj["name"],
             "kind": obj["kind"],
             "id": k,
             "library": obj["library"],
-            "sha256": fingerprint(obj, sources.get(k)),
+            "sha256": library_fingerprint(project, obj, sources.get(k))
+            if library_cache
+            else fingerprint(obj, sources.get(k)),
         }
         for k, obj in project.entries.items()
         if not kind or kind.upper() == obj["kind"]

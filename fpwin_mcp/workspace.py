@@ -26,9 +26,10 @@ from .gr7 import LIMIT as GR7_LIMIT
 from .gr7 import Gr7File, native_comparison
 from .pmx_usage import runtime_impact
 from .project import LADDERS, MAX_DATA, TITLE, Project, check, digest, network_title, networks
+from .sul import SulLibrary
 
 MAX_FILE = 128 * 1024 * 1024
-PROJECTS = EXTENSIONS | {".fpx"}
+PROJECTS = EXTENSIONS | {".fpx", ".sul"}
 DEVICE = re.compile(r"(?i)^(CON|PRN|AUX|NUL|(?:COM|LPT)[0-9¹²³])(?:\..*)?$")
 
 
@@ -106,6 +107,8 @@ def read_file(path, limit=MAX_FILE):
 
 
 def parse(data, suffix):
+    if suffix == ".sul":
+        return SulLibrary(data)
     if suffix == ".pro":
         return Project(data)
     return AscProject(data, suffix)
@@ -126,11 +129,16 @@ def diff_slice(text, offset, limit):
 def snapshot(project):
     if isinstance(project, Gr7File):
         return project.header
+    objects = inventory(project, project.sources)
+    if isinstance(project, SulLibrary):
+        for obj in objects:
+            obj["definition_sha256"] = project.entries[obj["id"]]["definition_sha256"]
     return {
+        **({"sul": project.info()} if isinstance(project, SulLibrary) else {}),
         "configuration": project.config.stamp if project.format == "pro" else None,
         "type_record": project.config.type_record if project.format == "pro" else None,
         "pmx": project.config.pmx.snapshot() if project.format == "pro" and project.config.pmx else None,
-        "objects": inventory(project, project.sources),
+        "objects": objects,
         "address_comments_sha256": sha(json.dumps(project.address_comments, sort_keys=True))
         if project.format == "pro"
         else None,
@@ -209,7 +217,7 @@ class Workspace:
             )
             and not (win.drive and not win.root)
             and p.suffix.lower() in PROJECTS,
-            "仅接受本地 .pro / .asc / .zip / .fpx 文件",
+            "仅接受本地 .pro / .sul / .asc / .zip / .fpx 文件",
         )
         if not p.is_absolute():
             p = self.roots[0] / p
@@ -289,6 +297,9 @@ class Workspace:
         return self.status()
 
     def discard(self):
+        if isinstance(self.project, SulLibrary) and self.path is None:
+            self._reset()
+            return self.status()
         if self.migration_source:
             self.path, self.original, self.libs = self.migration_source
             self.migration_source = None
@@ -317,6 +328,25 @@ class Workspace:
                 )
             )
         p = self.current
+        if isinstance(p, SulLibrary):
+            return (
+                info
+                | p.info()
+                | dict(
+                    format=p.format,
+                    version=p.version,
+                    project=str(self.path) if self.path else None,
+                    sha256=self.original.sha256 if self.path else None,
+                    staged_sha256=p.sha256,
+                    new_library=self.path is None,
+                    dirty=list(self.changes),
+                    editable=not self.read_only,
+                    tasks={},
+                    libraries={},
+                    plc=None,
+                    networks=sum(i.get("networks", 0) for i in p.entries.values()),
+                )
+            )
         edited = list(dict.fromkeys([*self.changes, *(p.addresses[r][-1] for r in self.locations)]))
         return info | dict(
             project=str(self.path),
@@ -488,6 +518,17 @@ class Workspace:
             "正文为空、越界或含空字符",
         )
         key = item["id"]
+        if isinstance(self.current, SulLibrary):
+            self._unchanged()
+            if self.current.sources[key] != text:
+                self._stage_sul(self.current.with_source(key, text))
+            return dict(
+                name=item["name"],
+                sha256=sha(text),
+                dirty=item["name"] in self.changes,
+                staged_sha256=self.current.sha256,
+                saved=False,
+            )
         changes = self.changes.copy()
         if text == self.original.sources[key]:
             changes.pop(key, None)
@@ -530,7 +571,7 @@ class Workspace:
         self._writable()
         item = self.current.find(name)
         check(
-            self.current.format != "pro" and item["kind"] == "GVL",
+            self.current.format in {"asc", "zip"} and item["kind"] == "GVL",
             "仅允许修改 ASC 或 ZIP 中已有 GVL 的固定地址",
         )
         rows = [v for v in item["variables"] if v["name"].casefold() == variable.casefold()]
@@ -572,6 +613,37 @@ class Workspace:
                 )
         return moves
 
+    def sul(self):
+        check(isinstance(self.opened, SulLibrary), "请先打开 .sul 用户库或新建用户库")
+        return self.opened
+
+    def create_sul(self, objects=None, format_code=101):
+        self._writable()
+        check(not self.dirty, "存在未保存修改，请先保存或撤销")
+        candidate = SulLibrary.create(format_code, objects)
+        self._reset()
+        self.original = candidate
+        self._stage_sul(candidate)
+        return self.status() | dict(saved=False)
+
+    def _stage_sul(self, candidate):
+        def index(p):
+            return {v["name"]: v["definition_sha256"] for v in p.entries.values()}
+
+        old = index(self.original) if self.path else {}
+        new = index(candidate)
+        # Native IDs are positional and shift when objects are inserted or removed.
+        self.changes = {n: new.get(n) for n in old | new if old.get(n) != new.get(n)}
+        self.project = candidate if self.changes else self.original
+
+    def edit_sul(self, operation, name, expected_sha256, definition=""):
+        self._writable()
+        p = self.sul()
+        check(p.sha256 == expected_sha256, "用户库摘要已变化，请读取最新 staged_sha256")
+        self._unchanged()
+        self._stage_sul(p.edit(operation, name, definition))
+        return self.status() | dict(operation=operation, saved=False)
+
     def fpx(self):
         check(isinstance(self.opened, Gr7File), "请先打开原生 .fpx 工程")
         return self.opened.native()
@@ -589,6 +661,18 @@ class Workspace:
         return dict(operation=operation, change=change, saved=False, sha256=edited.sha256)
 
     def preview(self, limit=12000, offset=0):
+        if isinstance(self.opened, SulLibrary):
+            p = self.sul()
+            check(self.changes, "没有用户库暂存修改")
+            source = self.original.sha256 if self.path else None
+            before = self.original.text[self.original.start :] if self.path else ""
+            text = diff(before, p.text[p.start :], "library.sul")
+            return diff_slice(text, offset, limit) | dict(
+                changed=list(self.changes),
+                source_sha256=source,
+                staged_sha256=p.sha256,
+                diff_sha256=hash_json([source, p.sha256, sha(text)]),
+            )
         if isinstance(self.opened, Gr7File):
             check(self.changes, "没有 GR7 暂存修改")
             original, current = self.original.native(), self.fpx()
@@ -663,6 +747,8 @@ class Workspace:
         return compare(self.current, self.read(other_path), kind, shared_only)
 
     def _unchanged(self):
+        if self.path is None and isinstance(self.project, SulLibrary):
+            return
         if self.migration_source:
             self._check_files(*self.migration_source)
         self._check_files(self.path, self.original, self.libs)
@@ -740,7 +826,9 @@ class Workspace:
             reread = read_file(out)
             check(reread == p.binary, "磁盘回读不一致")
             native = isinstance(p, Gr7File) and self.dirty
-            if native:
+            if isinstance(p, SulLibrary):
+                check(SulLibrary(reread).text == p.text, "用户库副本回读不一致")
+            elif native:
                 check(
                     Gr7File(reread, self.fpx_provider).native().data == p.native().data,
                     "GR7 副本正文回读不一致",
@@ -775,6 +863,26 @@ class Workspace:
             preview and preview["diff_sha256"] == diff_sha256,
             "缺少变更或差异已变化，请 preview_changes",
         )
+        if isinstance(p, SulLibrary):
+            result = self._publish(
+                name,
+                p,
+                dict(
+                    operation="edit_sul" if self.path else "create_sul",
+                    sha256=p.sha256,
+                    source_sha256=preview["source_sha256"],
+                    diff_sha256=diff_sha256,
+                    libraries={},
+                    changed=list(self.changes),
+                    compiled_by_mcp=False,
+                    requires_pro7_review=True,
+                    format_code=p.format_code,
+                ),
+            )
+            self.path = Path(result["path"])
+            self.original = p
+            self.changes = {}
+            return result
         if isinstance(p, Gr7File):
             check(preview["changed_sections"], "没有实际程序或注释变化")
             result = self._publish(
@@ -872,12 +980,20 @@ class Workspace:
             if a.get(k) != b.get(k)
         ]
         same_meta = all(actual[k] == saved[k] for k in ("plc", "tasks", "version"))
+        sul_result = {}
+        if isinstance(disk, SulLibrary):
+            check("sul" in saved, "缺少用户库复核信息")
+            same_meta = same_meta and saved["sul"] == actual["sul"]
+            sul_result["same_library_content"] = (
+                saved["sul"]["format_code"] == disk.format_code and saved["objects"] == actual["objects"]
+            )
         same_libs = self._libraries(disk, path) == info["libraries"]
         previous, now = saved.get("configuration"), actual.get("configuration")
         if info["manifest_version"] == 2 and disk.format == "pro":
             check(isinstance(previous, dict), "缺少 PLC 配置复核信息")
         can_check = previous is not None and now is not None
         return dict(
+            **sul_result,
             same_binary=info["sha256"] == disk.sha256,
             same_objects=not delta,
             changed_objects=delta,

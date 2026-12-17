@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import StrictInt
 
-from . import fpx_codec, gr7_ladder
+from . import fpx_codec, gr7_ladder, sul_codec
 from .analysis import calls, declaration, inventory, validate
 from .compatibility import check_project
 from .compile_report import DEFAULT_LOG
@@ -38,8 +38,9 @@ def create_server(ws, manual_index=None):
         "fpwin",
         log_level="WARNING",
         instructions=(
-            "FPWIN Pro 7.7.4.0 离线 .pro/.asc/.zip。每条连接独立。只读模式只能查阅。可写时按 open_project、读取、修改、preview_changes、"
+            "FPWIN Pro 7.7.4.0 离线 .pro/.sul/.asc/.zip。每条连接独立。只读模式只能查阅。可写时按 open_project、读取、修改、preview_changes、"
             "save_project 的顺序调用。只另存副本。直接读 .fpx 用 get_gr7_program、get_gr7_network。set_gr7_* 仅暂存原生工程。"
+            "用户库用 open_project 打开独立 .sul 或 create_sul_library 新建。get_sul_object 读取定义，edit_sul_object 修改。工程中缓存的库对象只读。"
             "保存 .pro 沿用旧编译缓存。明确要求编译时使用 compile_project，显式转换 .fpx 到 .pro 时用 import_gr7_project。"
             "两种操作会启动本机 Pro7，需要核对执行确认框。用 get_pro7_status 查询任务，成功后用 open_project 打开输出的 .pro，再读 LD_GR。"
             "先区分电脑连接参数和 PLC 系统寄存器。FP-XH 串口优先用 get_plc_serial_ports。机型迁移只能使用兼容的目标模板。"
@@ -69,7 +70,7 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def list_projects(offset: int = 0, limit: int = 200) -> dict[str, object]:
-        """分页列出配置根目录和副本目录内的 .pro、.asc、.zip、.fpx 候选文件。"""
+        """分页列出配置根目录和副本目录内的 .pro、.sul、.asc、.zip、.fpx 候选文件。"""
         files = page(ws.paths(), offset, limit)
         return {
             "paths": files["items"],
@@ -77,6 +78,46 @@ def create_server(ws, manual_index=None):
             "next_offset": files["next_offset"],
             "total": files["total"],
         }
+
+    @tool(read)
+    def get_sul_status() -> dict[str, object]:
+        """检查本机 Pro7 7.7.4.0 用户库组件、编译器和支持的格式号。无需启动 IDE。"""
+        return sul_codec.status()
+
+    @tool(read)
+    def get_sul_object(name: str, offset: StrictInt = 0, limit: StrictInt = 12000) -> dict[str, object]:
+        """分页读独立 .sul 对象完整定义，含声明和本体，省略内部 GUID 和时间戳。按 next_offset 拼接 definition。"""
+        p = ws.sul()
+        item = p.find(name)
+        text = p.definition(item["id"])
+        check(
+            100 <= limit <= 50000 and 0 <= offset <= len(text),
+            "limit 范围为 100..50000，offset 不得越界",
+        )
+        end = offset + limit
+        return describe(item) | dict(
+            editable=item["editable"] and not ws.read_only,
+            definition_editable=not ws.read_only,
+            definition=text[offset:end],
+            staged_sha256=p.sha256,
+            offset=offset,
+            total_chars=len(text),
+            next_offset=end if end < len(text) else None,
+        )
+
+    @tool(edit)
+    def create_sul_library(
+        objects: list[str] | None = None, format_code: StrictInt = 101
+    ) -> dict[str, object]:
+        """暂存新的未保护 .sul，可空库。每个字符串是一个无 GUID 的 TYPE、FUNCTION、FUNCTION_BLOCK 或 scConfiguration 定义。格式号 101 或 99。需预览后另存。"""
+        return ws.create_sul(objects, format_code)
+
+    @tool(edit)
+    def edit_sul_object(
+        operation: str, name: str, expected_sha256: str, definition: str = ""
+    ) -> dict[str, object]:
+        """在独立 .sul 暂存 add、replace 或 remove。expected_sha256 传当前库 staged_sha256。增改传完整定义，移除留空。GVL 仅能替换。"""
+        return ws.edit_sul(operation, name, expected_sha256, definition)
 
     @tool(read)
     def inspect_gr7_project(path: str) -> dict[str, object]:
@@ -247,7 +288,7 @@ def create_server(ws, manual_index=None):
 
     @tool(session)
     def open_project(path: str) -> dict[str, object]:
-        """打开 .pro / .asc / .zip 或 GR7 .fpx 快照。用 get_gr7_program 加载原生正文。含未保存修改时拒绝切换。"""
+        """打开 .pro、独立用户库 .sul、.asc、.zip 或 GR7 .fpx 快照。用 get_gr7_program 加载原生正文。含未保存修改时拒绝切换。"""
         return ws.load(path)
 
     @tool(read)
@@ -456,14 +497,16 @@ def create_server(ws, manual_index=None):
     def compare_libraries(
         other_paths: list[str], kind: str = "FB", differences_only: bool = True
     ) -> dict[str, object]:
-        """按类型和名称比较当前工程与最多八份文件。区分缺少对象、同名不同定义。可选 FB、FUN、DUT、ALL。"""
+        """按类型和名称比较当前工程与最多八份文件。可选 FB、FUN、DUT、ALL。.sul 对 .pro 比较时忽略默认 EN/ENO 和末尾换行。"""
         check(1 <= len(other_paths) <= 8, "请传 1..8 份工程")
         kind = kind.upper()
         check(kind in ("FB", "FUN", "DUT", "ALL"), "请选择 FB、FUN、DUT 或 ALL")
+        formats = {ws.current.format, *(Path(p).suffix.lower().lstrip(".") for p in other_paths)}
+        cache = {"pro", "sul"} <= formats
 
         def index(p):
             data = {}
-            for x in inventory(p, p.sources):
+            for x in inventory(p, p.sources, library_cache=cache and p.format in {"sul", "pro"}):
                 if x["kind"] not in ("FB", "FUN", "DUT") or kind not in ("ALL", x["kind"]):
                     continue
                 key = (x["kind"], x["name"].casefold())
@@ -484,7 +527,12 @@ def create_server(ws, manual_index=None):
             counts[state] += 1
             if state != "same" or not differences_only:
                 items.append(dict(kind=key[0], name=name, state=state, sha256=values))
-        return dict(paths=[str(ws.path), *other_paths], counts=dict(counts), items=items)
+        return dict(
+            paths=[str(ws.path) if ws.path else None, *other_paths],
+            counts=dict(counts),
+            items=items,
+            normalization="pro_sul_default_enable_pins_and_final_eol" if cache else None,
+        )
 
     @tool(edit)
     def create_review_copy(name: str, expected_sha256: str) -> dict[str, object]:

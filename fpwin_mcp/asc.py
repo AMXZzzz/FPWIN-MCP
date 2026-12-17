@@ -119,47 +119,28 @@ def replace_members(data, changed):
     return target.getvalue()
 
 
-class AscProject(ProjectView):
-    """Portable project view over an individual ASC file or a versioned import ZIP."""
+class IecObjects(ProjectView):
+    """Read shared IEC declarations and exact body spans in ASC exports and Pro7 user libraries."""
 
-    def __init__(self, binary, suffix):
+    def __init__(self, binary, file_format):
         self.binary = binary
         self.sha256 = digest(binary)
-        self.format = suffix[1:]
+        self.format = file_format
         self.version = VERSION
-        # ASC files do not encode the controller choice or PLC execution order.
+        # IEC exports and libraries do not encode the controller choice or PLC execution order.
         self.tasks = {}
         self.plc = None
         self.libraries = {}
         self.entries = {}
         self.sources = {}
-        self.documents = {}
-        self.members = {}
         self.spans = {}
         self.addresses = {}
         self.keys = set()
         self._row = 0
-        data = members(binary) if suffix == ".zip" else [("source.asc", binary)]
-        for name, raw in data:
-            self.members[name] = digest(raw)
-            if name.lower().endswith(".asc"):
-                check(0 < len(raw) <= MAX_DATA, "ASC 为空或超过 16 MiB")
-                bom, codec = encoding(raw)
-                text = raw[len(bom) :].decode(codec)
-                check(
-                    "\x00" not in text
-                    and re.search(
-                        r"\(\*FPWIN Pro:[^\r\n]*\s+VERSION:" + re.escape(VERSION) + r"\s*\*\)",
-                        text[:512],
-                    ),
-                    f"{name} 缺少支持的 FPWIN Pro {VERSION} 文件头",
-                )
-                self.documents[name] = (text, bom, codec)
-                self._read(name, text)
-        check(self.entries, "未找到可识别的 ASC 对象")
 
-    def _read(self, file, text):
-        masked = clean(text)
+    def _read(self, file, text, *, masked=None, implicit_gvl=False):
+        if masked is None:
+            masked = clean(text)
         pos = 0
         while obj := OBJECT.search(masked, pos):
             check(not masked[pos : obj.start()].strip(), f"{file} 有不支持的对象或语法")
@@ -170,8 +151,12 @@ class AscProject(ProjectView):
             check(not OBJECT.search(masked, obj.end(), end.start()), f"{file} 对象分隔错误 {name}")
             if kind == "CONFIGURATION":
                 gvl = re.findall(r"\(\*\$GVL_NAME:\s*(\w+)\s*\*\)", text[pos : obj.start()])
-                check(len(gvl) == 1, f"{file} 缺少 GVL_NAME")
-                name = gvl[0]
+                if implicit_gvl:
+                    check(not gvl and name == "scConfiguration", "不支持的用户库 GVL 格式")
+                    name = "GVL"
+                else:
+                    check(len(gvl) == 1, f"{file} 缺少 GVL_NAME")
+                    name = gvl[0]
             key = len(self.entries) + 1
             object_kind = POU.get(kind, "DUT" if kind == "TYPE" else "GVL")
             unique = (object_kind, name.casefold())
@@ -230,6 +215,13 @@ class AscProject(ProjectView):
                     self._row += 1
                     loc = m["address"] or ""
                     comment = text[offset + len(line.rstrip()) : offset + len(line)].strip()
+                    if not comment and self.format == "sul":
+                        # Pro7 writes field descriptions below the declaration in user libraries.
+                        begin = offset + len(raw)
+                        if following := re.compile(r"[ \t]*(\(\*.*?\*\))", re.S).match(
+                            text, begin, close.start()
+                        ):
+                            comment = following[1]
                     if comment.startswith("(*") and comment.endswith("*)"):
                         comment = comment[2:-2].strip()
                     scope = "_".join(kind.split())
@@ -253,6 +245,33 @@ class AscProject(ProjectView):
                         )
                 offset += len(raw)
         return values
+
+
+class AscProject(IecObjects):
+    """Portable project view over an individual ASC file or a versioned import ZIP."""
+
+    def __init__(self, binary, suffix):
+        super().__init__(binary, suffix[1:])
+        self.documents = {}
+        self.members = {}
+        data = members(binary) if suffix == ".zip" else [("source.asc", binary)]
+        for name, raw in data:
+            self.members[name] = digest(raw)
+            if name.lower().endswith(".asc"):
+                check(0 < len(raw) <= MAX_DATA, "ASC 为空或超过 16 MiB")
+                bom, codec = encoding(raw)
+                text = raw[len(bom) :].decode(codec)
+                check(
+                    "\x00" not in text
+                    and re.search(
+                        r"\(\*FPWIN Pro:[^\r\n]*\s+VERSION:" + re.escape(VERSION) + r"\s*\*\)",
+                        text[:512],
+                    ),
+                    f"{name} 缺少支持的 FPWIN Pro {VERSION} 文件头",
+                )
+                self.documents[name] = (text, bom, codec)
+                self._read(name, text)
+        check(self.entries, "未找到可识别的 ASC 对象")
 
     def render(self, changes, locations=None):
         edits = {}
