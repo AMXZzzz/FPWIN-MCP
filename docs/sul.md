@@ -1,6 +1,6 @@
 # Pro7 原生用户库 .sul
 
-FPWIN-MCP 0.10.0 可直接读写已验证的未保护 Unicode 用户库。它能从零创建库，也能在原库的基础上生成新副本。打开库文件时无需找到引用它的 `.pro`，也无需启动 Pro7 编辑器。
+FPWIN-MCP 0.10.1 可直接读写已验证的未保护 Unicode 用户库。它能从零创建库，也能在原库的基础上生成新副本。打开库文件时无需找到引用它的 `.pro`，也无需启动 Pro7 编辑器。
 
 ## 使用前检查
 
@@ -14,6 +14,82 @@ FPWIN-MCP 0.10.0 可直接读写已验证的未保护 Unicode 用户库。它能
 | 保存 | 只在输出目录中新建副本，保留原件。工程缓存只读，另存 .pro 时配套库仍按原字节复制 |
 
 调用 `get_sul_status` 查看本机组件。返回 `available=true` 代表路径、文件版本和编译器检查通过。首次实际读写时会在临时目录构建 x86 适配器。运行下方示例可验证实际编解码。其他电脑需要各自安装对应版本的 Pro7。缺少组件时，仍可读取已有 `.pro` 中的库缓存。
+
+## 安装前检查
+
+在启动 Pro7 的安装窗口之前调用 `check_sul_install`。工具只读已保存的 `.pro` 目录记录和目标文件是否存在，无需松下 DLL。库名取自工程导航器的登记，可能与文件名不同。`open_project` 和 `get_project_status` 的 `user_libraries` 字段也会列出名称、路径和编号。
+
+```json
+{
+  "project_path": "下板机/主机.pro",
+  "name": "标准库",
+  "path": ".\\lib\\标准库.sul"
+}
+```
+
+`project_path` 相对首个工程根目录，也可传配置范围内的绝对路径。显式传入时直接检查磁盘文件，不切换当前会话，适用于尚未导入程序块的工程。省略时检查当前已打开且无草稿的 `.pro`，若磁盘工程发生变化，需要重新打开。相对库路径始终以该 `.pro` 的父目录为基准。核对时忽略大小写，统一斜杠并折叠 `.` 和 `..` 路径段。
+
+| action | 判定 | 构建脚本应执行的操作 |
+| --- | --- | --- |
+| `skip` | 同名同路径已登记 | 直接继续后续步骤，不打开安装窗口。若 `file_exists=false`，需恢复原路径下的配套文件 |
+| `conflict` | 同名异路径、同路径异名或登记不唯一 | 停止安装，按 `matches` 核对已有登记。不会自动移除、改名或覆盖 |
+| `blocked` | 库未登记且目标文件不存在 | 停止安装，检查路径 |
+| `install` | 未发现冲突且文件存在 | 仅此时 `should_install=true`，可以调用现有安装流程 |
+
+预检只处理登记冲突。文件内容更新、库是否可解析及调用方编译须分别复核。工程被占用、无法解析或路径越界时，工具返回错误，调用方应停止安装。预检看不到 IDE 尚未保存的登记。
+
+### 只读运行示例
+
+在已安装项目的 PowerShell 中运行[只读示例](../examples/check_sul_install.py)。把路径和名称替换成实际值。示例以工程所在目录为读取范围，启动独立 MCP 会话，输出 JSON，不打开 Pro7。遇到冲突、阻止或预检失败时会以非零状态退出。
+
+```powershell
+$python = ".\.venv\Scripts\python.exe"
+$json = & $python -I -X utf8 .\examples\check_sul_install.py "D:\PLC\设备\主机.pro" --name "标准库" --path ".\lib\标准库.sul"
+if ($LASTEXITCODE -ne 0) { throw "安装前检查未通过 $json" }
+$plan = $json | ConvertFrom-Json
+if ($plan.should_install) {
+    Write-Output "可以调用安装流程"
+} else {
+    Write-Output $plan.message
+}
+```
+
+### Python 构建脚本接入
+
+用以下调用替换无条件打开安装窗口的代码。`install_in_pro7` 由本地构建程序提供，接收库名和路径，负责安装、保存和失败时抛出异常。应在 IDE 独占文件前检查已保存的工程。脚本在下一次调用时重新读取登记，不依赖上次的结果。
+
+```python
+from fpwin_mcp.sul_install import install_sul_if_needed
+
+result = install_sul_if_needed(
+    project_path=project_file,
+    name="标准库",
+    path=r".\lib\标准库.sul",
+    installer=install_in_pro7,
+)
+print(result["action"], result["installer_called"])
+```
+
+相同登记直接返回 `installer_called=False`。遇到冲突或未登记且文件缺失时抛出 `ValueError`，不会调用安装函数。回调仅供本地 Python 代码使用，MCP 接口不接受可执行命令。外部脚本需要接入这个入口或显式处理预检结果，手动点击 IDE 按钮不受拦截。
+
+如果已有安装函数需要进程和窗口参数，建议在打开该工程之前检查登记，再按结果调用。下面的 `open_in_pro7` 和 `install_user_library` 由现有脚本提供。跳过时仍可执行后续导入或编译步骤。
+
+```python
+from pathlib import Path
+from fpwin_mcp.workspace import Workspace
+
+project = Path(out_pro).resolve(strict=True)
+ws = Workspace([project.parent], read_only=True)
+plan = ws.check_sul_install(lib_name, rel_path, project_path=str(project))
+if plan["action"] not in ("skip", "install") or not plan["file_exists"]:
+    raise RuntimeError(plan["message"])
+
+proc, main_hwnd = open_in_pro7(project)
+if plan["should_install"]:
+    install_user_library(proc.pid, main_hwnd, lib_name, rel_path)
+else:
+    print(plan["message"])
+```
 
 ## 五分钟验证
 

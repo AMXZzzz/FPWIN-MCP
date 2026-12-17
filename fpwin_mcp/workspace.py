@@ -25,8 +25,19 @@ from .configuration import (
 from .gr7 import LIMIT as GR7_LIMIT
 from .gr7 import Gr7File, native_comparison
 from .pmx_usage import runtime_impact
-from .project import LADDERS, MAX_DATA, TITLE, Project, check, digest, network_title, networks
+from .project import (
+    LADDERS,
+    MAX_DATA,
+    TITLE,
+    Project,
+    ProjectIndex,
+    check,
+    digest,
+    network_title,
+    networks,
+)
 from .sul import SulLibrary
+from .sul_install import plan_install, target_path
 
 MAX_FILE = 128 * 1024 * 1024
 PROJECTS = EXTENSIONS | {".fpx", ".sul"}
@@ -357,6 +368,7 @@ class Workspace:
             staged_sha256=p.sha256,
             tasks=p.tasks,
             libraries=self.libs,
+            user_libraries=p.user_libraries if p.format == "pro" else [],
             counts=dict(Counter(v["kind"] for v in p.entries.values())),
             networks=sum(v.get("networks", 0) for v in p.entries.values()),
             config_sha256=p.config.sha256 if p.format == "pro" else None,
@@ -612,6 +624,29 @@ class Workspace:
                     dict(key=key, row_id=row_id, from_bytes=before.capacity, to_bytes=after.capacity)
                 )
         return moves
+
+    def check_sul_install(self, name, path, project_path=""):
+        """Inspect an on-disk .pro without switching sessions or requiring an IDE/DLL."""
+        if project_path:
+            project = self._resolve(project_path)
+            check(project.suffix.lower() == ".pro", "用户库安装前检查需要 .pro 工程")
+        else:
+            check(self.opened.format == "pro" and not self.dirty, "请打开已保存、无草稿的 .pro 工程")
+            project = self._resolve(self.path)
+        target = target_path(project, path)
+        check(self._resolve(target) == Path(os.path.abspath(target)), "用户库路径包含链接")
+        try:
+            data = read_file(project)
+        except PermissionError as exc:
+            raise ValueError("工程被占用，无法核对库登记，停止安装") from exc
+        if project_path:
+            index = ProjectIndex(data)
+        else:
+            check(digest(data) == self.current.sha256, "源工程已变化，请重新 open_project 后检查用户库")
+            index = self.current
+        return plan_install(project, name, path, index.user_libraries) | dict(
+            project_sha256=index.sha256
+        )
 
     def sul(self):
         check(isinstance(self.opened, SulLibrary), "请先打开 .sul 用户库或新建用户库")

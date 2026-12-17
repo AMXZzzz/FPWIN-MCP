@@ -45,6 +45,7 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "check_sul_install",
     "get_sul_status",
     "get_sul_object",
     "get_gr7_instructions",
@@ -125,6 +126,35 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     return result.structuredContent
 
             yield call
+
+    async def test_preflight_before_library_install(self):
+        project = self.root / "设备" / "主机.pro"
+        lib = project.parent / "lib" / "示例.sul"
+        lib.parent.mkdir(parents=True)
+        lib.write_bytes(b"opaque")
+        project.write_bytes(native(r".\lib\示例.sul"))
+        args = dict(name="external", path="lib/示例.sul")
+        async with self.client(True) as call:
+            await call("open_project", path="main.asc")
+            await call("check_sul_install", **args, fail=True)
+            result = await call("check_sul_install", project_path=str(project), **args)
+            self.assertEqual(result["action"], "skip")
+            self.assertFalse(result["should_install"])
+            self.assertEqual((await call("get_project_status"))["format"], "asc")
+            opened = await call("open_project", path=str(project))
+            direct = await call("check_sul_install", name="EXTERNAL", path=str(lib))
+            self.assertEqual(direct["matches"], opened["user_libraries"])
+            self.assertEqual(direct["action"], "skip")
+            conflict = await call("check_sul_install", name="external", path="lib/other.sul")
+            self.assertEqual(conflict["reason"], "name_conflict")
+            self.assertFalse(conflict["should_install"])
+            self.assertIn("C5042", conflict["message"])
+            project.write_bytes(native())
+            await call("check_sul_install", **args, fail=True)
+            updated = await call("check_sul_install", project_path=str(project), **args)
+            self.assertTrue(updated["should_install"])
+            self.assertEqual(updated["action"], "install")
+        self.assertFalse(self.out.exists())
 
     async def test_manual_unavailable(self):
         self.cli += ["--manual-index", str(self.root / "missing.sqlite3")]

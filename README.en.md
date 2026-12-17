@@ -6,7 +6,7 @@
 
 [![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
 
-**v0.10.0 · Python 3.11+ · MCP stdio · 46 tools in read-only mode · 70 in copy mode**
+**v0.10.1 · Python 3.11+ · MCP stdio · 47 tools in read-only mode · 71 in copy mode**
 
 ## Demo
 
@@ -61,6 +61,8 @@ Each stdio process has its own project snapshot. The service opens local files a
 Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html) into its GR/GR7 editor. Read the [conversion restrictions](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html) before migrating.
 
 ### Native Pro7 user libraries
+
+Before starting an installation, call `check_sul_install` with `name`, `path` and optionally `project_path`. Relative library paths use the saved project directory. An existing name and path return `action="skip"` to prevent C5042. Continue only on `should_install=true`. A conflicting registration or missing target stops the operation. This read-only check needs no IDE or vendor DLL. Python builders can use [install_sul_if_needed](fpwin_mcp/sul_install.py) to guard their existing installer.
 
 Open an unprotected Unicode `.sul` directly with `open_project` or start with `create_sul_library`. Formats 99 and 101 use a verified Windows Pro7 7.7.4.0 installation, its local `sc_base.dll` and the .NET Framework x86 compiler. No host project or running IDE is required. Manufacturer system libraries and protected files are outside this scope.
 

@@ -148,24 +148,20 @@ class ProjectView:
         return matches[0]
 
 
-class Project(ProjectView):
+class ProjectIndex:
+    """Read the saved object directory, including libraries, even before POUs are imported."""
+
     format = "pro"
 
     def __init__(self, binary: bytes):
-        from .configuration import Configuration
-
         self.binary = binary
         self.sha256 = digest(binary)
         self.version = self._attribute(b"Pro!Vers:")
         check(self.version == VERSION, f"暂只支持 {VERSION}，读到 {self.version}")
         self.plc = self._attribute(b"PLC!Type:")
         self.objects, self.contents, self.decls = {}, {}, {}
-        self.tasks, self.libraries, self.entries, self.sources = {}, {}, {}, {}
-        self.addresses = {}
-        # GR7 I/O comments use unnamed type-51 declarations. They do not declare variables.
-        self.address_comments = []
+        self.libraries = {}
         self.sysrows = {}
-        self.task_slots = {}
         for table, rec in records(binary):
             raw = rec.data
             key = uint(raw)
@@ -192,11 +188,38 @@ class Project(ProjectView):
                 self.contents[key] = rec
         roots = [k for k, (_, parent, kind) in self.objects.items() if not parent and kind == 0]
         check(len(roots) == 1, "无法确定工程根目录")
-        root = roots[0]
+        self.root = roots[0]
         for k, (_, _parent, kind) in self.objects.items():
             if kind == 24:
                 self.libraries[k] = string(self.content(k), 32)[0]
                 check(self.libraries[k], "外部库引用为空")
+
+    @property
+    def user_libraries(self):
+        # The navigator name need not match the .sul file stem.
+        return [dict(id=k, name=self.objects[k][0], path=ref) for k, ref in self.libraries.items()]
+
+    def _attribute(self, key):
+        values = set(re.findall(re.escape(key) + rb"\0([^\0]{1,256})", self.binary))
+        check(len(values) == 1, "文件头缺失或不唯一 " + key.decode())
+        return values.pop().decode("ascii")
+
+    def content(self, key):
+        check(key in self.contents, f"找不到正文 {key}")
+        return self.contents[key].unpack(16)
+
+
+class Project(ProjectIndex, ProjectView):
+    def __init__(self, binary: bytes):
+        from .configuration import Configuration
+
+        super().__init__(binary)
+        self.tasks, self.entries, self.sources = {}, {}, {}
+        self.addresses = {}
+        # GR7 I/O comments use unnamed type-51 declarations. They do not declare variables.
+        self.address_comments = []
+        self.task_slots = {}
+        root = self.root
         for folder, (_, owner, kind) in self.objects.items():
             if kind not in (3, 4, 18, 42) or (owner != root and owner not in self.libraries):
                 continue
@@ -212,15 +235,6 @@ class Project(ProjectView):
         expected = {k for k, (_, _, t) in self.objects.items() if t in KINDS}
         check(self.entries and set(self.entries) == expected, "存在未解析或未归属的工程对象")
         self.config = Configuration(self, root, self.sysrows)
-
-    def _attribute(self, key):
-        values = set(re.findall(re.escape(key) + rb"\0([^\0]{1,256})", self.binary))
-        check(len(values) == 1, "文件头缺失或不唯一 " + key.decode())
-        return values.pop().decode("ascii")
-
-    def content(self, key):
-        check(key in self.contents, f"找不到正文 {key}")
-        return self.contents[key].unpack(16)
 
     def _task(self, key, name):
         task, pos = self.content(key), 4

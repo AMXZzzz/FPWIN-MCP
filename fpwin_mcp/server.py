@@ -41,6 +41,7 @@ def create_server(ws, manual_index=None):
             "FPWIN Pro 7.7.4.0 离线 .pro/.sul/.asc/.zip。每条连接独立。只读模式只能查阅。可写时按 open_project、读取、修改、preview_changes、"
             "save_project 的顺序调用。只另存副本。直接读 .fpx 用 get_gr7_program、get_gr7_network。set_gr7_* 仅暂存原生工程。"
             "用户库用 open_project 打开独立 .sul 或 create_sul_library 新建。get_sul_object 读取定义，edit_sul_object 修改。工程中缓存的库对象只读。"
+            "安装用户库前先调用 check_sul_install。action=skip 时跳过安装，不打开安装窗口。只有 should_install=true 才进入安装步骤。"
             "保存 .pro 沿用旧编译缓存。明确要求编译时使用 compile_project，显式转换 .fpx 到 .pro 时用 import_gr7_project。"
             "两种操作会启动本机 Pro7，需要核对执行确认框。用 get_pro7_status 查询任务，成功后用 open_project 打开输出的 .pro，再读 LD_GR。"
             "先区分电脑连接参数和 PLC 系统寄存器。FP-XH 串口优先用 get_plc_serial_ports。机型迁移只能使用兼容的目标模板。"
@@ -83,6 +84,11 @@ def create_server(ws, manual_index=None):
     def get_sul_status() -> dict[str, object]:
         """检查本机 Pro7 7.7.4.0 用户库组件、编译器和支持的格式号。无需启动 IDE。"""
         return sul_codec.status()
+
+    @tool(read)
+    def check_sul_install(name: str, path: str, project_path: str = "") -> dict[str, object]:
+        """用户库安装前检查。name 为导航器库名，path 相对 .pro 目录或为本地绝对路径。project_path 留空查当前工程。skip 跳过安装，conflict 或 blocked 停止，install 可继续。仅检查已保存的登记，不启动 IDE。"""
+        return ws.check_sul_install(name, path, project_path)
 
     @tool(read)
     def get_sul_object(name: str, offset: StrictInt = 0, limit: StrictInt = 12000) -> dict[str, object]:
