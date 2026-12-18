@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="276" height="20" viewBox="0 0 276 20">
-  <title>Local tests: 157 passed · Version: v0.11.0</title>
+  <title>Local tests: 157 passed · Version: v0.11.1</title>
   <defs>
     <clipPath id="badges">
       <rect width="158" height="20" rx="3"/>
@@ -24,6 +24,6 @@
     <text x="51" y="14">Local tests</text>
     <text x="122" y="14">157 passed</text>
     <text x="189.5" y="14">Version</text>
-    <text x="246.5" y="14">v0.11.0</text>
+    <text x="246.5" y="14">v0.11.1</text>
   </g>
 </svg>

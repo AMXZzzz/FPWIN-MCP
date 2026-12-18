@@ -7,7 +7,7 @@
 <p align="center">让 Codex 等 AI 助手在本机读写 FPWIN Pro 7 和 GR7 工程、维护用户库、调用 Pro7 离线编译。</p>
 
 <p align="center">
-  <img src="docs/assets/readme-checks.svg" alt="v0.11.0 本地测试通过 157 项">
+  <img src="docs/assets/readme-checks.svg" alt="v0.11.1 本地测试通过 157 项">
   <img src="docs/assets/readme-runtime.svg" alt="Python 3.11+ · MCP stdio">
 </p>
 
@@ -80,9 +80,9 @@ Set-Location FPWIN-MCP
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| `FPWIN-MCP-0.11.0-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| `FPWIN-MCP-0.11.0-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| `fpwin_mcp-0.11.0-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| `FPWIN-MCP-0.11.1-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| `FPWIN-MCP-0.11.1-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| `fpwin_mcp-0.11.1-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
 

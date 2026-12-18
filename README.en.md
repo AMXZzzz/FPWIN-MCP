@@ -4,9 +4,7 @@
 
 **FPWIN-MCP** is a local Model Context Protocol (MCP) server for Panasonic FPWIN Pro 7 and FPWIN GR7. Use a stdio client such as Codex to compare PLC projects, find the Structured Text (ST) change inside a function block and trace the ladder logic (LD) network that calls it.
 
-[![A synthetic PLC project comparison showing an increment change in FB_Count and a ladder call in Main](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-en.png)](https://amxzzzz.github.io/FPWIN-MCP/en/)
-
-**v0.11.0 · Python 3.11+ · MCP stdio · 47 tools in read-only mode · 71 in copy mode**
+**v0.11.1 · Python 3.11+ · MCP stdio · 47 tools in read-only mode · 71 in copy mode**
 
 ## Demo
 

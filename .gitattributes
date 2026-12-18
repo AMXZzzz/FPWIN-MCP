@@ -7,6 +7,9 @@
 *.png binary
 docs/index.html export-ignore
 docs/en export-ignore
-docs/assets export-ignore
+docs/assets/* export-ignore
+docs/assets/readme-mark.svg -export-ignore
+docs/assets/readme-checks.svg -export-ignore
+docs/assets/readme-runtime.svg -export-ignore
 docs/sitemap.xml export-ignore
 docs/.nojekyll export-ignore

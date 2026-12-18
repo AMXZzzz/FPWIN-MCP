@@ -17,6 +17,11 @@ from fpwin_mcp import __version__
 HERE = Path(__file__).resolve().parent
 PREFIX = "FPWIN-MCP/"
 BASENAME = f"FPWIN-MCP-{__version__}"
+README_ASSETS = {
+    PREFIX + "docs/assets/readme-mark.svg",
+    PREFIX + "docs/assets/readme-checks.svg",
+    PREFIX + "docs/assets/readme-runtime.svg",
+}
 
 
 def checksums(files):
@@ -48,8 +53,11 @@ def main():
             cwd=HERE,
         )
         with zipfile.ZipFile(source) as z:
+            missing = README_ASSETS.difference(z.namelist())
+            if missing:
+                raise SystemExit(f"Missing README assets in source package: {sorted(missing)}")
             for f in z.namelist():
-                if f.endswith("/") or f == PREFIX + ".gitignore":
+                if f.endswith("/") or f == PREFIX + ".gitignore" or f in README_ASSETS:
                     continue
                 if Path(f).suffix.lower() not in (".py", ".md", ".toml") and f not in (
                     PREFIX + ".gitattributes",
