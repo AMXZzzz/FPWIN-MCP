@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <title>FPWIN-MCP</title>
+  <g stroke="#388BFD" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 11h37M7 32h20M7 53h37"/>
+    <circle cx="51" cy="11" r="6.5"/>
+    <circle cx="34" cy="32" r="6.5"/>
+    <circle cx="51" cy="53" r="6.5"/>
+  </g>
+</svg>

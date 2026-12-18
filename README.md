@@ -1,40 +1,50 @@
-# FPWIN-MCP · 松下 PLC 工程审阅
+<p align="center">
+  <img src="docs/assets/readme-mark.svg" width="64" height="64" alt="">
+</p>
 
-[**English**](README.en.md) · [项目主页](https://amxzzzz.github.io/FPWIN-MCP/) · [下载与版本记录](https://github.com/AMXZzzz/FPWIN-MCP/releases/latest) · [功能支持表](docs/status.md) · [反馈问题](CONTRIBUTING.md)
+<h1 align="center">松下 PLC 工程工具集 · FPWIN-MCP</h1>
 
-**FPWIN-MCP** 是面向 Panasonic FPWIN Pro 7 的本地 Model Context Protocol（MCP）服务。用 Codex 或其他支持 stdio 的客户端比较松下 PLC 工程，查看结构化文本（ST）的改动，定位调用该功能块的梯形图（LD）网络。
+<p align="center">让 Codex 等 AI 助手在本机读写 FPWIN Pro 7 和 GR7 工程、维护用户库、调用 Pro7 离线编译。</p>
 
-**Panasonic PLC MCP server** for native Pro7 .sul user libraries, GR7 .fpx editing, local .pro, ASC and ZIP project comparison, Structured Text diffs, ladder logic call tracing and offline Pro7 / GR7 manual search. [Try the English quick start →](README.en.md#demo)
+<p align="center">
+  <img src="docs/assets/readme-checks.svg" alt="v0.11.0 本地测试通过 157 项">
+  <img src="docs/assets/readme-runtime.svg" alt="Python 3.11+ · MCP stdio">
+</p>
 
-[![对比两个合成 ASC 工程，定位 FB_Count 的步长差异和 Main 中的梯形图调用](https://raw.githubusercontent.com/AMXZzzz/FPWIN-MCP/main/docs/assets/preview-zh.png)](https://amxzzzz.github.io/FPWIN-MCP/)
+<p align="center">
+  <a href="#快速安装"><strong>下载与安装</strong></a> ·
+  <a href="#连接客户端">接入 AI</a> ·
+  <a href="#对话示例">对话示例</a> ·
+  <a href="docs/status.md">功能支持表</a> ·
+  <a href="#工具索引">工具索引</a> ·
+  <a href="#典型工作流">使用指南</a> ·
+  <a href="README.en.md">English</a>
+</p>
 
-**v0.11.0 · Python 3.11+ · MCP stdio · 47 个只读模式工具 · 71 个副本模式工具**
+## 对话示例
 
-## 先试用，再接入工程
+FPWIN-MCP 通过 Model Context Protocol（MCP）向 AI 提供本地工具。[接入客户端](#连接客户端)后，先发送这条消息检查连接。
 
-在安装了 Git 和 Python 3.12 的 Windows 电脑上打开 PowerShell。首次从源码安装需要联网。演示无需 PLC、FPWIN 软件、客户工程或模型账号。
+> 请用 fpwin 检查当前会话的读写模式、工程目录和用户库支持情况。列出能找到的工程与用户库，先不要修改文件。
 
-```powershell
-git clone https://github.com/AMXZzzz/FPWIN-MCP.git
-Set-Location FPWIN-MCP
-py -3.12 .\install.py --read-only --skip-index
-& .\.venv\Scripts\python.exe -I -m fpwin_mcp --demo
-```
+请把示例中的文件名和对象名换成实际名称。
 
-`--demo` 在临时目录中生成两份 ASC，启动只读 MCP 会话，调用 `compare_libraries`、`get_object_diff` 和 `get_call_graph`。输出会显示 `FB_Count` 的一处变化，以及调用方 `Main`、网络 `1` 和实例 `counter`。
+| 任务 | 可以直接发给 AI 的指令 |
+| --- | --- |
+| 整机对比 | 对照 `标准库.sul` 检查上板、下板、NGOK、三合一四份 `.pro`。只列出不同或缺失的 FB 和涉及的机型。 |
+| 调用追踪 | 在 `上板机.pro` 里找出调用 `FB_进板` 的梯形图网络，列出程序名、网络号和实例名。 |
+| 通讯参数 | 读取 `下板机.pro` 的 PLC 机型和各串口的协议、站号、波特率。单独列出电脑端连接参数。 |
+| 支路分析 | 在 GR7 工程 `设备.fpx` 里查找写入 `Y0` 的程序块和网络，解释并联支路的接通条件。 |
+| 手册检索 | 查本机 Pro7 帮助，核对 FP-XH C60T 是否支持 F385，列出参数说明和原文出处。 |
+| 编辑函数 | 把 `标准库.sul` 中 `F_Add` 的 `iValue + 1` 改成 `iValue + 2`。先展示差异，确认后另存副本并回读。 |
+| 安装预检 | 检查 `设备.pro` 是否已登记 `标准库` 和路径 `.\lib\标准库.sul`。同名同路径就跳过，冲突时列出已有登记。 |
+| 离线编译 | 用本机 Pro7 编译 `设备_复核.pro` 的临时副本。列出错误和警告，尽量标明程序名、ST 行号或 LD 网络号。 |
 
-```diff
--    value := value + 1;
-+    value := value + 2;
-```
-
-演示结束后自动清理临时文件。接入自己的项目时，按[快速安装](#快速安装)重新指定 `--root`，再将生成的配置加入客户端。服务只访问本机文件和索引，不连接 PLC。客户端会收到查询结果，使用云端模型前请核对项目的数据共享要求。
-
-[快速安装](#快速安装) · [连接客户端](#连接客户端) · [典型工作流](#典型工作流) · [工具索引](#工具索引) · [验证与限制](#验证与限制) · [开发和发布](#开发和发布)
+**只读模式**提供 47 个工具，适合评审和查询。**副本模式**提供 71 个工具，可暂存修改、另存新文件和发起离线编译。服务不连接 PLC。AI 客户端会收到工具返回的代码和路径，使用云端模型前请核对工程资料的共享要求。
 
 ## 能力范围
 
-**Pro7 原生用户库**　无需安装 Pro7、松下 DLL 或 .NET 编译器，即可读取、创建、修改并另存未保护的 Unicode `.sul`（格式 99、101）。调用 `get_sul_status` 可自检两种格式。安装到工程并编译调用方仍需 Pro7。见[用户库操作与验收](docs/sul.md)和[可运行示例](examples/sul.py)。
+**v0.11.0 新增 Pro7 用户库独立编解码**　AI 可以直接读取、创建和修改未保护的 Unicode `.sul`（格式 99、101），也可以与多台整机的 `.pro` 缓存对比。文件操作无需安装 Pro7、`sc_base.dll` 或 .NET 编译器。将库安装到工程、编译调用方仍需 Pro7。见[用户库读写](#新建和编辑-pro7-用户库)和[验收记录](docs/sul.md#用-pro7-复核)。
 
 **本机知识库与机型核对**　从电脑上已安装的 Pro7 帮助和 GR7 操作指南建立索引。可检索参数、代码示例和 GR7 手册页，按子型号核对指令、系统变量与地址变动。见[本机建库与检索](docs/offline-manual.md)和[功能支持表](docs/status.md)。
 
@@ -55,13 +65,18 @@ py -3.12 .\install.py --read-only --skip-index
 | 独立 `.sul` 用户库 | FB、FUN、结构体 DUT、GVL、字段、注释和本体 | 新建空库或带对象的库，增删替换对象，编辑 ST 或 LD。GVL 可替换 |
 | `.pro` 引用的 `lib/*.sul` | 读取缓存中的库对象，核对配套文件摘要 | 另存工程时原样复制库文件。库缓存只读，单独编辑库需打开对应的 `.sul` |
 
-**交付边界**　只读、建库和保存副本均不会启动 IDE。仅显式调用导入和编译工具才启动本机 Pro7。保存副本沿用原有编译缓存，需单独编译全部。未开放增删工程对象、修改二进制声明、在线读写、下载、强制 I/O 或控制运动。
+**写入范围**　所有修改先暂存，确认差异后另存到新目录。只有显式调用导入和编译工具才启动本机 Pro7。`.pro` 副本沿用原有编译缓存，需单独执行“编译全部”。当前不支持在 `.pro` 中增删对象或重建声明，也不提供 PLC 在线读写、下载、强制 I/O 或运动控制。
 
 ## 快速安装
 
-[GitHub Releases](https://github.com/AMXZzzz/FPWIN-MCP/releases/latest) 提供版本和源码。下表列出构建脚本支持的包类型，可下载的文件以对应发布页为准。
+从 [GitHub Releases](https://github.com/AMXZzzz/FPWIN-MCP/releases) 选择版本，可下载的文件以发布页为准。也可用 Git 获取[仓库源码](https://github.com/AMXZzzz/FPWIN-MCP)。需要独立读写 `.sul` 时，请确认安装版本为 **v0.11.0 或以上**。
 
-推荐使用 Windows x64 和 CPython 3.12。将分发包解压到有写权限的目录，在含有 `install.py` 的目录打开 PowerShell。目录可以包含中文及空格。
+```powershell
+git clone https://github.com/AMXZzzz/FPWIN-MCP.git
+Set-Location FPWIN-MCP
+```
+
+推荐使用 Windows x64 和 CPython 3.12。使用 ZIP 时，将分发包解压到有写权限的目录，在含有 `install.py` 的目录打开 PowerShell。目录可以包含中文及空格。
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
@@ -98,20 +113,31 @@ py -3.12 .\install.py --root "D:\PLC\标准化" --read-only --help-dir "D:\Panas
 
 ## 连接客户端
 
-1. Codex 使用 `fpwin.local.toml` 中的 `[mcp_servers.fpwin]` 配置。使用 JSON 的客户端可将 `fpwin.local.json` 中的 `mcpServers.fpwin` 条目合并到现有配置。保留其他服务条目，避免重复定义 `fpwin`。
-2. 在客户端重新加载 MCP 服务，确认 `fpwin` 可用。每个专家使用自己的本地配置和进程。配置中包含本机绝对路径，换电脑或移动目录后需要重新生成。
-3. 调用 `get_project_status` 确认 `mode`、`roots` 和 `output`，再使用 `list_projects` 查找文件。打开前请先在 IDE 中保存工程，优先使用关闭的离线副本。
+安装程序生成的配置指向本机的 Python 解释器和你指定的工程目录。选择客户端支持的格式，将 `fpwin` 条目合并到现有 MCP 配置，保留其他服务。换电脑或移动项目目录后，请在新位置重新生成配置。
+
+| AI 客户端 | 要合并的配置 |
+| --- | --- |
+| Codex | `fpwin.local.toml` 中的 `[mcp_servers.fpwin]` 段，包含 `command` 和 `args` |
+| 使用 `mcpServers` 的 JSON 客户端 | `fpwin.local.json` 中的 `mcpServers.fpwin` 条目 |
+
+重新加载客户端的 MCP 服务后，发送[首次连接指令](#对话示例)。AI 可通过 `get_project_status` 核对 `mode`、`roots`、`output`，用 `get_sul_status` 检查用户库编解码，再用 `list_projects` 查找文件。打开工程前请先在 IDE 中保存，优先使用关闭的离线副本。
+
+<details>
+<summary>在 PowerShell 中检查连接、运行合成示例或重新输出配置</summary>
 
 可独立复查安装或重新输出配置。下列命令使用虚拟环境的解释器，工作目录为项目根目录。
 
 ```powershell
 $python = ".\.venv\Scripts\python.exe"
 & $python -I -X utf8 -m fpwin_mcp --root "D:\PLC\标准化" --read-only --doctor
+& $python -I -X utf8 -m fpwin_mcp --demo
 & $python -I -X utf8 -m fpwin_mcp --root "D:\PLC\标准化" --output "D:\PLC\复核副本" --config toml
 & $python -I -X utf8 -m fpwin_mcp --root "D:\PLC\标准化" --output "D:\PLC\复核副本" --config json
 ```
 
-`--doctor` 验证初始化、工具发现及状态读取。省略 `--doctor` 和 `--config` 时会运行 stdio 服务，终端等待客户端输入属于正常现象。`--read-only` 模式也可显式指定 `--output` 来复核历史副本。
+`--doctor` 验证初始化、工具发现及状态读取。`--demo` 用两份临时 ASC 验证对比和调用追踪，不需要用户工程或模型账号。仅指定工程目录和模式直接启动时，stdio 服务会等待客户端输入。`--read-only` 模式也可显式指定 `--output` 来复核历史副本。
+
+</details>
 
 ### 升级与移除
 
@@ -121,15 +147,31 @@ $python = ".\.venv\Scripts\python.exe"
 
 ### 新建和编辑 Pro7 用户库
 
-**安装前先查登记**　调用 `check_sul_install`，传入库名、库路径和已保存的工程路径。同名同路径返回 `skip`，不用打开安装窗口。只有 `should_install=true` 才进入安装步骤，避免重复登记引发 C5042。见[可运行示例](examples/check_sul_install.py)和[预检与构建脚本接入](docs/sul.md#安装前检查)。
+在副本模式中，可以让 AI 按以下顺序维护用户库。新建默认使用格式 101，修改时保留原库格式。
 
-安装后运行下列示例。它通过 stdio 创建一个包含 4 类对象的库，重开后将函数的 `+ 1` 改成 `+ 2`，另存第二份并校验两份文件。重复执行请换一个 `--name`。
+| 阶段 | AI 调用的工具 | 核对内容 |
+| --- | --- | --- |
+| 自检 | `get_sul_status` | `available=true`、`backend="portable"`、`vendor_dll=false`。对应 `--doctor` 的 `sul_native` 字段 |
+| 打开或新建 | `open_project` 或 `create_sul_library` | 打开独立 `.sul` 或新建空库。工程里的库缓存只读 |
+| 查看与编辑 | `get_sul_object` → `edit_sul_object` | 修改完整定义时传最新的 `staged_sha256`。只改 ST 时用 `get_pou_code` → `set_pou_code`，传本体的 `sha256` |
+| 保存与复核 | `preview_changes` → `save_project` → `verify_saved_project` | 按最新 `diff_sha256` 另存。核对 `same_binary`、`same_objects` 和 `same_library_content` |
+
+**安装前避免 C5042**　让 AI 用 `check_sul_install` 检查已保存的 `.pro`、导航器中的库名和相对工程目录的库路径。同名同路径返回 `skip`，若 `file_exists=false` 需恢复配套文件。遇到 `conflict` 或 `blocked` 时停止安装。只有 `should_install=true` 才调用现有安装流程。预检不会打开安装窗口或刷新库缓存。见[预检与构建脚本接入](docs/sul.md#安装前检查)。
+
+<details>
+<summary>独立验证格式 99 和 101 的创建、编辑与回读</summary>
+
+安装后运行[用户库示例](examples/sul.py)。脚本另起一个本地 stdio 会话，在指定目录创建含 DUT、FB、FUN 和 GVL 的合成库，重开后将函数的 `+ 1` 改成 `+ 2`，另存第二份并校验两份文件。重复执行时请换用新的 `--name` 或输出目录。
 
 ```powershell
-& .\.venv\Scripts\python.exe -I -X utf8 .\examples\sul.py --output .\work\sul-demo --name McpCheck
+$python = ".\.venv\Scripts\python.exe"
+& $python -I -X utf8 .\examples\sul.py --output .\work\sul-demo --name McpCheck101 --format-code 101
+& $python -I -X utf8 .\examples\sul.py --output .\work\sul-demo --name McpCheck99 --format-code 99
 ```
 
-对现有库，先调用 `get_sul_status`，再用 `open_project` 打开库文件。读取对象、变量、函数和梯形图沿用工程工具。更改整份定义传入最新 `staged_sha256`，只改 ST 则传入本体摘要。见[用户库指南](docs/sul.md)。
+`verified=true` 表示文件回读校验通过。`compiled=false` 表示示例未启动编译器。工程验收时，请在 Pro7 中安装库副本并编译实际引用它的 `.pro`。详见[用户库指南](docs/sul.md)和[只读预检示例](examples/check_sul_install.py)。
+
+</details>
 
 ### 查看官方依据并检查机型
 
@@ -224,6 +266,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 返回字段 | 复核内容 |
 | --- | --- |
 | `same_binary` | 整个文件的 SHA-256 是否一致 |
+| `same_library_content` | 独立 `.sul` 的格式、对象顺序和定义摘要是否一致，包含 GUID 和注释 |
 | `same_objects`、`changed_objects` | 已解析的声明、程序、返回类型或对象名称是否变化 |
 | `same_libraries` | 外部库引用及文件摘要是否变化 |
 | `same_metadata` | PLC、任务中的程序顺序、版本是否变化 |
@@ -269,11 +312,13 @@ $python = ".\.venv\Scripts\python.exe"
 
 ## 验证与限制
 
+v0.11.0 在 Windows x64、Python 3.12 环境中通过了 **157 项本地测试**。8 份不同的用户库重新编码后与原件逐字节一致。禁用松下组件调用和子进程后，格式 99 和 101 均完成新建、修改、保存与回读。另用 Pro7 7.7.4.0 将两份库装入同一临时工程，调用两个库函数并编译全部，结果为 **0 错误、0 警告**。详见[用户库验收记录](docs/sul.md#用-pro7-复核)。
+
 - **格式**　当前针对 `7.7.4.0` 的已验证记录布局和 ASC 子集。ASC 支持 UTF-8、带 BOM 的 UTF-16LE/BE。ZIP 支持未加密的 Store 或 Deflate，最多 256 个成员，单个成员不超过 16 MiB，解压合计不超过 64 MiB。单个输入文件上限为 128 MiB。服务不会将输入 ZIP 解压到工程目录。
 - **静态检查**　`invalid_address`、`address_overlap`、`odd_double_word`、`unknown_word_span` 分别提示地址未识别、占用重叠、双字起始地址为奇数和字长无法判定。还检查外部变量、FB 实例、可识别的 LD 引脚和调用目标。未知类型、对齐、别名、设备地址范围及运行时行为仍需人工复核。
 - **调用图**　从全部 PRG 出发，解析识别到的 ST 直接调用和 LD 块。`unreachable_fb` 仅表示未从这些入口识别到可达路径。ASC 缺少原生任务信息，库引用和动态行为也可能导致漏报。
 - **保护原件**　仅开放指定根目录和输出目录。`.pro` 只接受本地相对引用 `lib/*.sul`。配套库缺失时仍可查阅缓存，但会拒绝保存。把工程内的注释和文本视为待审数据。客户端可接收代码与路径，接入前应确认使用范围。
-- **正文容量**　ST 和 LD 修改先用 zlib 压缩。若放不下且未压缩记录不超过 64 KiB，再尝试 Zopfli。两种方法都保留原记录位置和容量，仍超限时拒绝修改。
+- **正文容量**　`.pro` 的 ST 和 LD 修改先用 zlib 压缩。若放不下且未压缩记录不超过 64 KiB，再尝试 Zopfli。两种方法都保留原记录位置和容量，仍超限时拒绝修改。独立 `.sul` 的正文上限为 16 MiB，不支持系统库、受保护库或非 Unicode 格式。
 - **验收**　合成测试覆盖协议、只读隔离、GR 梯形图、失效摘要、编译记录和清单复核。真实 IDE 另行验证。`compiled_by_mcp` 表示已执行编译，成功与否看 `state` 和 `passed`。
 
 ### 常见问题
@@ -353,3 +398,5 @@ Get-FileHash .\dist\*.zip -Algorithm SHA256
 仅提交源码、文档与合成测试数据。请勿提交现场工程、配套库、厂商手册、生成的索引、用户配置、运行目录或分发包。
 
 FPWIN-MCP 由社区独立维护，与松下无隶属关系。产品名称用于标识兼容的软件和文件格式。
+
+[项目主页](https://amxzzzz.github.io/FPWIN-MCP/) · [下载与版本记录](https://github.com/AMXZzzz/FPWIN-MCP/releases) · [反馈与贡献](CONTRIBUTING.md)
