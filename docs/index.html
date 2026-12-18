@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>FPWIN-MCP | 松下 PLC 工程对比、梯形图分析与 Pro7 / GR7 离线手册</title>
-  <meta name="description" content="用 FPWIN-MCP 在本机审阅松下 Panasonic FPWIN Pro 7 工程。独立读写未保护的 .sul 用户库，比较 .pro、ASC 与 ZIP 中的功能块，定位 ST 代码差异和 LD 梯形图调用，读写 GR7 原生 .fpx 副本，调用本机 Pro7 编译并检索手册。">
-  <meta name="theme-color" content="#006e56">
+  <title>FPWIN-MCP · 让 AI 助手读写松下 PLC 工程</title>
+  <meta name="description" content="FPWIN-MCP 是供 Codex 等 AI 助手调用的本地 MCP 服务。通过对话分析松下 FPWIN Pro 7 和 GR7 工程、读写 .sul 用户库、检索离线手册，并调用 Pro7 编译副本。">
+  <meta name="theme-color" content="#0b1019">
   <link rel="canonical" href="https://amxzzzz.github.io/FPWIN-MCP/">
   <link rel="alternate" hreflang="zh-Hans" href="https://amxzzzz.github.io/FPWIN-MCP/">
   <link rel="alternate" hreflang="en" href="https://amxzzzz.github.io/FPWIN-MCP/en/">
@@ -13,80 +13,235 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="FPWIN-MCP">
   <meta property="og:locale" content="zh_CN">
-  <meta property="og:title" content="FPWIN-MCP | 松下 PLC 工程对比、梯形图分析与 Pro7 / GR7 离线手册">
-  <meta property="og:description" content="用 FPWIN-MCP 在本机审阅松下 Panasonic FPWIN Pro 7 工程。独立读写未保护的 .sul 用户库，比较 .pro、ASC 与 ZIP 中的功能块，定位 ST 代码差异和 LD 梯形图调用，读写 GR7 原生 .fpx 副本，调用本机 Pro7 编译并检索手册。">
-  <meta property="og:image" content="https://amxzzzz.github.io/FPWIN-MCP/assets/preview-zh.png">
-  <meta property="og:image:width" content="1280">
-  <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="演示程序对比两版 FB_Count 后，定位到 Main 中的 counter 实例。图示只展示调用关系。">
+  <meta property="og:title" content="FPWIN-MCP · 让 AI 助手读写松下 PLC 工程">
+  <meta property="og:description" content="FPWIN-MCP 是供 Codex 等 AI 助手调用的本地 MCP 服务。通过对话分析松下 FPWIN Pro 7 和 GR7 工程、读写 .sul 用户库、检索离线手册，并调用 Pro7 编译副本。">
   <meta property="og:url" content="https://amxzzzz.github.io/FPWIN-MCP/">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://amxzzzz.github.io/FPWIN-MCP/assets/preview-zh.png">
-  <link rel="icon" href="./assets/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./assets/style.css">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"FPWIN-MCP","description":"用 FPWIN-MCP 在本机审阅松下 Panasonic FPWIN Pro 7 工程。独立读写未保护的 .sul 用户库，比较 .pro、ASC 与 ZIP 中的功能块，定位 ST 代码差异和 LD 梯形图调用，读写 GR7 原生 .fpx 副本，调用本机 Pro7 编译并检索手册。","url":"https://amxzzzz.github.io/FPWIN-MCP/","image":"https://amxzzzz.github.io/FPWIN-MCP/assets/preview-zh.png","codeRepository":"https://github.com/AMXZzzz/FPWIN-MCP","programmingLanguage":"Python","runtimePlatform":"Python 3.11+","version":"0.11.1","inLanguage":"zh-Hans","keywords":["Panasonic","PLC","FPWIN Pro 7","FP-XH","PMX","F385","GR7",".sul","MCP server","Structured Text","ladder logic"]}</script>
-  <script src="./assets/copy.js" defer></script>
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="FPWIN-MCP · 让 AI 助手读写松下 PLC 工程">
+  <meta name="twitter:description" content="FPWIN-MCP 是供 Codex 等 AI 助手调用的本地 MCP 服务。通过对话分析松下 FPWIN Pro 7 和 GR7 工程、读写 .sul 用户库、检索离线手册，并调用 Pro7 编译副本。">
+  <link rel="icon" href="./assets/readme-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/style.css?ai=1">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareSourceCode",
+    "name": "FPWIN-MCP",
+    "description": "FPWIN-MCP 是供 Codex 等 AI 助手调用的本地 MCP 服务。通过对话分析松下 FPWIN Pro 7 和 GR7 工程、读写 .sul 用户库、检索离线手册，并调用 Pro7 编译副本。",
+    "url": "https://amxzzzz.github.io/FPWIN-MCP/",
+    "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
+    "programmingLanguage": "Python",
+    "runtimePlatform": "Python 3.11+",
+    "version": "0.11.1",
+    "inLanguage": "zh-Hans",
+    "keywords": [
+      "Model Context Protocol",
+      "MCP server",
+      "AI assistant",
+      "Codex",
+      "Panasonic PLC",
+      "FPWIN Pro 7",
+      "FPWIN GR7",
+      "FP-XH",
+      ".sul",
+      "Structured Text",
+      "ladder logic"
+    ]
+  }
+  </script>
+  <script src="./assets/site.js" defer></script>
 </head>
-<body>
+<body data-copied="已复制" data-manual="已选中，请手动复制">
+  <a class="skip" href="#main">跳到正文</a>
   <header>
-    <div class="wrap bar">
-      <a class="brand" href="./" aria-label="FPWIN-MCP · 项目主页"><img src="./assets/mark.svg" width="36" height="36" alt="">FPWIN-MCP</a>
-      <nav><a href="#features">功能</a><a href="#start">快速开始</a><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md">使用指南</a></nav>
-      <div class="links"><a class="language" href="./en/" hreflang="en" lang="en">English</a><a class="git" href="https://github.com/AMXZzzz/FPWIN-MCP">GitHub <svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a></div>
+    <div class="wrap topbar">
+      <a class="brand" href="./" aria-label="FPWIN-MCP · 项目首页">
+        <img src="./assets/readme-mark.svg" width="32" height="32" alt="">FPWIN-MCP
+      </a>
+      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.11.1" title="发布记录">v0.11.1</a>
+      <nav aria-label="网站导航">
+        <a href="#examples">对话示例</a>
+        <a href="#features">工具能力</a>
+        <a href="#start">接入指南</a>
+        <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md">使用文档 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      </nav>
+      <div class="links">
+        <a href="./en/" hreflang="en" lang="en"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.2" ry="9.5"/><path d="M2.5 12h19"/></svg>English</a>
+        <a class="github" href="https://github.com/AMXZzzz/FPWIN-MCP" aria-label="GitHub"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke="none" d="M12 .75a11.53 11.53 0 0 0-3.65 22.47c.58.1.79-.25.79-.56v-2.15c-3.22.7-3.9-1.36-3.9-1.36-.53-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.75 2.7 1.25 3.35.95.1-.75.4-1.25.73-1.55-2.57-.29-5.26-1.28-5.26-5.69 0-1.26.45-2.3 1.19-3.1-.12-.29-.51-1.47.12-3.05 0 0 .97-.31 3.18 1.18a11.06 11.06 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.24 2.76.12 3.05.75.8 1.19 1.84 1.19 3.1 0 4.43-2.71 5.39-5.28 5.68.42.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.53 11.53 0 0 0 12 .75z"/></svg><span>GitHub</span></a>
+      </div>
     </div>
   </header>
-  <main>
-    <section class="hero wrap">
-      <div class="intro">
-        <div class="eyebrow"><span class="chip">v0.11.1</span>Panasonic FPWIN Pro 7</div>
-        <h1>对比松下 PLC 工程<br><span>追踪梯形图调用</span></h1>
-        <p>让支持 MCP 的 AI 客户端在本机比较功能块，找到变更的 ST 代码和调用它的梯形图网络。支持 .pro、.asc 和 ZIP。用本机松下组件或预先准备的工程档案读写 GR7 原生 .fpx 副本，重建嵌套并联并检查操作数，也可调用 Pro7 离线编译。</p>
-        <div class="buttons">
-          <a class="action primary" href="#start"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5l7 7-7 7M13 19h7"/></svg>运行本机演示</a>
-          <a class="action" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/latest">下载项目<svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a>
+  <main id="main">
+    <div class="opening">
+      <section class="hero wrap" aria-labelledby="title">
+        <h1 id="title">让 <span>AI 助手</span>读写松下 PLC 工程</h1>
+        <p>FPWIN-MCP 是供 Codex 等 AI 客户端调用的本地 MCP 服务。<br>在对话中分析 Pro7 和 GR7 工程、维护用户库，或调用 Pro7 离线编译。</p>
+        <div class="actions">
+          <a class="button primary" href="#start">接入 AI 助手<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.11.1/FPWIN-MCP-0.11.1-win-amd64-cpython312-offline.zip" title="Windows x64 离线包，需 CPython 3.12"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>下载 Windows 离线包</a>
         </div>
-        <div class="support"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5zM8.5 12l2.5 2.5L16 9"/></svg>只读模式可用 · 无需连接 PLC</div>
-      </div>
-      <figure class="console" aria-label="演示程序对比两版 FB_Count 后，定位到 Main 中的 counter 实例。图示只展示调用关系。">
-        <div class="filebar"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8v8m2 3a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm0-14a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm12 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM18 8c0 6-12 2-12 8"/></svg><span>Reference.asc</span><b>→</b>Line_B.asc<small>合成示例</small></div>
-        <div class="stage">
-          <div class="row"><div><span>ST</span> FB_Count</div><span class="kind">功能块差异</span></div>
-          <div class="code">
-            <div><i>1</i><em>IF</em> bRun <em>THEN</em></div>
-            <div class="minus"><i>−</i>    value := value + <strong>1</strong>;</div>
-            <div class="plus"><i>+</i>    value := value + <strong>2</strong>;</div>
-            <div><i>3</i><em>END_IF</em>;</div>
-          </div>
-          <div class="pathline"></div>
-          <div class="row"><div><span>LD</span> Main <b>/</b> NW 01</div><span class="kind">调用位置</span></div>
-          <div class="rung"><div class="rail"></div><div class="wire"></div><div class="block">FB_Count<small>counter</small></div><div class="wire"></div><div class="rail"></div></div>
+      </section>
+
+      <section class="examples wrap" id="examples" aria-labelledby="examples-title">
+        <div class="caption">
+          <h2 id="examples-title"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-5 4v-4Z"/><path d="M7 10h.2m4.7 0h.2m4.7 0h.2" stroke-width="2.4"/></svg>试着这样问 AI</h2>
+          <p>复制到已接入 fpwin 的客户端，替换示例文件名即可。</p>
         </div>
-        <figcaption>步长从 1 改为 2，调用位置在 Main 的第 1 个网络。</figcaption>
-      </figure>
-    </section>
-    <dl class="stats wrap"><div><dt>MCP 工具</dt><dd>71</dd></div><div><dt>只读模式工具</dt><dd>47</dd></div><div><dt>机型表条目</dt><dd>44</dd></div><div><dt>Pro7 指令</dt><dd>1,188</dd></div></dl>
-    <section class="features wrap" id="features">
-      <div class="eyebrow">项目能力</div>
-      <h2>工程审阅能查到什么？</h2>
-      <div class="columns">
-        <article><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M20 4v16M4 8h6M14 8h6M10 5v6M14 5v6M4 16h16M10 13v6M14 13v6M10 19l4-6"/></svg></div><h3>工程和标准库对比</h3><p>比较原生 .pro、.sul、ASC 或 ZIP 中的 FB、FUN、DUT。无需安装 Pro7 即可新建、编辑和复核未保护的 .sul 用户库。</p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/status.md">查看功能范围<svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a></article>
-        <article><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4zM9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3M8 12l3 3 5-6"/></svg></div><h3>目标机型核对</h3><p>按 Pro7 官方表检查指令、子型号例外和系统变量地址变化。可调用本机 Pro7 编译副本，跟踪到出错的行或网络。</p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/offline-manual.md">了解机型检查<svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a></article>
-        <article><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7l2 2 2-2h7v16h-7l-2 2-2-2H3zM12 5v16M6 8h3M6 12h3M15 8h3M15 12h3"/></svg></div><h3>离线手册检索</h3><p>从本机安装的 Pro7 帮助和 GR7 操作指南建立索引，按关键词查原文、参数和 PDF 页码。可直接查 GR7 梯形图、程序步、地址注释和引用。</p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/offline-manual.md">查看建库方法<svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a></article>
+        <div class="chooser prompts" data-chooser>
+          <div class="options" role="tablist" aria-label="对话示例" hidden></div>
+          <section id="prompt-1" data-panel>
+            <h3>首次连接</h3>
+            <p class="question" data-text>请用 fpwin 检查当前的读写模式和工程目录，确认能否读取 .sul 用户库。
+列出这些目录中的松下 PLC 工程和用户库，全程只读，不修改任何文件。</p>
+            <div class="panel-foot">
+              <div class="tools"><span>只读可用</span><code>get_project_status</code><code>list_projects</code><code>get_sul_status</code></div>
+              <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
+            </div>
+          </section>
+          <section id="prompt-2" data-panel>
+            <h3>梯形图追踪</h3>
+            <p class="question" data-text>请用 fpwin 打开上板机.pro，查找调用 FB_进板 的梯形图网络。按程序名、网络号和实例名列出结果，并说明每处调用的启动条件。</p>
+            <div class="panel-foot">
+              <div class="tools"><span>只读可用</span><code>open_project</code><code>get_call_graph</code><code>get_ladder_network</code></div>
+              <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
+            </div>
+          </section>
+          <section id="prompt-3" data-panel>
+            <h3>GR7 程序</h3>
+            <p class="question" data-text>请用 fpwin 在设备.fpx 中查找所有写入 Y0 的程序块和网络。解释每条并联支路的接通条件，标注无法确认的部分。</p>
+            <div class="panel-foot">
+              <div class="tools"><span>只读可用</span><code>get_gr7_program</code><code>search_gr7_devices</code><code>get_gr7_network</code></div>
+              <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
+            </div>
+          </section>
+          <section id="prompt-4" data-panel>
+            <h3>用户库</h3>
+            <p class="question" data-text>请用 fpwin 打开标准库.sul，把 F_Add 里的 iValue + 1 改为 iValue + 2。先展示差异，等我确认后再另存为新库并回读核对。</p>
+            <div class="panel-foot">
+              <div class="tools"><span class="needs-copy">需副本模式</span><code>get_sul_object</code><code>set_pou_code</code><code>preview_changes</code></div>
+              <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
+            </div>
+          </section>
+          <section id="prompt-5" data-panel>
+            <h3>指令查询</h3>
+            <p class="question" data-text>请用 fpwin 查阅本机 Pro7 帮助，核对 FP-XH C60T 是否支持 F385。列出参数、机型限制和原文出处。</p>
+            <div class="panel-foot">
+              <div class="tools"><span>只读可用</span><code>get_instruction</code><code>check_instruction_support</code><code>get_manual_topic</code></div>
+              <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
+            </div>
+          </section>
+          <section id="prompt-6" data-panel>
+            <h3>离线编译</h3>
+            <p class="question" data-text>请用 fpwin 检查本机 Pro7 是否可用，再编译下板机.pro 的临时副本。列出错误和警告，并标明能定位的 ST 行号或梯形图网络号。</p>
+            <div class="panel-foot">
+              <div class="tools"><span class="needs-copy">需副本模式</span><code>get_pro7_status</code><code>open_project</code><code>compile_project</code></div>
+              <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
+            </div>
+          </section>
+        </div>
+      </section>
+    </div>
+
+    <section class="features wrap" id="features" aria-labelledby="tools-title">
+      <div class="heading">
+        <div>
+          <h2 id="tools-title">AI 助手能做什么？</h2>
+          <p>只读模式提供 <strong>47</strong> 个工具，副本模式提供 <strong>71</strong> 个工具。</p>
+        </div>
+        <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引">完整工具索引<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
-      <p class="note">机型和指令数量来自 Pro7 7.7.4.0 帮助表。两种已验证的 FP-XH 工程布局支持修改副本中的串口和部分 PMX 定位参数。可查找 F385 调用，核对运行时可能覆盖的字段。</p>
-    </section>
-    <section class="start" id="start"><div class="wrap">
-      <div><div class="eyebrow">快速开始</div><h2>本机跑一次对比</h2><p>在装有 Git 和 Python 3.12 的 Windows 电脑上打开 PowerShell。首次从源码安装需要联网，演示本身使用临时生成的两份 ASC 文件。</p></div>
-      <div class="terminal"><div>PowerShell<button type="button" hidden data-copy="复制命令" data-success="已复制" data-failure="请手动选择命令" aria-live="polite">复制命令</button></div>
-        <pre><code id="commands">git clone https://github.com/AMXZzzz/FPWIN-MCP.git
-Set-Location FPWIN-MCP
-py -3.12 .\install.py --read-only --skip-index
-&amp; .\.venv\Scripts\python.exe -I -m fpwin_mcp --demo</code></pre>
+      <div class="catalog">
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18M21 3v18M3 8h5m4 0h9M8 5.5v5m4-5v5M3 16h8m4 0h6m-10-2.5v5m4-5v5m0-5-4 5"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/status.md">分析 Pro7 工程<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>读取 .pro、.asc 和 ZIP 中的程序与声明，追踪功能块的调用位置，定位到 ST 行或梯形图网络。</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="4" height="16" rx="1"/><path d="M3 8h4M11 4v16m4-15 3-1 4 15-3 1z"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/sul.md">维护原生用户库<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>独立读写未保护的 .sul 用户库（格式 99、101），无需安装 Pro7。安装前可检查重复登记，避免 C5042。</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><rect x="15" y="3" width="6" height="5" rx="1"/><path d="M9 5.5h6M6 8v8a2.5 2.5 0 0 0 2.5 2.5H15"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-native.md">解析 GR7 程序<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>使用本机组件或匹配的离线档案读取 .fpx，分析程序步、嵌套并联和地址引用，支持部分网络编辑。</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h3m5 0h10M3 12h10m5 0h3M3 18h5m5 0h8"/><circle cx="8.5" cy="6" r="2.4"/><circle cx="15.5" cy="12" r="2.4"/><circle cx="10.5" cy="18" r="2.4"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/plc-configuration.md">核对 PLC 参数<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>区分电脑端和 PLC 端的通讯设置。两种已验证的 FP-XH 布局支持修改副本中的串口及部分 PMX 定位参数。</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c-2-2-6-2.5-10-1.5v14c4-1.1 8-.5 10 1.5 2-2 6-2.6 10-1.5v-14C18 3.5 14 4 12 6Zm0 0v14"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/offline-manual.md">检索松下手册<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>用本机 Pro7 帮助和 GR7 操作指南建立索引，查指令参数、机型限制和原始章节或页码。</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m6 9 3 3-3 3m6-2 2 2 4-5"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/pro7-automation.md">调用 Pro7 编译<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>用 Windows 上的 Pro7 7.7.4.0 导入 GR7 或重新编译工程副本。每次执行前需人工核对批处理提示。</p>
+        </article>
       </div>
-      <p>运行后会得到 1 个差异、功能块 FB_Count 和调用位置 Main → 网络 1。确认结果后，可按指南将生成的本机配置接入 MCP 客户端。</p><a class="inline" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#连接客户端">连接 MCP 客户端 <svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a>
-    </div></section>
-    <aside class="wrap"><h3>数据与写入范围</h3><p>工程保留在本机。MCP 会向客户端返回选定内容，使用云端模型前请确认数据范围。修改只写入新副本，服务不提供 PLC 下载或运行控制。</p></aside>
+    </section>
+
+    <section class="start" id="start" aria-labelledby="start-title">
+      <div class="wrap setup">
+        <div>
+          <h2 id="start-title">把 fpwin 接入 AI 客户端</h2>
+          <p>先在电脑上安装服务，再由支持 MCP stdio 的客户端启动它。</p>
+          <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#连接客户端">查看详细指南<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+        </div>
+        <ol class="steps">
+          <li>
+            <h3>准备本地环境</h3>
+            <p>在 Windows x64 上安装 64 位 CPython 3.12。下载并解压<a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.11.1/FPWIN-MCP-0.11.1-win-amd64-cpython312-offline.zip">离线包</a>，在含有 <code>install.py</code> 的目录打开 PowerShell。也可以<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#快速安装">从源码安装</a>。</p>
+          </li>
+          <li>
+            <h3>选择 AI 可以执行的操作</h3>
+            <p>先复制命令，将 <code>D:\PLC\Projects</code> 替换为已有的工程目录后再运行。安装程序会生成客户端配置，并尝试索引本机手册。</p>
+            <div class="chooser commands" data-chooser>
+              <div class="options" role="tablist" aria-label="选择工作模式" hidden></div>
+              <section id="mode-1" data-panel>
+                <h4>只读模式</h4>
+                <p>AI 可查看工程、检索手册和检查用户库，不能保存修改。</p>
+                <pre><code data-text>py -3.12 .\install.py --root "D:\PLC\Projects" --read-only</code></pre>
+                <div class="panel-foot">
+                  <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9 0h7"/></svg> PowerShell</span>
+                  <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制命令</span></button>
+                </div>
+              </section>
+              <section id="mode-2" data-panel>
+                <h4>副本模式</h4>
+                <p>AI 可编辑并另存新文件。将 D:\PLC\Review 换成你的副本输出目录。</p>
+                <pre><code data-text>py -3.12 .\install.py --root "D:\PLC\Projects" --output "D:\PLC\Review"</code></pre>
+                <div class="panel-foot">
+                  <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9 0h7"/></svg> PowerShell</span>
+                  <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制命令</span></button>
+                </div>
+              </section>
+            </div>
+          </li>
+          <li>
+            <h3>加载配置并验证连接</h3>
+            <p>使用 Codex 时，把 <code>fpwin.local.toml</code> 中的 <code>[mcp_servers.fpwin]</code> 段合并到客户端配置。使用 JSON 客户端时，合并 <code>fpwin.local.json</code> 中的 <code>mcpServers.fpwin</code> 条目。重新加载服务后，在对话中发送<a href="#examples" data-first>首次连接示例</a>。</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+    <aside class="wrap privacy">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c3 2.2 6.2 3.1 9 3.5v5.2c0 5.3-4.5 9.2-9 11.3-4.5-2.1-9-6-9-11.3V5.5C5.8 5.1 9 4.2 12 2zm-4 10 2.7 2.7 5.5-5.5"/></svg>
+      <div>
+        <h2>本机文件与数据范围</h2>
+        <p>服务只处理配置范围内的文件。修改另存为新副本，不连接 PLC，不下载程序或控制设备。AI 客户端会收到查询结果，使用云端模型前请确认代码和路径的共享范围。</p>
+      </div>
+    </aside>
   </main>
-  <footer class="wrap"><span>FPWIN-MCP · 独立社区项目，与松下无隶属关系。</span><a href="https://github.com/AMXZzzz/FPWIN-MCP/issues">反馈问题 <svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.7"/></svg></a></footer>
+  <footer>
+    <div class="wrap bottom">
+      <span>FPWIN-MCP · 独立社区项目，与松下无隶属关系。</span>
+      <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md">使用文档</a>
+      <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases">全部版本</a>
+      <a href="https://github.com/AMXZzzz/FPWIN-MCP/issues">反馈问题<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+    </div>
+  </footer>
 </body>
 </html>
