@@ -158,6 +158,11 @@ class Pmx:
             compressed_bytes=self.used,
             capacity_bytes=self.capacity,
             channel_mask=self.mask,
+            channel_note=(
+                "文件未启用 PMX 通道。Configurator PMX 首次打开时可能预选 CH0。保存前请核对脉冲输出分配。"
+                if not self.mask
+                else "通道位仅代表工程初值，请另核对脉冲输出分配和程序内的参数写入。"
+            ),
             interpolation_groups=[[i, i + 1] for i in (0, 2) if self.mask & (1 << (8 + i // 2))],
             tables_per_channel=len(TABLES),
         )

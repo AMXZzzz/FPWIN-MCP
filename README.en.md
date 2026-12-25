@@ -4,7 +4,7 @@
 
 **FPWIN-MCP** is a local Model Context Protocol (MCP) server for Panasonic FPWIN Pro 7 and FPWIN GR7. Connect an AI client such as Codex over stdio to inspect projects, trace function block calls, edit user libraries and run offline Pro7 builds on copies.
 
-**main v0.13.0 · Python 3.11+ · MCP stdio · 53 tools in read-only mode · 81 in copy mode**
+**main v0.14.0 · Python 3.11+ · MCP stdio · 54 tools in read-only mode · 82 in copy mode**
 
 [Download the v0.12.1 Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip) · [Download just the demo files](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-demo.zip) · [Checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/SHA256SUMS) · [Connect your client](#connect)
 
@@ -62,11 +62,19 @@ In [copy mode](#saving-a-copy), try “In Mixed.pro, change the DT100 assignment
 
 Each stdio process has its own project snapshot. The service opens local files and sends selected results to the client. Check your client's data policies before sharing PLC code with an external model.
 
+## Native additions and monitoring
+
+With the source checkout installed, run `.\.venv\Scripts\python.exe -X utf8 examples/native_program.py --output .\work\Named`. The [example](examples/native_program.py) imports three variables, appends external declarations to an existing program, adds a second program to the task and edits inline ST. It verifies copies without starting the IDE. A separate Pro7 7.7.5.0 build of the final copy produced 42 steps, zero errors and zero warnings.
+
+Use `find_plc_templates` to check existing files before a model migration. A compatible target project is still required. SFC inspection now resolves both linked bodies and local Boolean transitions and handles older charts retained in upgraded projects. No SFC editing is available.
+
+The engineering service stays offline. A [separate MEWTOCOL-COM service](docs/mewtocol.md) supports bounded DT reads, sampling and opt-in writes. Use `python -m fpwin_mcp.mewtocol --simulate` for the in-memory, read-only mode. Tests cover simulated and TCP loopback peers. No hardware was connected.
+
 ## Formats
 
 | Input | Inspection | Changes saved to a new copy |
 | --- | --- | --- |
-| FPWIN Pro 7 `.pro` | Recognized 7.7.4 and 7.7.5 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | ST bodies, individual LD/FBD networks, inline ST, compatibility copies, new ST programs, GVL additions, task bindings and selected settings on three FP-XH layouts |
+| FPWIN Pro 7 `.pro` | Recognized 7.7.4 and 7.7.5 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | ST bodies, individual LD/FBD networks, inline ST, compatibility copies, new ST programs, GVL additions, task bindings and selected settings on four FP-XH record layouts |
 | `.asc` and ZIP exports | PRG, FB, FUN, DUT and GVL, declarations and code | ST bodies and LD/FBD networks including inline ST and supported fixed GVL addresses |
 | Standalone Pro7 `.sul` | Read FB, FUN, struct DUT and GVL definitions, fields and bodies | Create a library, add, replace or remove objects, edit ST or LD and save a copy. The GVL can be replaced |
 | `lib/*.sul` referenced from a project | Inspect cached definitions and compare file digests | Normal saves preserve companion files. Downgrades list any library conversions |
@@ -78,7 +86,7 @@ Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/
 
 Use `list_ladder_networks` to find ST networks in LD or FBD. Read `st_code` with `get_ladder_network`. Pass the complete replacement body and that network's hash to `set_st_network`. To insert a new network, call `insert_st_network` with the **POU** hash from `get_pou_code` and `after_network` (0 inserts first). Preview and save a copy. A normal save retains the original version. Use `version="7.7.5.0"` when creating a new user library with inline ST.
 
-For a saved 7.7.5.0 `.pro`, run `inspect_pro7_downgrade` and review the diff and blockers. Pass the returned `plan_sha256` to `save_pro7_downgrade` to create a separate 7.7.4.0 folder. ST with empty graphical networks becomes a standalone ST body. With real LD logic, only simple assignments can be lowered to E_MOVE. Check the resulting step count. Complex mixed logic, unsupported instructions and ambiguous string encodings block conversion. All 199 local tests passed on the source checkout. The previous parser read both sample copies, and Pro7 7.7.5.0 compiled them. One conversion to E_MOVE increased the step count from 47 to 52. A full rebuild in **7.7.4** is still required. See [test results and limitations](docs/pro7-775.md).
+For a saved 7.7.5.0 `.pro`, run `inspect_pro7_downgrade` and review the diff and blockers. Pass the returned `plan_sha256` to `save_pro7_downgrade` to create a separate 7.7.4.0 folder. ST with empty graphical networks becomes a standalone ST body. With real LD logic, only simple assignments can be lowered to E_MOVE. Check the resulting step count. Complex mixed logic, unsupported instructions and ambiguous string encodings block conversion. All 215 local tests passed on the source checkout. The previous parser read both sample copies, and Pro7 7.7.5.0 compiled them. One conversion to E_MOVE increased the step count from 47 to 52. A full rebuild in **7.7.4** is still required. See [test results and limitations](docs/pro7-775.md).
 
 ### Native Pro7 user libraries
 

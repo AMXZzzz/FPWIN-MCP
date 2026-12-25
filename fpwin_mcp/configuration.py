@@ -21,6 +21,13 @@ PROFILES = {
     (726, "FP-XH 32k C30T/P,C40T,C60T/P"): 0x836,
     (726, "FP-XH 32k C40ET,C60ET"): 0x834,
     (730, "FP-XH 32k C40ET,C60ET"): 0xC14,
+    (730, "FP-XH 32k C30T/P,C40T,C60T/P"): 0xC14,
+}
+# On these Pro7 7.7.5 projects a type change preserved the DWORD at 362.
+# Check the separate pair of capability words and the Ethernet section as well.
+TYPE_FLAGS = {
+    "FP-XH 32k C40ET,C60ET": (0, 2),
+    "FP-XH 32k C30T/P,C40T,C60T/P": (0x800000, 0),
 }
 MIRRORS = {106: ("WR", 82, 597, 511), 107: ("DT", 118, 539, 32764)}
 # Pro7 7.7.4.0 FP-XH project field IDs, not numbers printed in the register editor.
@@ -306,7 +313,14 @@ class Configuration:
                     self.profile = PROFILES.get((len(raw), p.plc)) == self.model_code
                     valid_end = raw[-10:-8] == b";\x00" and raw[-4:] == bytes(4)
                     if len(raw) == 730:
-                        self.profile = self.profile and valid_end
+                        flags = struct.unpack_from("<II", raw, 34)
+                        ethernet = any(obj[2] == 31 for obj in p.objects.values())
+                        self.profile = (
+                            self.profile
+                            and valid_end
+                            and flags == TYPE_FLAGS.get(p.plc)
+                            and ethernet == bool(flags[1])
+                        )
                     if self.profile and valid_end:
                         self.type_record = dict(
                             key=str(k),
@@ -407,6 +421,7 @@ class Configuration:
         return dict(
             plc=self.plc,
             model_code=self.model_code,
+            type_record_bytes=self.blocks.get(str(self.memory_key), {}).get("size"),
             known_layout=self.profile,
             pmx=self.pmx.info() if self.pmx else None,
             pmx_issue=self.pmx_issue,

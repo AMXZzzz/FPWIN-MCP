@@ -137,6 +137,22 @@ class NativeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "拆分索引页"):
             plan(self.p, {}, global_variables=[dict(name=f"Value{i}", type="INT") for i in range(93)])
 
+    def test_append_externals_without_changing_existing_code(self):
+        args = REQUEST | dict(external_variables={"Program_1": ["G_Demo"]})
+        report, v = plan(self.p, {}, **args)
+        self.assertEqual(report["updated_programs"][0]["program"], "Program_1")
+        self.assertEqual(v.sources[57], self.p.sources[57])
+        self.assertEqual(v.entries[57]["variables"][0]["scope"], "VAR_EXTERNAL")
+        for bad in (
+            {"Program_1": ["g_demo"]},
+            {"Program_1": ["missing"]},
+            {"GVL": ["G_Demo"]},
+            {"DemoStep": []},
+            {"Program_1": ["G_Demo"], "#57": ["G_Demo"]},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                plan(v, {}, external_variables=bad)
+
     def test_manifest_stale_plan_source_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -188,3 +204,50 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(new.config.public("system:338")["decoded"], 57600)
         self.assertEqual(new.config.pmx.raw, cfg.pmx.raw)
         self.assertEqual(new.sources, self.p.sources)
+
+    def test_730_byte_conflicting_capabilities_stay_read_only(self):
+        from fpwin_mcp.configuration import rewrite
+
+        key = self.p.config.memory_key
+        raw = bytearray(self.p.content(key))
+        struct.pack_into("<II", raw, 34, 0x800000, 0)
+        out = bytearray(self.raw)
+        rewrite(out, self.p.contents[key], bytes(raw), "test flags")
+        cfg = Project(bytes(out)).config
+        self.assertFalse(cfg.profile)
+        self.assertEqual(cfg.model_code, self.p.config.model_code)
+        self.assertIsNone(cfg.pmx)
+        with self.assertRaises(ValueError):
+            cfg.serial_changes("COM1", station=2)
+
+    def test_730_enabled_axis_and_position_table(self):
+        from fpwin_mcp.configuration import rewrite
+
+        out = bytearray(self.raw)
+        pm = self.p.config.pmx
+        row = self.p.config.rows[454]
+        raw = bytearray(pm.raw)
+        struct.pack_into("<H", raw, 14, 1)
+        struct.pack_into("<I", raw, 82, 99)
+        rewrite(out, self.p.contents[pm.key], bytes(raw), "test axis")
+        rewrite(out, self.p.sysrows[row.key], row.patch("#1"), "test channel", row=True)
+        p = Project(bytes(out))
+        changes = {
+            "pmx:CH0.axis.startup_speed": 98,
+            "pmx:CH0.table1.target_speed": 950,
+            "pmx:CH0.table1.accel_ms": 120,
+            "pmx:CH0.table1.decel_ms": 120,
+            "pmx:CH0.table1.movement": 100,
+        }
+        data = p.render({}, settings=changes)
+        p.verify(data, {}, settings=changes)
+        altered = Project(data).config.pmx
+        self.assertEqual(altered.values(0)["startup_speed"], 98)
+        self.assertEqual(altered.values(0, 1)["target_speed"], 950)
+        self.assertEqual(altered.values(0, 1)["movement"], 100)
+        self.assertEqual(altered.raw[506:], pm.raw[506:])
+
+    def test_different_names_in_parallel_copies_have_distinct_guids(self):
+        _, a = plan(self.p, {}, programs=[dict(name="FirstCopy", code="DT100 := 1;")])
+        _, b = plan(self.p, {}, programs=[dict(name="SecondCopy", code="DT100 := 1;")])
+        self.assertNotEqual(string(a.content(60), 4)[0], string(b.content(60), 4)[0])

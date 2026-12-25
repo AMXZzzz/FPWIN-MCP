@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import struct
 from collections import defaultdict
 from itertools import islice
@@ -35,6 +36,8 @@ def _elements(data, count, legacy):
     pos = 60 + 20 * count
     if data[pos : pos + 4] == bytes(4):
         pos += 4
+    # Pro7 may upgrade the project without re-encoding an untouched SFC body.
+    legacy = legacy or data.startswith(OLD_HEADER, pos)
     prefix = OLD_HEADER if legacy else MARKER + bytes(4)
     nodes = {}
     while pos < len(data):
@@ -151,6 +154,29 @@ def _sections(project, body, folder_type):
     }
 
 
+def _condition(node, variables):
+    """Match explicit bodies first. A bare local BOOL may itself be the transition."""
+    if node["body_resolved"]:
+        return dict(kind="body", body_id=node["body_id"])
+    if "body_id" in node:
+        return dict(kind="unresolved", reason="missing_body")
+    text = node["name"].strip()
+    matches = variables.get(text.casefold(), [])
+    if matches:
+        if len(matches) == 1 and matches[0]["type"].upper() == "BOOL":
+            var = matches[0]
+            return dict(kind="variable", name=var["name"], variable_id=var["id"], scope=var["scope"])
+        return dict(kind="unresolved", reason="ambiguous_or_non_bool")
+    if text.upper() in ("TRUE", "FALSE"):
+        return dict(kind="constant", value=text.upper() == "TRUE")
+    if re.fullmatch(
+        r"(?:[XYRL][0-9]{0,5}[0-9A-F]|%[IQM]?X[0-9]{1,5}(?:\.[0-9]{1,5})?\.(?:[0-9]|1[0-5]))",
+        text.upper(),
+    ):
+        return dict(kind="address", address=text.upper())
+    return dict(kind="unresolved", reason="unknown_expression")
+
+
 def read_chart(project, obj, offset=0, limit=100, transitions_only=False):
     check(obj.get("language") == "SFC", "请选择 SFC 程序")
     check(0 <= offset and 1 <= limit <= 500, "offset 从 0 开始，limit 为 1..500")
@@ -159,6 +185,9 @@ def read_chart(project, obj, offset=0, limit=100, transitions_only=False):
     if steps is not None:
         check(project.objects.get(steps, ("", 0, 0))[1:] == (body, 33), "SFC 结束记录的步目录不匹配")
     transitions = _sections(project, body, 10)
+    variables = defaultdict(list)
+    for var in obj["variables"]:
+        variables[var["name"].casefold()].append(var)
     actions = defaultdict(list)
     for key, name in _sections(project, body, 9).items():
         actions[name.casefold()].append(key)
@@ -173,7 +202,8 @@ def read_chart(project, obj, offset=0, limit=100, transitions_only=False):
             total += 1
             links += int(n["linked"])
             n["body_resolved"] = n.get("body_id") in transitions
-            if not n["body_resolved"]:
+            n["condition"] = _condition(n, variables)
+            if n["condition"]["kind"] == "unresolved":
                 unresolved.append(n["id"])
     rows = (n for n in nodes.values() if not transitions_only or n["type_code"] == 8)
     size = total if transitions_only else len(nodes)
@@ -183,6 +213,7 @@ def read_chart(project, obj, offset=0, limit=100, transitions_only=False):
         elements=len(nodes),
         transitions=total,
         linked_transitions=links,
+        resolved_conditions=total - len(unresolved),
         unresolved_conditions=len(unresolved),
         total=size,
         items=list(islice(rows, min(size, offset), min(size, offset + limit))),

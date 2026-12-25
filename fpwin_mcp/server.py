@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import zlib
 from collections import Counter, defaultdict
 from functools import wraps
 from pathlib import Path
@@ -461,17 +462,19 @@ def create_server(ws, manual_index=None):
         bindings: list[dict[str, str]] | None = None,
         gvl: str = "GVL",
         variables_csv: str = "",
+        external_variables: dict[str, list[str]] | None = None,
     ) -> dict[str, object]:
         """只读预检 .pro 新增。programs 每项 name、code (ST 正文)、可选 externals (全局变量名数组)。
         global_variables 每项 name、type，可选 initial、address、comment。或传变量 CSV 文本 variables_csv，
         表头 name,type,initial,address,comment,scope，scope 固定 VAR_GLOBAL。bindings 每项 task、program。
-        新增后须另存并编译。未指定绑定的程序不会自动加入任务。"""
+        external_variables 为已有程序名到新增外部变量名数组的映射。新增后须另存并编译。未指定绑定的程序不会自动加入任务。"""
         report, _ = ws.additions_plan(
             programs=programs,
             global_variables=global_variables,
             bindings=bindings,
             gvl=gvl,
             variables_csv=variables_csv,
+            external_variables=external_variables,
         )
         return report
 
@@ -484,6 +487,7 @@ def create_server(ws, manual_index=None):
         bindings: list[dict[str, str]] | None = None,
         gvl: str = "GVL",
         variables_csv: str = "",
+        external_variables: dict[str, list[str]] | None = None,
     ) -> dict[str, object]:
         """用 inspect_pro7_additions 的原参数和计划摘要，另存新增对象的 .pro 副本。name 是无扩展名的副本名。原工程保持打开。"""
         return ws.save_additions(
@@ -494,6 +498,7 @@ def create_server(ws, manual_index=None):
             bindings=bindings,
             gvl=gvl,
             variables_csv=variables_csv,
+            external_variables=external_variables,
         )
 
     @tool(edit)
@@ -880,6 +885,48 @@ def create_server(ws, manual_index=None):
         )
 
     @tool(read)
+    def find_plc_templates(
+        model: str = "", offset: StrictInt = 0, limit: StrictInt = 10
+    ) -> dict[str, object]:
+        """在授权根目录和副本目录分页检查其他 .pro。model 为目标型号的一段文字，如 C30T。逐项试算兼容性，返回匹配项、阻断原因和读取失败项。不会替用户选定模板。"""
+        current = ws.current
+        require_config(current)
+        check(not ws.dirty, "请先保存或撤销草稿，再查找换型模板")
+        ws._unchanged()
+        check(0 <= offset and 1 <= limit <= 25, "offset 从 0 开始，limit 为 1..25")
+        paths = [p for p in ws.paths() if p.lower().endswith(".pro") and Path(p) != ws.path]
+        scanned = paths[offset : offset + limit]
+        items, failures = [], []
+        for path in scanned:
+            try:
+                target = ws.read(path)
+                if target.plc == current.plc or model.strip().casefold() not in target.plc.casefold():
+                    continue
+                report = ws.migration_plan(path, target)[0]
+                items.append(
+                    dict(
+                        path=path,
+                        plc=target.plc,
+                        version=target.version,
+                        template_compatible=report["template_compatible"],
+                        blockers=report["blockers"][:5],
+                        changed_programs=len(report["program_bodies"]),
+                    )
+                )
+            except (ValueError, OSError, zlib.error) as exc:
+                failures.append(dict(path=path, reason=str(exc)[:250]))
+        return dict(
+            current=current.plc,
+            scanned=len(scanned),
+            total_files=len(paths),
+            next_offset=offset + limit if offset + limit < len(paths) else None,
+            items=items,
+            failures=failures,
+            modified=False,
+            note="按文件分页，可能存在无匹配页。先 inspect_plc_migration 复核指定目标，再决定是否迁移。",
+        )
+
+    @tool(read)
     def inspect_plc_migration(target_path: str) -> dict[str, object]:
         """以另一份真实 .pro 为目标，核对机型、已有程序、系统字段、任务和保持区差异。不会替换型号或改动目标工程。"""
         src = ws.current
@@ -906,6 +953,10 @@ def create_server(ws, manual_index=None):
             same_plc=src.plc == dst.plc,
             same_program_objects=programs(src) == programs(dst),
             same_tasks=src.tasks == dst.tasks,
+            same_task_settings=sorted(
+                (t["name"], t["single"], t["interval"], t["priority"]) for t in src.task_details
+            )
+            == sorted((t["name"], t["single"], t["interval"], t["priority"]) for t in dst.task_details),
             current_only_io=sorted(physical(src) - physical(dst)),
             target_only_io=sorted(physical(dst) - physical(src)),
             current_only_system_keys=removed,

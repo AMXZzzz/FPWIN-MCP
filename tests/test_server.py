@@ -49,6 +49,7 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "find_plc_templates",
     "inspect_pro7_additions",
     "export_variable_csv",
     "inspect_project_structure",
@@ -142,6 +143,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         (self.root / "demo.pro").write_bytes(data)
         items = dict(
             programs=[dict(name="DemoStep", code="G_Demo := 7;", externals=["G_Demo"])],
+            external_variables={"Program_1": ["G_Demo"]},
             bindings=[dict(task="Programs", program="DemoStep")],
             variables_csv="name,type,initial,address,comment,scope\nG_Demo,INT,0,,测试,VAR_GLOBAL\n",
         )
@@ -149,6 +151,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             await call("open_project", path="demo.pro")
             plan = await call("inspect_pro7_additions", **items)
             self.assertFalse(plan["unbound_new_programs"])
+            self.assertEqual(plan["updated_programs"][0]["externals"], ["G_Demo"])
             self.assertFalse(self.out.exists())
         async with self.client() as call:
             await call("open_project", path="demo.pro")
@@ -681,12 +684,21 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(delta["differences"][0]["different"], ["source"])
 
     async def test_configuration_and_template_roundtrip(self):
+        (self.root / "broken.pro").write_bytes(b"not a project")
         (self.root / "app.pro").write_bytes(native(hardware={}))
         (self.root / "target.pro").write_bytes(
             native(hardware={"ethernet": True, "source": "a := 5;\r\n"})
         )
         async with self.client(read_only=True) as call:
             await call("open_project", path="app.pro")
+            found = await call("find_plc_templates", model="C40ET", limit=1)
+            self.assertEqual(found["scanned"], 1)
+            self.assertEqual(len(found["failures"]), 1)
+            found = await call("find_plc_templates", model="C40ET", offset=found["next_offset"])
+            self.assertTrue(found["items"][0]["template_compatible"])
+            self.assertTrue(found["items"][0]["path"].endswith("target.pro"))
+            self.assertEqual((await call("find_plc_templates", model="C14"))["items"], [])
+            await call("find_plc_templates", limit=26, fail=True)
             page = await call("get_system_registers", group="COM1")
             self.assertEqual(page["total"], 3)
             self.assertFalse(any(x["editable"] for x in page["items"]))
@@ -695,6 +707,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         async with self.client() as call:
             await call("open_project", path="app.pro")
             plan = await call("inspect_plc_migration", target_path="target.pro")
+            self.assertTrue(plan["same_task_settings"])
             self.assertTrue(plan["template_plan"]["template_compatible"])
             await call(
                 "stage_plc_migration",

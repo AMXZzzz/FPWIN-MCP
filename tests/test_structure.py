@@ -54,7 +54,7 @@ def chart(rows, legacy=False):
     return bytes(header)
 
 
-def fixture(legacy=True):
+def fixture(legacy=True, old_body=False):
     def record(t, b):
         return pack("<H4I", 0xFAFA, 18 + len(b), len(b), t, 0) + b
 
@@ -72,7 +72,7 @@ def fixture(legacy=True):
             7: (8, "ready", (6, 8), pack("<II", 1, 10) + counted("LD\0") + bytes(4)),
             8: (6, "完成", (7, 0)),
         },
-        legacy,
+        legacy or old_body,
     )
     prefix = b"SC!VERS\0ab6.00.00\0" if legacy else b"Pro!Vers:\x007.7.5.0\0PLC!Type:\0Mock\0"
     return b"".join(
@@ -99,6 +99,31 @@ def fixture(legacy=True):
 
 
 class StructureTests(unittest.TestCase):
+    def test_upgraded_sfc_can_keep_legacy_body(self):
+        p = StructureProject(fixture(False, old_body=True))
+        self.assertEqual(p.version, "7.7.5.0")
+        report = read_chart(p, p.find("Chart"), transitions_only=True)
+        self.assertEqual(report["resolved_conditions"], 1)
+        self.assertEqual(report["items"][0]["condition"], dict(kind="body", body_id=10))
+
+    def test_direct_boolean_and_unresolved_transitions(self):
+        from fpwin_mcp.sfc import _condition
+
+        var = dict(name="Ready", type="BOOL", id=20, scope="VAR")
+        node = dict(name="ready", body_resolved=False)
+        result = _condition(node, {"ready": [var]})
+        self.assertEqual((result["kind"], result["variable_id"]), ("variable", 20))
+        for matches in ([], [var, var], [var | {"type": "WORD"}]):
+            self.assertEqual(_condition(node, {"ready": matches})["kind"], "unresolved")
+        self.assertEqual(_condition(node | dict(body_id=9), {"ready": [var]})["reason"], "missing_body")
+        for name, kind in (
+            ("%IX0.0", "address"),
+            ("R0", "address"),
+            ("FALSE", "constant"),
+            ("a AND b", "unresolved"),
+        ):
+            self.assertEqual(_condition(node | dict(name=name), {})["kind"], kind)
+
     def test_legacy_and_current_sfc(self):
         for legacy in (True, False):
             data = fixture(legacy)
