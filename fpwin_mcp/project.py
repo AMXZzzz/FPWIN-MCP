@@ -1,4 +1,4 @@
-"""Offline reader for the sampled FPWIN Pro 7.7.4.0 project layout."""
+"""Offline Pro7 project records and lossless network boundaries."""
 
 from __future__ import annotations
 
@@ -9,11 +9,16 @@ import zlib
 from dataclasses import dataclass
 
 VERSION = "7.7.4.0"
+PRO775 = "7.7.5.0"
+VERSIONS = (VERSION, "7.7.4.1", PRO775)
 MAX_DATA = 16 * 1024 * 1024
 KINDS = {15: "PRG", 16: "FB", 17: "FUN", 12: "DUT", 13: "GVL"}
-LADDERS = ("LD", "LD_GR")
+LADDERS = ("LD", "LD_GR", "FBD")
+GRAPHICS = {6: "LD", 7: "FBD", 107: "LD_GR"}
 NET = re.compile(r"^[ \t]*NET_WORK[ \t]*\r?\n.*?^[ \t]*END_NET_WORK[ \t]*(?=\r?$)", re.M | re.S)
 TITLE = re.compile(r"^[ \t]*NETWORK_TITLE[ \t]*:=[ \t]*(.*?)[ \t]*;[ \t]*\r?$", re.M)
+NETWORK_TYPE = re.compile(r"(?m)^[ \t]*NETWORK_TYPE[ \t]*:=[ \t]*NWTYPE(\w+)[ \t]*;[ \t]*\r?$")
+BODY_MARK = re.compile(r"(?m)^[ \t]*((?:END_)?NETWORK_BODY)[ \t]*\r?$")
 
 
 def check(ok, msg):
@@ -113,23 +118,61 @@ def network_title(block):
     return match[1] if match else ""
 
 
-def ladder_count(text, language):
+def network_type(block):
+    names = NETWORK_TYPE.findall(block)
+    check(len(names) == 1, "网络类型缺失或重复")
+    return {"LDGR": "LD_GR"}.get(names[0], names[0])
+
+
+def body_span(block):
+    marks = list(BODY_MARK.finditer(block))
+    check([m[1] for m in marks] == ["NETWORK_BODY", "END_NETWORK_BODY"], "网络本体分隔不完整")
+    return marks[0].end() + 1, marks[1].start()
+
+
+def st_code(block):
+    check(network_type(block) == "ST", "所选网络不是内嵌 ST")
+    start, end = body_span(block)
+    return block[start:end]
+
+
+def sections(language, source):
+    """Return each executable section with its original network number, if any."""
+    if language not in LADDERS:
+        yield language, source, {}
+        return
+    for i, net in enumerate(networks(source), 1):
+        kind = network_type(net[0])
+        yield kind, st_code(net[0]) if kind == "ST" else net[0], {"network": i}
+
+
+def ladder_count(text, language, version=VERSION):
     """LD_GR is the distinct IEC body produced by the Pro7 GR/GR7 importer."""
-    marker = "NWTYPELDGR" if language == "LD_GR" else "NWTYPELD"
+    marker = "NWTYPE" + language.replace("_", "")
     nets = networks(text)
     headers = re.findall(r"(?m)^[ \t]*NETWORK_LIST_TYPE\s*:=\s*(\w+)\s*;", text)
-    kind = re.compile(r"(?m)^[ \t]*NETWORK_TYPE\s*:=\s*(\w+)\s*;")
     check(
-        headers == [marker]
-        and len(kind.findall(text)) == len(nets)
-        and all(kind.findall(net[0]) == [marker] for net in nets),
+        headers == [marker] and len(NETWORK_TYPE.findall(text)) == len(nets),
         "梯形图网络类型与本体不匹配",
     )
-    if language == "LD_GR":
-        for net in nets:
-            bodies = re.findall(r"(?m)^[ \t]*((?:END_)?NETWORK_BODY)[ \t]*\r?$", net[0])
-            check(bodies == ["NETWORK_BODY", "END_NETWORK_BODY"], "LD_GR 网络本体分隔不完整")
+    for net in nets:
+        kind = network_type(net[0])
+        check(
+            kind == language or (kind == "ST" and version == PRO775),
+            f"{version} 的 {language} 本体不支持 {kind} 网络",
+        )
+        body_span(net[0])
     return len(nets)
+
+
+def expected_entries(project, changes):
+    """Only the number of networks is allowed to change when inserting an ST network."""
+    expected = project.entries.copy()
+    for key, src in changes.items():
+        obj = expected[key]
+        if obj.get("language") in LADDERS:
+            expected[key] = obj | {"networks": ladder_count(src, obj["language"], project.version)}
+    return expected
 
 
 class ProjectView:
@@ -157,7 +200,7 @@ class ProjectIndex:
         self.binary = binary
         self.sha256 = digest(binary)
         self.version = self._attribute(b"Pro!Vers:")
-        check(self.version == VERSION, f"暂只支持 {VERSION}，读到 {self.version}")
+        check(self.version in VERSIONS, f"支持 {', '.join(VERSIONS)}，读到 {self.version}")
         self.plc = self._attribute(b"PLC!Type:")
         self.objects, self.contents, self.decls = {}, {}, {}
         self.libraries = {}
@@ -215,6 +258,7 @@ class Project(ProjectIndex, ProjectView):
 
         super().__init__(binary)
         self.tasks, self.entries, self.sources = {}, {}, {}
+        self.ladder_suffixes = {}
         self.addresses = {}
         # GR7 I/O comments use unnamed type-51 declarations. They do not declare variables.
         self.address_comments = []
@@ -313,16 +357,21 @@ class Project(ProjectIndex, ProjectView):
                 check(pos == len(raw) - 1, "未知 ST 结尾")
                 lang = "ST"
             else:
+                # 7.7.5 newly saved graphical bodies have a one-byte trailer.
+                # Untouched 7.7.4 records in an upgraded project can still lack it.
+                if len(raw) % 2:
+                    check(self.version == PRO775 and raw[-1] in (0, 1), "未知图形本体尾标记")
+                    self.ladder_suffixes[key] = raw[-1:]
+                    raw = raw[:-1]
                 source = raw.decode("utf-16le")
                 check(
-                    self.objects[body][2] in (6, 107)
+                    self.objects[body][2] in GRAPHICS
                     and source.strip().startswith("BODY")
-                    and "NWTYPELD" in source
                     and source.strip().endswith("END_BODY"),
                     "未知梯形图格式",
                 )
-                lang = "LD_GR" if self.objects[body][2] == 107 else "LD"
-                item["networks"] = ladder_count(source, lang)
+                lang = GRAPHICS[self.objects[body][2]]
+                item["networks"] = ladder_count(source, lang, self.version)
             check("\0" not in source, "代码含空字符")
             self.sources[key] = source
             item.update(
@@ -335,31 +384,66 @@ class Project(ProjectIndex, ProjectView):
         item["variables"] = self._variables(header)
         self.entries[key] = item
 
+    def cached_steps(self):
+        """Observed FP-XH single ROM_Download segment, never proof of a build."""
+        if not self.plc.startswith("FP-XH "):
+            return None
+        blocks = [
+            self.content(k)
+            for k, (_, parent, kind) in self.objects.items()
+            if kind == 105
+            and k in self.contents
+            and self.objects.get(parent, ("",))[0] == "ROM_Download"
+        ]
+        code = [b for b in blocks if len(b) > 4]
+        if len(code) == 1 and code[0].startswith(b"\xff" * 4) and len(code[0]) % 2 == 0:
+            return (len(code[0]) - 4) // 2
+        return None
+
+    def body_order(self, keys):
+        # A relocated body can increase its predecessor's capacity. Process that predecessor first.
+        check(all(k in self.sources for k in keys), "请选择已有的程序本体")
+        return sorted(keys, key=lambda k: self.contents[self.entries[k]["body_id"]].offset)
+
     def render(self, changes, locations=None, settings=None):
-        """Build a copy. Program bodies stay in place, serial rows may reuse indexed free slots."""
+        """Build a copy and retain the original project's version."""
         check(not locations, "二进制工程声明只读")
         output = bytearray(self.binary)
         if settings:
             self.config.write(self, output, settings)
-        for key, source in changes.items():
+        for key in self.body_order(changes):
+            source = changes[key]
             item = self.entries[key]
             check(item["editable"], "外部库、声明和 LD_GR 本体只读")
-            block = self.contents[item["body_id"]]
-            raw = source.encode("utf-16le")
             if item["language"] == "ST":
-                raw = struct.pack("<I", len(raw) // 2) + raw + block.unpack(16)[-1:]
-            check(len(raw) <= MAX_DATA, "正文过大")
-            room = block.capacity - 34
-            packed = pack_record(raw, room)
+                raw = source.encode("utf-16le")
+                raw = struct.pack("<I", len(raw) // 2) + raw + self.content(item["body_id"])[-1:]
+            else:
+                ladder_count(source, item["language"], self.version)
+                suffix = self.ladder_suffixes.get(key, b"")
+                if self.version == PRO775 and "NWTYPEST" in source and not suffix:
+                    suffix = b"\0"
+                raw = source.encode("utf-16le") + suffix
+            self.write_body(output, item, raw)
+        return bytes(output)
+
+    def write_body(self, output, item, raw):
+        check(len(raw) <= MAX_DATA, "正文过大")
+        block = self.contents[item["body_id"]]
+        room = block.capacity - 34
+        packed = pack_record(raw, room)
+        pos = block.offset
+        if len(packed) > room:
+            from .slots import grow_body
+
             check(
-                len(packed) <= room,
+                self.version == PRO775,
                 f"{item['name']} 压缩后需 {len(packed)} 字节，原记录仅容纳 {room} 字节。请使用 Pro7 对象导入。",
             )
-            pos = block.offset
-            struct.pack_into("<I", output, pos + 6, 16 + len(packed))
-            struct.pack_into("<iI", output, pos + 26, -4 - len(packed), len(raw))
-            output[pos + 34 : pos + 34 + len(packed)] = packed
-        return bytes(output)
+            pos = grow_body(output, block, len(packed) + 34)
+        struct.pack_into("<I", output, pos + 6, 16 + len(packed))
+        struct.pack_into("<iI", output, pos + 26, -4 - len(packed), len(raw))
+        output[pos + 34 : pos + 34 + len(packed)] = packed
 
     def verify(self, binary, changes, locations=None, settings=None):
         check(not locations, "二进制工程声明只读")
@@ -368,7 +452,8 @@ class Project(ProjectIndex, ProjectView):
         check(
             binary == self.render(changes, settings=settings)
             and len(binary) == len(self.binary)
-            and other.entries == self.entries
+            and other.version == self.version
+            and other.entries == expected_entries(self, changes)
             and other.address_comments == self.address_comments
             and other.objects == self.objects
             and other.tasks == {k: (settings or {}).get("task:" + k, v) for k, v in self.tasks.items()}

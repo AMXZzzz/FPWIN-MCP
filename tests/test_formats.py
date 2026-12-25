@@ -45,7 +45,7 @@ class FormatTests(unittest.TestCase):
             asc("(* unclosed"),
             asc(GLOBALS.replace("flag AT", "flag ? AT")),
             b"untagged",
-            HEADER.replace("7.7.4.0", "7.7.4.1").encode() + ST.encode(),
+            HEADER.replace("7.7.4.0", "7.7.6.0").encode() + ST.encode(),
         ):
             with self.subTest(data=data[:20]), self.assertRaises(ValueError):
                 AscProject(data, ".asc")
@@ -117,7 +117,7 @@ class FormatTests(unittest.TestCase):
         result = p.render(changed)
         self.assertEqual(p.verify(result, changed), digest(result))
         self.assertEqual(len(result), len(data))
-        for bad in (data[:40], data[:-1], data.replace(b"7.7.4.0", b"7.7.5.0")):
+        for bad in (data[:40], data[:-1], data.replace(b"7.7.4.0", b"7.7.6.0")):
             with self.assertRaises(ValueError):
                 Project(bad)
         with self.assertRaises(ValueError):

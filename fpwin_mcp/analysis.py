@@ -7,7 +7,7 @@ import json
 import re
 
 from .asc import clean
-from .project import LADDERS, address, check, digest, networks
+from .project import LADDERS, address, check, digest, network_type, networks, sections
 
 LD_CALL = re.compile(r"B\(B_FB,(\w+)!,(\w+),[^\r\n]*?,,([^;\r\n]*)\);")
 
@@ -67,9 +67,10 @@ def calls(project, sources):
     for k, text in sources.items():
         item = project.entries[k]
         declared = {v["name"].casefold(): v["type"] for v in item["variables"]}
-        if item["language"] in LADDERS:
-            for number, net in enumerate(networks(text), 1):
-                for fb, inst, _ in LD_CALL.findall(net[0]):
+        for kind, part, location in sections(item["language"], text):
+            if kind in LADDERS:
+                number = location["network"]
+                for fb, inst, _ in LD_CALL.findall(part):
                     if fb.casefold() in targets or fb.upper().startswith("FB_"):
                         result.append(
                             dict(
@@ -81,7 +82,7 @@ def calls(project, sources):
                                 targets=targets.get(fb.casefold(), []),
                             )
                         )
-                for fun in re.findall(r"B\(B_F,(\w+)!,", net[0]):
+                for fun in re.findall(r"B\(B_F,(\w+)!,", part):
                     if fun.casefold() in targets:
                         result.append(
                             dict(
@@ -93,22 +94,23 @@ def calls(project, sources):
                                 targets=targets[fun.casefold()],
                             )
                         )
-        else:
-            for match in re.finditer(r"\b(\w+)\s*\(", clean(text, True)):
-                word = match[1].casefold()
-                name = declared.get(word, match[1])
-                if name.casefold() not in targets and not name.upper().startswith(("FB_", "FUN_")):
-                    continue
-                result.append(
-                    dict(
-                        caller=item["name"],
-                        caller_id=k,
-                        callee=name,
-                        instance=match[1] if word in declared else "",
-                        line=text.count("\n", 0, match.start()) + 1,
-                        targets=targets.get(name.casefold(), []),
+            else:
+                for match in re.finditer(r"\b(\w+)\s*\(", clean(part, True)):
+                    word = match[1].casefold()
+                    name = declared.get(word, match[1])
+                    if name.casefold() not in targets and not name.upper().startswith(("FB_", "FUN_")):
+                        continue
+                    result.append(
+                        dict(
+                            caller=item["name"],
+                            caller_id=k,
+                            callee=name,
+                            instance=match[1] if word in declared else "",
+                            **location,
+                            line=part.count("\n", 0, match.start()) + 1,
+                            targets=targets.get(name.casefold(), []),
+                        )
                     )
-                )
     return result
 
 
@@ -201,6 +203,8 @@ def validate(project, sources, library_status):
         if obj["language"] not in LADDERS:
             continue
         for num, block in enumerate(networks(src), 1):
+            if network_type(block[0]) == "ST":
+                continue
             for fb, inst, raw in LD_CALL.findall(block[0]):
                 where = dict(owner=obj["name"], network=num, instance=inst, fb=fb)
                 if varmap.get(inst.casefold()) != fb.casefold():

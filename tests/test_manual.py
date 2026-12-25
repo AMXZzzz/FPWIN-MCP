@@ -256,6 +256,7 @@ class ManualTests(unittest.TestCase):
             "Main": "(* F999_Backup() (* sys_fake *) *)\nIF (sys_bIsFirstScan) THEN timer(); END_IF;\n"
             "F999_DEMO(n:=1); a := 'F999_BACKUP()'; // sys_fake\nUser(); F100_Unknown();",
             "Ladder": """NET_WORK
+NETWORK_TYPE := NWTYPELD ;
 NETWORK_TITLE := sys_fake ;
 NETWORK_BODY
 B(B_CONTACT,,sys_bIsFirstScan,1,2,3,4,);

@@ -1,7 +1,7 @@
-"""Reuse a preallocated Pro7 declaration slot without growing files or splitting index pages.
+"""Reuse preallocated Pro7 space without growing files or splitting index pages.
 
-Only the measured table 4 free-space leaf and table 5 row pointer are changed.
-Entry counts, high keys, links to other pages and physical record boundaries stay fixed.
+Table 4 system rows reuse a free slot via table 5. Table 6 program bodies can
+use the preallocated tail via table 7. Both paths keep the page counts and keys.
 """
 
 from __future__ import annotations
@@ -15,6 +15,86 @@ PAGE = 2048
 LEAF = b"\0\0\0\0\0\1"
 FREE = b"\xfc\xfc"
 USED = b"\xfa\xfa"
+
+
+def grow_body(data, old, required):
+    """Move a 7.7.5 content row into the existing FF tail, without creating free/index entries.
+
+    Table 6 has a backward physical chain and a table 7 index of (offset, id, part).
+    Absorb the old row as padding of the preceding contiguous live row. Refuse fragmented
+    layouts, split bodies and unknown allocation metadata rather than guessing pointers.
+    """
+    end = uint(data, 8) + 1
+    pos = old.offset
+    header = 9 * PAGE + 18
+    last_ptr = header + 255 + 16
+    error = "正文原槽不足，未找到可安全复用的 Pro7 正文索引及预留空间"
+    check(
+        uint(data) == len(data) - 1
+        and end <= len(data)
+        and old.capacity >= 34
+        and required > old.capacity
+        and data[header : header + 14] == b"SCCONT_TAB.dat"
+        and data[header + 255 : header + 267] == struct.pack("<III", 2029, 0, 2029)
+        and data[pos : pos + 14] == USED + struct.pack("<III", old.capacity, len(old.data), 6)
+        and data[pos + 18 : pos + 18 + len(old.data)] == old.data,
+        error,
+    )
+    tail = uint(data, last_ptr)
+    next_pos = None
+    limit = end
+    cursor = tail
+    while cursor:
+        check(
+            0 < cursor <= limit - 18
+            and data[cursor : cursor + 2] in (USED, FREE)
+            and uint(data, cursor + 10) == 6
+            and 18 <= uint(data, cursor + 2) <= limit - cursor,
+            error,
+        )
+        if cursor == pos:
+            break
+        next_pos = limit = cursor
+        cursor = uint(data, cursor + 14)
+    check(cursor == pos and tail + uint(data, tail + 2) == end, error)
+    target = pos if tail == pos else end
+    check(
+        target + required <= len(data)
+        and data[end : target + required] == b"\xff" * (target + required - end),
+        error,
+    )
+    pointers = []
+    for page in range(0, len(data) - PAGE + 1, PAGE):
+        if data[page : page + 18] != USED + struct.pack("<IIII", PAGE, PAGE - 18, 7, 0):
+            continue
+        count, size = struct.unpack_from("<HH", data, page + 26)
+        if data[page + 30 : page + 36] != LEAF or size != count * 12 or size > PAGE - 36:
+            continue
+        for off in range(page + 36, page + 36 + size, 12):
+            if uint(data, off + 4) == uint(old.data):
+                check(uint(data, off) == pos and not uint(data, off + 8), error)
+                pointers.append(off)
+    check(len(pointers) == 1, error)
+    if next_pos is not None:
+        prev = uint(data, pos + 14)
+        check(
+            0 < prev < pos - 18
+            and data[prev : prev + 2] == USED
+            and uint(data, prev + 10) == 6
+            and prev + uint(data, prev + 2) == pos
+            and uint(data, prev + 6) <= pos - prev - 18,
+            error,
+        )
+        data[target : target + 34] = data[pos : pos + 34]
+        data[pos : pos + old.capacity] = bytes(old.capacity)
+        struct.pack_into("<I", data, prev + 2, pos - prev + old.capacity)
+        struct.pack_into("<I", data, next_pos + 14, prev)
+        struct.pack_into("<I", data, target + 14, tail)
+        struct.pack_into("<I", data, last_ptr, target)
+        struct.pack_into("<I", data, pointers[0], target)
+    struct.pack_into("<I", data, target + 2, required)
+    struct.pack_into("<I", data, 8, target + required - 1)
+    return target
 
 
 def _leaves(data):

@@ -1,4 +1,4 @@
-"""Standalone Pro7 7.7.4 user libraries, independent of the referencing .pro file."""
+"""Standalone Pro7 user libraries, independent of the referencing .pro file."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 from . import sul_codec as codec
 from .asc import LANGUAGE, OBJECT, POU, IecObjects, clean
-from .project import MAX_DATA, check, digest
+from .project import MAX_DATA, VERSION, check, digest
 
 STAMP = re.compile(
     r"(?m)^\(\*\$MODIFICATIONDATE_UTC:(?P<role>USERLIB:|GVL:)?(?P<time>\d{1,11})"
@@ -151,12 +151,13 @@ class SulLibrary(IecObjects):
     def __init__(self, binary):
         super().__init__(binary, "sul")
         self.format_code, self.text = codec.decode(binary)
+        self.version = codec.header_version(self.text)
         self.parts = {}
         text = self.text
         markers = list(STAMP.finditer(text))
         check(
             len(markers) >= 2
-            and markers[0].start() == len(codec.HEADER)
+            and markers[0].start() == len(codec.HEADERS[self.version])
             and markers[0]["role"] == "USERLIB:"
             and markers[-1]["role"] == "GVL:"
             and not any(m["role"] for m in markers[1:-1]),
@@ -204,7 +205,8 @@ class SulLibrary(IecObjects):
         return other
 
     @classmethod
-    def create(cls, fmt=101, objects=None):
+    def create(cls, fmt=101, objects=None, version=VERSION):
+        check(version in codec.HEADERS, "用户库版本不支持")
         check(fmt in codec.FORMATS, "SUL 格式仅支持 99、101")
         defs = objects if objects is not None else []
         check(
@@ -223,7 +225,7 @@ class SulLibrary(IecObjects):
             else:
                 pieces.append(section(kind, raw, now))
         text = (
-            codec.HEADER
+            codec.HEADERS[version]
             + stamp("USERLIB:", now)
             + "".join(pieces)
             + (gvl or section("GVL", EMPTY_GVL, 0))
@@ -250,7 +252,9 @@ class SulLibrary(IecObjects):
 
     def _change(self, start, end, replacement, now):
         content = self.text[self.start : start] + replacement + self.text[end:]
-        return self.from_text(self.format_code, codec.HEADER + stamp("USERLIB:", now) + content)
+        return self.from_text(
+            self.format_code, codec.HEADERS[self.version] + stamp("USERLIB:", now) + content
+        )
 
     def edit(self, operation, name, definition=""):
         check(operation in ("add", "replace", "remove"), "操作请选择 add、replace 或 remove")

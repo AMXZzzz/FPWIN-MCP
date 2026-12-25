@@ -18,10 +18,12 @@ from .project import (
     LADDERS,
     MAX_DATA,
     VERSION,
+    VERSIONS,
     ProjectView,
     address,
     check,
     digest,
+    expected_entries,
     ladder_count,
 )
 
@@ -33,7 +35,7 @@ OBJECT = re.compile(
     r"[ \t\r\n]+(\w+)\b"
 )
 POU = {"FUNCTION_BLOCK": "FB", "FUNCTION": "FUN", "PROGRAM": "PRG"}
-LANGUAGE = re.compile(r"(?m)^[ \t]*'(ST|LD|LD_GR)'[ \t]*\r?\n[ \t]*(BODY)[ \t]*\r?\n")
+LANGUAGE = re.compile(r"(?m)^[ \t]*'(ST|LD|FBD|LD_GR)'[ \t]*\r?\n[ \t]*(BODY)[ \t]*\r?\n")
 VARS = re.compile(r"(?m)^[ \t]*(VAR(?:_\w+)?(?:[ \t]+(?:RETAIN|CONSTANT))?|STRUCT)[ \t]*\r?\n")
 ROW = re.compile(
     r"(?m)^[ \t]*(?P<name>\w+)\b[ \t]*(?:AT[ \t]+(?P<address>[^\s:;]+)[ \t]*)?"
@@ -168,7 +170,7 @@ class IecObjects(ProjectView):
             header_end = end.start()
             if kind in POU:
                 marker = LANGUAGE.search(masked, obj.end(), header_end)
-                check(marker, f"{name} 仅支持 ST、LD 与 LD_GR 本体")
+                check(marker, f"{name} 仅支持 ST、LD、FBD 与 LD_GR 本体")
                 stop = re.compile(r"(?m)^[ \t]*END_BODY[ \t]*\r?$").search(
                     masked, marker.end(), header_end
                 )
@@ -185,8 +187,8 @@ class IecObjects(ProjectView):
                     start, finish = marker.start(2), stop.end()
                     if text[finish : finish + 1] == "\n":
                         finish += 1
-                    item["networks"] = ladder_count(text[start:finish], lang)
-                    item["editable"] = lang == "LD"
+                    item["networks"] = ladder_count(text[start:finish], lang, self.version)
+                    item["editable"] = lang != "LD_GR"
                 self.spans[key] = (file, start, finish)
                 self.sources[key] = text[start:finish]
                 item.update(language=lang, return_type=ret)
@@ -261,14 +263,13 @@ class AscProject(IecObjects):
                 check(0 < len(raw) <= MAX_DATA, "ASC 为空或超过 16 MiB")
                 bom, codec = encoding(raw)
                 text = raw[len(bom) :].decode(codec)
+                header = re.search(r"\(\*FPWIN Pro:[^\r\n]*\s+VERSION:([\d.]+)\s*\*\)", text[:512])
                 check(
-                    "\x00" not in text
-                    and re.search(
-                        r"\(\*FPWIN Pro:[^\r\n]*\s+VERSION:" + re.escape(VERSION) + r"\s*\*\)",
-                        text[:512],
-                    ),
-                    f"{name} 缺少支持的 FPWIN Pro {VERSION} 文件头",
+                    "\x00" not in text and header and header[1] in VERSIONS,
+                    f"{name} 缺少支持的 FPWIN Pro 文件头",
                 )
+                check(not self.documents or self.version == header[1], "ZIP 内 ASC 版本不一致")
+                self.version = header[1]
                 self.documents[name] = (text, bom, codec)
                 self._read(name, text)
         check(self.entries, "未找到可识别的 ASC 对象")
@@ -296,7 +297,7 @@ class AscProject(IecObjects):
 
     def verify(self, binary, changes, locations=None):
         other = AscProject(binary, "." + self.format)
-        expected = copy.deepcopy(self.entries)
+        expected = copy.deepcopy(expected_entries(self, changes))
         for item in expected.values():
             for v in item["variables"]:
                 if v["id"] in (locations or {}):
@@ -304,7 +305,8 @@ class AscProject(IecObjects):
                     v.update(address=loc, fp=address(loc))
         changed = {self.spans[k][0] for k in changes} | {self.addresses[r][0] for r in locations or {}}
         check(
-            other.entries == expected
+            other.version == self.version
+            and other.entries == expected
             and other.sources == self.sources | changes
             and self.members.keys() == other.members.keys()
             and all(other.members[n] == h for n, h in self.members.items() if n not in changed),

@@ -28,13 +28,18 @@ from .pmx_usage import runtime_impact
 from .project import (
     LADDERS,
     MAX_DATA,
+    PRO775,
     TITLE,
+    VERSION,
     Project,
     ProjectIndex,
+    body_span,
     check,
     digest,
     network_title,
+    network_type,
     networks,
+    st_code,
 )
 from .sul import SulLibrary
 from .sul_install import plan_install, target_path
@@ -364,6 +369,7 @@ class Workspace:
             format=p.format,
             version=p.version,
             plc=p.plc,
+            cached_steps=p.cached_steps() if p.format == "pro" else None,
             sha256=self.original.sha256,
             staged_sha256=p.sha256,
             tasks=p.tasks,
@@ -386,7 +392,7 @@ class Workspace:
 
     def network(self, name, number):
         item, src = self.source(name)
-        check(item["language"] in LADDERS, "请选择 LD 或 LD_GR 程序")
+        check(item["language"] in LADDERS, "请选择 LD、FBD 或 LD_GR 程序")
         found = networks(src)
         check(1 <= number <= len(found), f"网络编号范围为 1..{len(found)}")
         return item, src, found[number - 1]
@@ -560,24 +566,88 @@ class Workspace:
 
     def set_network(self, name, number, content, expected_sha256):
         item, src, old = self.network(name, number)
-        check(item["language"] == "LD", "GR/GR7 导入的 LD_GR 梯形图仅供查阅")
+        check(item["language"] in ("LD", "FBD"), "GR/GR7 导入的 LD_GR 梯形图仅供查阅")
         check(sha(old[0]) == expected_sha256, "网络摘要已变化，请重新读取")
         value = eol(content, old[0]).rstrip("\r\n")
+        if network_type(old[0]) == "ST":
+            begin, end = body_span(old[0])
+            code = st_code(value)
+            check(
+                value == old[0][:begin] + code + old[0][end:],
+                "内嵌 ST 只能修改正文，请使用 set_st_network",
+            )
+            return self.set_st_network(name, number, code, expected_sha256)
         blocks = networks(value)
         markers = re.findall(r"(?m)^[ \t]*((?:END_)?NETWORK_BODY)[ \t]*\r?$", value)
         check(
             len(blocks) == 1
             and blocks[0][0] == value
             and markers == ["NETWORK_BODY", "END_NETWORK_BODY"]
-            and len(re.findall(r"(?m)^[ \t]*NETWORK_TYPE\s*:=\s*NWTYPELD\s*;", value)) == 1
+            and network_type(value) == item["language"]
             and not re.search(
                 r"(?m)^\s*(?:END_)?(?:BODY|WORKSPACE|PROGRAM|FUNCTION_BLOCK|FUNCTION)\b", value
             )
             and len(TITLE.findall(value)) == 1,
-            "只接受一个完整的 LD 网络",
+            "只接受一个同类型的完整图形网络",
         )
         result = self._stage(item, src[: old.start()] + value + src[old.end() :])
         return result | {"network": number, "network_sha256": sha(value), "title": network_title(value)}
+
+    def _network_code(self, code, src):
+        from .asc import clean
+
+        check(self.current.version == PRO775, "内嵌 ST 需使用 7.7.5.0 工程")
+        check(
+            code.strip() and "\0" not in code and len(code.encode("utf-16le")) < MAX_DATA,
+            "ST 正文为空、过大或包含空字符",
+        )
+        check(
+            not re.search(
+                r"(?im)^[ \t]*(?:END_)?(?:BODY|WORKSPACE|PROGRAM|FUNCTION_BLOCK|FUNCTION|NET_WORK|NETWORK_\w+)\b",
+                code,
+            ),
+            "ST 正文不能含工程或网络分隔行",
+        )
+        clean(code, True)
+        return eol(code if code.endswith(("\n", "\r")) else code + "\n", src)
+
+    def set_st_network(self, name, number, code, expected_sha256):
+        item, src, old = self.network(name, number)
+        check(network_type(old[0]) == "ST", "该网络不是 ST 网络")
+        check(sha(old[0]) == expected_sha256, "网络摘要已变化，请重新读取")
+        body = self._network_code(code, old[0])
+        start, end = body_span(old[0])
+        new = old[0][:start] + body + old[0][end:]
+        result = self._stage(item, src[: old.start()] + new + src[old.end() :])
+        return result | dict(network=number, network_sha256=sha(new), title=network_title(new))
+
+    def insert_st_network(self, name, after_network, code, expected_sha256, title=""):
+        item, src = self.source(name)
+        check(item["language"] in ("LD", "FBD"), "请选择 LD 或 FBD 程序")
+        check(sha(src) == expected_sha256, "本体摘要已变化，请重新读取")
+        check(
+            len(title) <= 200 and not re.search(r"[\x00-\x1f;]|\(\*|\*\)", title),
+            "网络标题含分隔符或过长",
+        )
+        nets = networks(src)
+        check(nets and 0 <= after_network <= len(nets), "插入位置超出已有网络范围")
+        body = self._network_code(code, src)
+        new = eol(
+            "    NET_WORK\n        NETWORK_TYPE := NWTYPEST ;\n"
+            "        NETWORK_LABEL :=  ;\n"
+            f"        NETWORK_TITLE := {title} ;\n"
+            "        NETWORK_BODY\n" + body + "        END_NETWORK_BODY\n    END_NET_WORK",
+            src,
+        )
+        nl = eol("\n", src)
+        if after_network:
+            at = nets[after_network - 1].end()
+            output = src[:at] + nl + new + src[at:]
+        else:
+            at = nets[0].start()
+            output = src[:at] + new + nl + src[at:]
+        result = self._stage(item, output)
+        return result | dict(network=after_network + 1, network_sha256=sha(new), title=title)
 
     def set_address(self, name, variable, new_address, expected_address):
         self._writable()
@@ -652,10 +722,10 @@ class Workspace:
         check(isinstance(self.opened, SulLibrary), "请先打开 .sul 用户库或新建用户库")
         return self.opened
 
-    def create_sul(self, objects=None, format_code=101):
+    def create_sul(self, objects=None, format_code=101, version=VERSION):
         self._writable()
         check(not self.dirty, "存在未保存修改，请先保存或撤销")
-        candidate = SulLibrary.create(format_code, objects)
+        candidate = SulLibrary.create(format_code, objects, version)
         self._reset()
         self.original = candidate
         self._stage_sul(candidate)
@@ -834,7 +904,31 @@ class Workspace:
             ),
         )
 
-    def _publish(self, name, p, result):
+    def downgrade_plan(self):
+        from .downgrade import plan
+
+        check(not self.dirty, "请先保存或撤销草稿，再检查降版")
+        return plan(self.current, self.libs, lambda ref: read_file(self._library(self.path, ref)))
+
+    def save_downgrade(self, name, plan_sha256):
+        self._writable()
+        report, candidate, converted = self.downgrade_plan()
+        check(report["can_save"], "有不兼容项，先查看 inspect_pro7_downgrade 的 blockers")
+        check(plan_sha256 == report["plan_sha256"], "转换计划有变化，请重新 inspect_pro7_downgrade")
+        return self._publish(
+            name,
+            candidate,
+            report
+            | dict(
+                operation="downgrade_pro7",
+                compiled_by_mcp=False,
+                sha256=candidate.sha256,
+                changed=[item["object"] for item in report["conversions"]],
+            ),
+            converted,
+        )
+
+    def _publish(self, name, p, result, converted=None):
         self._writable()
         check(
             re.fullmatch(r"[\w-]{1,64}", name) and not DEVICE.fullmatch(name),
@@ -853,15 +947,22 @@ class Workspace:
                 lib = self._library(self.path, ref)
                 target = root.joinpath(*PureWindowsPath(ref).parts)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(read_file(lib))
+                if converted and ref in converted:
+                    target.write_bytes(converted[ref])
+                    expected = result["libraries"][ref]
+                    check(SulLibrary(read_file(target)).version == VERSION, "降版配套库版本不符")
+                else:
+                    target.write_bytes(read_file(lib))
+                    shutil.copystat(lib, target)
                 check(digest(read_file(target)) == expected, "配套库复制校验失败")
-                shutil.copystat(lib, target)
             out = root / filename
             out.write_bytes(p.binary)
             reread = read_file(out)
             check(reread == p.binary, "磁盘回读不一致")
             native = isinstance(p, Gr7File) and self.dirty
-            if isinstance(p, SulLibrary):
+            if result.get("operation") == "downgrade_pro7":
+                check(snapshot(Project(reread)) == snapshot(p), "降版副本复核失败")
+            elif isinstance(p, SulLibrary):
                 check(SulLibrary(reread).text == p.text, "用户库副本回读不一致")
             elif native:
                 check(

@@ -8,16 +8,14 @@ from bisect import bisect_right
 from .analysis import word_count
 from .asc import clean
 from .pmx import AXIS, TABLE
-from .project import LADDERS, networks
+from .project import LADDERS, sections
 
-INSTRUCTION = r"(?:E_)?F385_Positioning_WriteData"
+INSTRUCTION = r"(?:E_)?F385_(?:Positioning_WriteData|POS_WRITE_DATA)"
 CALL = re.compile(r"(?<![\w.])" + INSTRUCTION + r"\s*\(", re.I)
-BLOCK = re.compile(
-    r"^\s*B\(B_F(?:B)?,@?(?:" + INSTRUCTION + r"|F385_POS_WRITE_DATA)(?:-\d+)?!?,", re.I | re.M
-)
+BLOCK = re.compile(r"^\s*B\(B_F(?:B)?,@?" + INSTRUCTION + r"(?:-\d+)?!?,", re.I | re.M)
 AREAS = ("COMMON_DATA", "AXIS_INFORMATION", "AXIS_SETTING", "TABLE_DATA")
 PORTS = ("s1_channel", "s2_start", "n_number", "s1_area", "d_offset")
-SCOPE = "扫描 ST 直接调用及 LD、LD_GR 指令块。梯形图只定位网络。ST 按 FP-XH PMX 和声明估算数据区和字段。动态通道、表号和执行条件需另行核对。"
+SCOPE = "扫描独立及内嵌 ST、LD、FBD、LD_GR 指令。ST 按 FP-XH PMX 和声明估算数据区和字段。动态通道、表号和执行条件需另行核对。"
 VARIABLE = r"\(\s*(\w+(?:\s*\.\s*\w+)*)\s*\)"
 SIZE = re.compile(r"size_of_var\s*" + VARIABLE, re.I)
 ADDRESS = re.compile(r"adr_of_var\s*" + VARIABLE, re.I)
@@ -152,22 +150,23 @@ def runtime_writes(project):
         if "f385_" not in text.casefold():
             continue
         obj = project.entries[k]
-        if obj["language"] in LADDERS:
-            for idx, net in enumerate(networks(text), 1):
-                for _ in BLOCK.finditer(net[0]):
-                    result.append(site(obj, {}, duts, network=idx))
-        elif obj["language"] == "ST":
-            code = clean(text, True)
-            lines = [i.start() for i in re.finditer("\n", code)]
-            for call in CALL.finditer(code):
-                result.append(
-                    site(
-                        obj,
-                        arguments(code, call.end()),
-                        duts,
-                        line=1 + bisect_right(lines, call.start()),
+        for kind, part, where in sections(obj["language"], text):
+            if kind in LADDERS:
+                for _ in BLOCK.finditer(part):
+                    result.append(site(obj, {}, duts, **where))
+            elif kind == "ST":
+                code = clean(part, True)
+                lines = [i.start() for i in re.finditer("\n", code)]
+                for call in CALL.finditer(code):
+                    result.append(
+                        site(
+                            obj,
+                            arguments(code, call.end()),
+                            duts,
+                            **where,
+                            line=1 + bisect_right(lines, call.start()),
+                        )
                     )
-                )
     return result
 
 

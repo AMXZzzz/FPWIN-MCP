@@ -18,10 +18,11 @@ def component(library, expected):
     base = Path(shell.SHGetFolderPath(0, shellcon.CSIDL_PROGRAM_FILESX86, None, 0))
     dll = base / "Panasonic-ID SUNX Control" / "Control FPWIN Pro 7" / "Mak" / library
     csc = Path(win32api.GetWindowsDirectory()) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
-    check(dll.is_file() and dll.resolve() == dll, "缺少标准目录下的 Pro7 7.7.4.0 松下文件组件")
-    check(digest(dll.read_bytes()) == expected, "松下文件组件版本不匹配，未加载")
+    check(dll.is_file() and dll.resolve() == dll, "缺少标准目录下的 Pro7 7.7.4 / 7.7.5 松下文件组件")
+    actual = digest(dll.read_bytes())
+    check(actual in expected, "松下文件组件版本不匹配，未加载")
     check(csc.is_file(), "缺少 Windows .NET Framework 4.x 的 x86 C# 编译器")
-    return dll, csc
+    return dll, csc, actual
 
 
 def build(csc, source):

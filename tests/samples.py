@@ -225,6 +225,10 @@ def native(lib=None, room=200, hardware=None):
         if "gr_body" in hardware:
             out[5] = obj(5, 3, 107, "body")
             out[9] = content(5, hardware["gr_body"].encode("utf-16le"), room)
+        if "graphic" in hardware:
+            kind, body, suffix = hardware["graphic"]
+            out[5] = obj(5, 3, kind, "body")
+            out[9] = content(5, body.encode("utf-16le") + suffix, room)
         out.extend(
             [
                 obj(7, 2, 15, "Next"),

@@ -10,12 +10,12 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .manual_index import LANGUAGES, MATRICES, document_version, metadata, norm, open_index
-from .project import VERSION, check
+from .project import VERSION, VERSIONS, check
 
 
 def index_status(path):
     path = Path(path)
-    base = dict(path=str(path), ready=False, expected_version=VERSION)
+    base = dict(path=str(path), ready=False, expected_version=VERSION, supported_versions=list(VERSIONS))
     if not path.is_file():
         return base | dict(message="未建立本机索引。请运行 fpwin-mcp --build-index")
     try:
@@ -28,7 +28,7 @@ def index_status(path):
                 meta["rebuild_recommended"] = (
                     not root.is_dir() or meta["version"] != meta["installed_version"]
                 )
-                meta["matches_project_reader"] = meta["version"] == VERSION
+                meta["matches_project_reader"] = meta["version"] in VERSIONS
             for meta in info.get("gr7", {}).values():
                 file = Path(meta["path"])
                 meta["source_present"] = file.is_file()

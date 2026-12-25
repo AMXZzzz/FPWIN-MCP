@@ -193,7 +193,13 @@ class BatchTests(unittest.TestCase):
         self.prepare(warnings=1, message="警告 (行 1): C1234 synthetic-expression")
         with patch.object(pro7, "launch"):
             result = pro7.execute(
-                self.ws, "compile", {"job_id": "ab12"}, "fake", self.root, BASE, self.script
+                self.ws,
+                "compile",
+                {"job_id": "ab12", "pro7_version": "7.7.4.0"},
+                "fake",
+                self.root,
+                BASE,
+                self.script,
             )
             path = Path(result["path"])
             self.assertNotEqual(path, self.path)
@@ -211,7 +217,15 @@ class BatchTests(unittest.TestCase):
         self.ws.load(original)
         with patch.object(pro7, "launch", side_effect=lambda *args: original.write_bytes(b"changed")):
             with self.assertRaisesRegex(ValueError, "源文件已变化"):
-                pro7.execute(self.ws, "compile", {"job_id": "a1"}, "fake", self.root, BASE, self.script)
+                pro7.execute(
+                    self.ws,
+                    "compile",
+                    {"job_id": "a1", "pro7_version": "7.7.4.0"},
+                    "fake",
+                    self.root,
+                    BASE,
+                    self.script,
+                )
         self.assertFalse(self.ws.output.exists())
 
     def test_errors_never_publish(self):
@@ -274,9 +288,32 @@ class BatchTests(unittest.TestCase):
             )
         self.assertFalse(self.ws.output.exists())
 
+    def test_new_project_rejected_before_launching_older_ide(self):
+        self.path.write_bytes(self.source.binary.replace(b"7.7.4.0", b"7.7.5.0"))
+        opened = self.ws.load(self.path)
+        with (
+            patch.object(pro7, "locate", return_value=("fake", "7.7.4.0")),
+            patch.object(pro7, "idle") as idle,
+        ):
+            with self.assertRaisesRegex(ValueError, "高于本机"):
+                self.jobs.start("compile", opened["sha256"])
+            idle.assert_not_called()
+        self.assertFalse(self.ws.output.exists())
+
+    def test_compile_keeps_distinct_ide_and_file_versions(self):
+        self.prepare()
+        upgraded = self.source.binary.replace(b"7.7.4.0", b"7.7.5.0")
+        self.path.write_bytes(upgraded)
+        with patch.object(Project, "cached_steps", return_value=56):
+            output, report = pro7.finish("compile", self.root, self.script, self.source, "7.7.5.0")
+        self.assertEqual(output.version, "7.7.5.0")
+        self.assertEqual(report["source_version"], "7.7.4.0")
+        self.assertFalse(report["same_ide_version"])
+        self.assertEqual((report["steps"], report["steps_source"]), (56, "rebuilt_rom_download"))
+
     def test_no_interruption_of_an_open_session(self):
         with (
-            patch.object(pro7, "locate", return_value="fake"),
+            patch.object(pro7, "locate", return_value=("fake", "7.7.4.0")),
             patch.object(pro7, "idle", return_value=False),
         ):
             self.assertFalse(self.jobs.status()["enabled"])
@@ -293,7 +330,7 @@ class BatchTests(unittest.TestCase):
             raise ValueError("cancelled")
 
         with (
-            patch.object(pro7, "locate", return_value="fake"),
+            patch.object(pro7, "locate", return_value=("fake", "7.7.4.0")),
             patch.object(pro7, "idle", return_value=True),
             patch.object(pro7, "staging", return_value=self.root),
             patch.object(pro7, "commands", return_value=self.script),

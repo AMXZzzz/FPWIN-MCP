@@ -33,7 +33,8 @@ sealed class ProjectFileCodec {
             using (var file = File.OpenRead(path))
             using (var hash = SHA256.Create()) {
                 var id = BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
-                if (id != "7d62c66a5887bb22f7f01e8458e86a3e657e0d5f8fdd80365cc3e5636a4bb836") return 3;
+                if (id != "7d62c66a5887bb22f7f01e8458e86a3e657e0d5f8fdd80365cc3e5636a4bb836" &&
+                    id != "535e8174212f90d5f6ced38dde26f79c327ad3492cbd584ff6e4ffc19c76d2b0") return 3;
                 IntPtr h = LoadLibraryEx(path, IntPtr.Zero, 0x900);
                 if (h == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
                 var init=(FileInit)Get(h, "??0CAesBitKey@@QAE@W4enumAesBitKey@@@Z", typeof(FileInit));

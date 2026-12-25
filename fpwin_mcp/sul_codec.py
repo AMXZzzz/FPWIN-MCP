@@ -1,11 +1,11 @@
-"""Portable Pro7 7.7.4.0 reader/writer for unprotected Unicode user libraries only."""
+"""Portable Pro7 reader/writer for unprotected Unicode user libraries only."""
 
 from __future__ import annotations
 
 import struct
 import zlib
 
-from .project import MAX_DATA, VERSION, check
+from .project import MAX_DATA, VERSION, VERSIONS, check
 
 FRAME = struct.Struct("<2sHI")
 BOM = b"\xff\xfe"
@@ -16,7 +16,15 @@ _PROFILE = {
     101: bytes.fromhex("3634363335383130"),
 }
 FORMATS = tuple(_PROFILE)
-HEADER = f"(*FPWIN Pro:5033386F8EB641EA;;\r\n  VERSION:{VERSION}*)\r\n"
+HEADERS = {v: f"(*FPWIN Pro:5033386F8EB641EA;;\r\n  VERSION:{v}*)\r\n" for v in VERSIONS}
+HEADER = HEADERS[VERSION]
+
+
+def header_version(text):
+    version = next((v for v, head in HEADERS.items() if text.startswith(head)), None)
+    check(version, "不支持受保护或版本不同的用户库")
+    return version
+
 
 # Pro7 orders the four two-bit groups within each byte in reverse order relative
 # to standard block I/O. The same permutation converts in either direction.
@@ -60,6 +68,7 @@ def status():
         codec="cryptography",
         formats=list(FORMATS),
         version=VERSION,
+        supported_versions=list(VERSIONS),
         ide_required=False,
         vendor_dll=False,
         compiler_required=False,
@@ -98,15 +107,16 @@ def decode(binary):
         len(plain) == length and stream.eof and not stream.unused_data and not stream.unconsumed_tail,
         "SUL 正文大小或压缩边界不符",
     )
-    check(plain.startswith(HEADER.encode("utf-16le")), "不支持受保护或版本不同的用户库")
     text = plain.decode("utf-16le")
+    header_version(text)
     check("\x00" not in text, "SUL 正文含空字符")
     check(_transport(raw, fmt, size, encode=True) == binary[8:], "SUL 记录回编码不符")
     return fmt, text
 
 
 def encode(text, fmt):
-    check(fmt in FORMATS and text.startswith(HEADER) and "\x00" not in text, "用户库格式或文件头异常")
+    check(fmt in FORMATS and "\x00" not in text, "用户库格式或文件头异常")
+    header_version(text)
     raw = text.encode("utf-16le")
     check(len(raw) <= MAX_DATA, "用户库正文超过 16 MiB")
     packed = struct.pack("<I", len(raw)) + zlib.compress(raw)

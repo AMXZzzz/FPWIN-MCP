@@ -8,23 +8,27 @@ from functools import lru_cache
 from . import native_bridge
 from .project import check
 
-DLL_SHA = "7d62c66a5887bb22f7f01e8458e86a3e657e0d5f8fdd80365cc3e5636a4bb836"
+DLL_VERSIONS = {
+    "7d62c66a5887bb22f7f01e8458e86a3e657e0d5f8fdd80365cc3e5636a4bb836": "7.7.4.0",
+    "535e8174212f90d5f6ced38dde26f79c327ad3492cbd584ff6e4ffc19c76d2b0": "7.7.5.0",
+}
 LIMIT = 128 * 1024 * 1024
 
 
 def paths():
-    return native_bridge.component("mew_lib.dll", DLL_SHA)
+    return native_bridge.component("mew_lib.dll", DLL_VERSIONS)
 
 
 def status():
     try:
-        dll, _ = paths()
+        dll, _, actual = paths()
         return dict(
             available=True,
             backend="panasonic",
             vendor_dll=True,
             codec=str(dll),
-            codec_sha256=DLL_SHA,
+            codec_sha256=actual,
+            codec_version=DLL_VERSIONS[actual],
             ide_required=False,
             note="仅检查本机文件和版本。首次读正文时在临时目录构建 x86 桥接器，不启动 IDE。",
         )

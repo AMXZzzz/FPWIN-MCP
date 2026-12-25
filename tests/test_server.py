@@ -19,6 +19,9 @@ from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "save_pro7_downgrade",
+    "insert_st_network",
+    "set_st_network",
     "create_sul_library",
     "edit_sul_object",
     "copy_gr7_network",
@@ -45,6 +48,7 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "inspect_pro7_downgrade",
     "check_sul_install",
     "get_sul_status",
     "get_sul_object",
@@ -126,6 +130,61 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     return result.structuredContent
 
             yield call
+
+    async def test_mixed_network_roundtrip_and_legacy_copy(self):
+        from tests.test_pro775 import sample
+
+        original = sample()
+        path = self.root / "mixed.pro"
+        path.write_bytes(original)
+        async with self.client(True) as call:
+            await call("open_project", path="mixed.pro")
+            self.assertTrue((await call("inspect_pro7_downgrade"))["can_save"])
+            self.assertFalse((await call("get_ladder_network", name="Main", number=2))["editable"])
+        async with self.client() as call:
+            opened = await call("open_project", path="mixed.pro")
+            self.assertEqual(opened["version"], "7.7.5.0")
+            items = (await call("list_ladder_networks", name="Main"))["items"]
+            self.assertEqual([i["network_type"] for i in items], ["LD", "ST"])
+            old = await call("get_ladder_network", name="Main", number=2)
+            self.assertIn("DT100 := 1234;", old["st_code"])
+            hit = (await call("search_code", query="DT101"))["items"][0]
+            self.assertEqual((hit["network"], hit["network_type"], hit["st_line"]), (2, "ST", 2))
+            await call(
+                "set_st_network",
+                name="Main",
+                number=2,
+                code="DT100 := 42;",
+                expected_sha256=old["sha256"],
+            )
+            body = await call("get_pou_code", name="Main")
+            await call(
+                "insert_st_network",
+                name="Main",
+                after_network=2,
+                code="DT200 := DT100;",
+                expected_sha256=body["sha256"],
+            )
+            await call("inspect_pro7_downgrade", fail=True)
+            diff = await call("preview_changes")
+            await call("save_project", name="edited", diff_sha256=diff["diff_sha256"])
+            plan = await call("inspect_pro7_downgrade")
+            self.assertEqual(plan["conversions"][0]["networks"], [2, 3])
+            self.assertIn("E_MOVE!", plan["diff"])
+            self.assertEqual(
+                (await call("inspect_pro7_downgrade", limit=100))["plan_sha256"], plan["plan_sha256"]
+            )
+            copy = await call("save_pro7_downgrade", name="legacy", plan_sha256=plan["plan_sha256"])
+            self.assertFalse(copy["verified_in_target_ide"])
+            self.assertNotIn(
+                "DT100", Path(copy["path"]).with_name("review.json").read_text(encoding="utf-8")
+            )
+            self.assertTrue((await call("verify_saved_project", path=copy["path"]))["same_objects"])
+            self.assertEqual((await call("get_project_status"))["version"], "7.7.5.0")
+            reopened = await call("open_project", path=copy["path"])
+            self.assertEqual(reopened["version"], "7.7.4.0")
+            self.assertEqual((await call("get_pou_code", name="Main"))["code"].count("E_MOVE!"), 2)
+        self.assertEqual(path.read_bytes(), original)
 
     async def test_preflight_before_library_install(self):
         project = self.root / "设备" / "主机.pro"

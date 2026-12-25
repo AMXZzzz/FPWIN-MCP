@@ -9,7 +9,7 @@ from collections import Counter
 from .asc import clean
 from .manual import page
 from .manual_index import MATRICES
-from .project import LADDERS, check, networks
+from .project import LADDERS, check, sections
 
 CALL = re.compile(r"(?<![\w.])([^\W\d]\w*)\s*\(")
 SYSTEM = re.compile(r"(?<![\w.])sys_\w+", re.I)
@@ -30,9 +30,10 @@ def symbols(obj, text, instructions, globals_):
                     yield "variable", token, dict(initializer=var["name"])
     if not text:
         return
-    if obj["language"] in LADDERS:
-        for i, net in enumerate(networks(text), 1):
-            for line in net[0].splitlines():
+    for kind, part, where in sections(obj["language"], text):
+        if kind in LADDERS:
+            i = where["network"]
+            for line in part.splitlines():
                 block = LADDER.match(line)
                 if not block or block[1].upper() in {"COMMENT", "LABEL"}:
                     continue
@@ -47,21 +48,20 @@ def symbols(obj, text, instructions, globals_):
                     for token in SYSTEM.findall(clean(block[3], True)):
                         if token.casefold() not in declared:
                             yield "variable", token, dict(network=i)
-        return
-    if obj["language"] == "ST":
-        body = clean(text, True)
-        breaks = [m.start() for m in re.finditer("\n", body)]
-        for call in CALL.finditer(body):
-            word = call[1].casefold()
-            if word not in RESERVED:
-                yield (
-                    "instruction",
-                    declared.get(word, call[1]),
-                    dict(line=bisect_right(breaks, call.start()) + 1),
-                )
-        for var in SYSTEM.finditer(body):
-            if var[0].casefold() not in declared:
-                yield "variable", var[0], dict(line=bisect_right(breaks, var.start()) + 1)
+        elif kind == "ST":
+            body = clean(part, True)
+            breaks = [m.start() for m in re.finditer("\n", body)]
+            for call in CALL.finditer(body):
+                word = call[1].casefold()
+                if word not in RESERVED:
+                    yield (
+                        "instruction",
+                        declared.get(word, call[1]),
+                        dict(**where, line=bisect_right(breaks, call.start()) + 1),
+                    )
+            for var in SYSTEM.finditer(body):
+                if var[0].casefold() not in declared:
+                    yield "variable", var[0], dict(**where, line=bisect_right(breaks, var.start()) + 1)
 
 
 def check_project(

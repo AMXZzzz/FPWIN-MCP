@@ -27,7 +27,7 @@ from .manual_index import MATRICES, default_index
 from .pmx import AXIS, CHANNELS, PULSE_FIELDS, TABLE, TABLES, group_name, require_pmx
 from .pmx_usage import SCOPE, runtime_writes
 from .pro7 import Jobs
-from .project import LADDERS, check, network_title, networks
+from .project import LADDERS, VERSION, body_span, check, network_title, network_type, networks, st_code
 from .workspace import describe, diff, diff_slice, eol, sha
 
 
@@ -38,12 +38,14 @@ def create_server(ws, manual_index=None):
         "fpwin",
         log_level="WARNING",
         instructions=(
-            "FPWIN Pro 7.7.4.0 离线 .pro/.sul/.asc/.zip。每条连接独立。只读模式只能查阅。可写时按 open_project、读取、修改、preview_changes、"
+            "FPWIN Pro 7.7.4 / 7.7.5 离线 .pro/.sul/.asc/.zip。每条连接独立。只读模式只能查阅。可写时按 open_project、读取、修改、preview_changes、"
             "save_project 的顺序调用。只另存副本。直接读 .fpx 用 get_gr7_program、get_gr7_network。set_gr7_* 仅暂存原生工程。"
             "用户库用 open_project 打开独立 .sul 或 create_sul_library 新建。get_sul_object 读取定义，edit_sul_object 修改。工程中缓存的库对象只读。"
             "安装用户库前先调用 check_sul_install。action=skip 时跳过安装，不打开安装窗口。只有 should_install=true 才进入安装步骤。"
             "保存 .pro 沿用旧编译缓存。明确要求编译时使用 compile_project，显式转换 .fpx 到 .pro 时用 import_gr7_project。"
             "两种操作会启动本机 Pro7，需要核对执行确认框。用 get_pro7_status 查询任务，成功后用 open_project 打开输出的 .pro，再读 LD_GR。"
+            "混合梯形图用 list_ladder_networks 和 get_ladder_network 查类型与 st_code，set_st_network 只写 ST 正文。"
+            "7.7.5 降版先 inspect_pro7_downgrade，核对转换及阻断项，再用 save_pro7_downgrade 另存 7.7.4。"
             "先区分电脑连接参数和 PLC 系统寄存器。FP-XH 串口优先用 get_plc_serial_ports。机型迁移只能使用兼容的目标模板。"
             "PMX 是工程里的定位初值。修改前用 get_pmx_runtime_writes 检查 F385 运行时写入。"
             "先用 get_manual_status 查看本机帮助。兼容性表仅供静态核对，不能代替编译。"
@@ -82,7 +84,7 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def get_sul_status() -> dict[str, object]:
-        """自检独立 SUL 编解码器的格式 99 和 101。仅限未保护的 Pro7 7.7.4.0 用户库，无需安装 Pro7。"""
+        """自检独立 SUL 编解码器的格式 99 和 101。仅限未保护的 Pro7 7.7.4 / 7.7.5 用户库。"""
         return sul_codec.status()
 
     @tool(read)
@@ -113,10 +115,10 @@ def create_server(ws, manual_index=None):
 
     @tool(edit)
     def create_sul_library(
-        objects: list[str] | None = None, format_code: StrictInt = 101
+        objects: list[str] | None = None, format_code: StrictInt = 101, version: str = VERSION
     ) -> dict[str, object]:
-        """暂存新的未保护 .sul，可空库。每个字符串是一个无 GUID 的 TYPE、FUNCTION、FUNCTION_BLOCK 或 scConfiguration 定义。格式号 101 或 99。需预览后另存。"""
-        return ws.create_sul(objects, format_code)
+        """暂存新的未保护 .sul，可空库。每个字符串是一个无 GUID 的 TYPE、FUNCTION、FUNCTION_BLOCK 或 scConfiguration 定义。格式 101 或 99，默认版本 7.7.4.0，内嵌 ST 需指定 7.7.5.0。需预览后另存。"""
+        return ws.create_sul(objects, format_code, version)
 
     @tool(edit)
     def edit_sul_object(
@@ -348,39 +350,101 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def search_code(query: str, name: str = "", offset: int = 0, limit: int = 60) -> dict[str, object]:
-        """跨程序和库按字面量查找，不区分大小写。返回行号和 LD 网络号。"""
+        """跨程序和库按字面量查找。line 是本体行号，内嵌 ST 还返回 network、network_type 和网内 st_line。"""
         check(query.strip(), "关键词不能为空")
         found = []
+        needle = query.casefold()
         keys = [ws.source(name)[0]["id"]] if name else ws.current.sources
         for k in keys:
             item, src = ws.source(f"#{k}")
-            number = 0
-            for line_no, line in enumerate(src.splitlines(), 1):
-                if item["language"] in LADDERS and line.strip() == "NET_WORK":
-                    number += 1
-                if query.casefold() in line.casefold():
-                    found.append(
-                        dict(name=item["name"], line=line_no, network=number or None, text=line[:1000])
+            blocks = iter(networks(src)) if item["language"] in LADDERS else iter(())
+            current = next(blocks, None)
+            location = {}
+            i = pos = 0
+            start = end = -1
+            for line_no, line in enumerate(src.splitlines(keepends=True), 1):
+                if current and current.start() == pos:
+                    i += 1
+                    kind = network_type(current[0])
+                    location = dict(network=i, network_type=kind)
+                    if kind == "ST":
+                        a, b = body_span(current[0])
+                        start, end = pos + a, pos + b
+                        first_line = line_no + current[0].count("\n", 0, a)
+                if needle in line.casefold():
+                    hit = dict(
+                        name=item["name"], line=line_no, network=None, text=line.rstrip("\r\n")[:1000]
                     )
+                    if start <= pos < end:
+                        hit["st_line"] = line_no - first_line + 1
+                    found.append(hit | location)
+                pos += len(line)
+                if current and pos >= current.end():
+                    current = next(blocks, None)
+                    location = {}
         return page(found, offset, limit)
 
     @tool(read)
     def list_ladder_networks(name: str) -> dict[str, object]:
-        """列出指定 LD、LD_GR 或原生 GR7 PB 的网络。原生 PB 也可用 #序号。"""
+        """列出指定 LD、FBD、LD_GR 或原生 GR7 PB 的网络。原生 PB 也可用 #序号。"""
         if ws.opened.format == "fpx":
             p = ws.fpx()
             return dict(items=[x.meta(n) for n, x in enumerate(p.networks[p.index(name)], 1)])
         item, src = ws.source(name)
-        check(item["language"] in LADDERS, "请选择 LD 或 LD_GR 程序")
+        check(item["language"] in LADDERS, "请选择 LD、FBD 或 LD_GR 程序")
         return {
-            "items": [dict(number=i, title=network_title(m[0])) for i, m in enumerate(networks(src), 1)]
+            "items": [
+                dict(number=i, title=network_title(m[0]), network_type=network_type(m[0]))
+                for i, m in enumerate(networks(src), 1)
+            ]
         }
 
     @tool(read)
     def get_ladder_network(name: str, number: int) -> dict[str, object]:
-        """按从 1 开始的网络序号返回完整 NET_WORK 文本、连线和单网络 sha256。"""
-        _, _, m = ws.network(name, number)
-        return dict(number=number, title=network_title(m[0]), code=m[0], sha256=sha(m[0]))
+        """按从 1 开始的网络序号返回完整 NET_WORK、network_type、单网络 sha256 和内嵌 ST 的 st_code。"""
+        item, _, m = ws.network(name, number)
+        kind = network_type(m[0])
+        return dict(
+            number=number,
+            title=network_title(m[0]),
+            code=m[0],
+            sha256=sha(m[0]),
+            network_type=kind,
+            editable=item["editable"] and not ws.read_only,
+            st_code=st_code(m[0]) if kind == "ST" else None,
+        )
+
+    @tool(edit)
+    def save_pro7_downgrade(name: str, plan_sha256: str) -> dict[str, object]:
+        """按 inspect_pro7_downgrade 的计划摘要另存 7.7.4.0 .pro 和配套库。原工程保持打开，需在目标 IDE 编译全部。"""
+        return ws.save_downgrade(name, plan_sha256)
+
+    @tool(read)
+    def inspect_pro7_downgrade(offset: int = 0, limit: int = 12000) -> dict[str, object]:
+        """只读预检 7.7.5.0 .pro 降为 7.7.4.0。检查 blockers、conversions 和可分页的正文 diff，确认后使用 plan_sha256。"""
+        report, candidate, _ = ws.downgrade_plan()
+        text = ""
+        if candidate:
+            text = "".join(
+                diff(ws.current.sources[c["id"]], candidate.sources[c["id"]], c["object"])
+                for c in report["conversions"]
+                if c["file"] == "project"
+            )
+        return report | diff_slice(text, offset, limit)
+
+    @tool(edit)
+    def set_st_network(
+        name: str, number: StrictInt, code: str, expected_sha256: str
+    ) -> dict[str, object]:
+        """仅替换 Pro7 7.7.5 内嵌 ST 正文，保留网络头、标签及相邻梯形图。使用 get_ladder_network 的 sha256，code 不含网络外壳。"""
+        return ws.set_st_network(name, number, code, expected_sha256)
+
+    @tool(edit)
+    def insert_st_network(
+        name: str, after_network: StrictInt, code: str, expected_sha256: str, title: str = ""
+    ) -> dict[str, object]:
+        """在 7.7.5 LD/FBD 指定网络后插入 ST，0 表示最前。使用 get_pou_code 的完整本体 sha256。只暂存。"""
+        return ws.insert_st_network(name, after_network, code, expected_sha256, title)
 
     @tool(read)
     def compare_project(other_path: str, kind: str = "", shared_only: bool = False) -> dict[str, object]:
@@ -394,7 +458,7 @@ def create_server(ws, manual_index=None):
 
     @tool(edit)
     def set_ladder_network(name: str, number: int, code: str, expected_sha256: str) -> dict[str, object]:
-        """替换可编辑 LD 已有的单一网络。传入完整 NET_WORK 和 get_ladder_network 返回的网络摘要。"""
+        """替换可编辑 LD 或 FBD 的单一网络。传入完整 NET_WORK 和 get_ladder_network 返回的网络摘要。内嵌 ST 优先用 set_st_network。"""
         return ws.set_network(name, number, code, expected_sha256)
 
     @tool(edit)

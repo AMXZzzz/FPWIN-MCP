@@ -1,4 +1,4 @@
-"""Pro7 7.7.4.0 local batch operations. No arbitrary command or program path from a client."""
+"""Pro7 local batch operations. No arbitrary command or program path from a client."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from .compile_report import BODY, summarize
 from .configuration import changed_keys, only_type_time_changed
 from .gr7_ladder import program, scan
 from .manual_index import installations
-from .project import LADDERS, VERSION, Project, check, digest, networks
+from .project import LADDERS, VERSION, VERSIONS, Project, check, digest, network_type, networks
 from .workspace import Workspace, read_file
 
 LOCK = Lock()
@@ -37,7 +37,7 @@ TEMPLATES = {
 
 
 def locate():
-    check(os.name == "nt", "需要安装 Windows 版 Control FPWIN Pro 7.7.4.0")
+    check(os.name == "nt", "需要安装 Windows 版 Control FPWIN Pro 7.7.4 / 7.7.5")
     import pywintypes
     import win32api
     from win32com.shell import shell, shellcon
@@ -59,8 +59,8 @@ def locate():
             continue
         hi, lo = info["FileVersionMS"], info["FileVersionLS"]
         version = f"{hi >> 16}.{hi & 65535}.{lo >> 16}.{lo & 65535}"
-        check(version == VERSION, f"实测版本为 {VERSION}，本机 Pro7 为 {version}")
-        return path.resolve()
+        check(version in VERSIONS, f"支持 {', '.join(VERSIONS)}，本机 Pro7 为 {version}")
+        return path.resolve(), version
     raise ValueError("未在松下安装目录找到 FPWIN Pro7")
 
 
@@ -124,7 +124,10 @@ def lines(data):
     return [s.strip() for s in data.decode("utf-16").splitlines() if s.strip()]
 
 
-LOCATION = re.compile(r"[(（]\s*(网格|网络|行|network|line)\s*(\d{1,7})\s*[)）]", re.I)
+LOCATION = re.compile(
+    r"[(（]\s*(网格|网络|行|network|line)\s*(\d{1,7})(?:\s*[,，]\s*(?:行|line)\s*(\d{1,7}))?\s*[)）]",
+    re.I,
+)
 
 
 def diagnostics(data, project):
@@ -150,6 +153,8 @@ def diagnostics(data, project):
             if loc := LOCATION.search(line):
                 field = "line" if loc[1].casefold() in ("line", "行") else "network"
                 row[field] = int(loc[2])
+                if field == "network" and loc[3]:
+                    row["line"] = int(loc[3])
             if op := re.search(r"\((F\d+_\w+)(?:\s|\))", line):
                 row["reported_instruction"] = op[1]
             key = sources.get((where or "").casefold())
@@ -158,6 +163,10 @@ def diagnostics(data, project):
                 if key not in nets:
                     nets[key] = networks(project.sources[key])
                 if n <= len(nets[key]):
+                    row["network_type"] = network_type(nets[key][n - 1][0])
+                    if row["network_type"] == "ST":
+                        result.append(row)
+                        continue
                     if (key, n) not in instructions:
                         instructions[key, n] = sorted(
                             {r["instruction"] for r in scan(nets[key][n - 1][0]) if r.get("instruction")}
@@ -193,7 +202,7 @@ def check_contents(before, after):
     return dict(same_configuration=x.sha256 == y.sha256, type_block_time_only=time_only)
 
 
-def finish(operation, folder, script, source):
+def finish(operation, folder, script, source, ide_version=VERSION):
     log = artifact(folder, "run.log")
     history = lines(log)
     plan = script.decode("ascii").splitlines()[1:]
@@ -201,10 +210,12 @@ def finish(operation, folder, script, source):
     common = dict(
         operation=operation,
         source_sha256=source.sha256,
-        pro7_version=VERSION,
+        pro7_version=ide_version,
         batch_sha256=digest(script),
         batch_log_sha256=digest(log),
     )
+    if operation == "compile":
+        common.update(source_version=source.version, same_ide_version=source.version == ide_version)
     if operation == "import_gr7":
         check(history == plan, "导入记录与任务不符")
         check(
@@ -267,6 +278,9 @@ def finish(operation, folder, script, source):
         check("RebuildProject" in f.read(512).decode("utf-16", errors="ignore"), "未验证完整重建标记")
     compiled = Project(artifact(folder, "test.pro", 128 * 1024 * 1024))
     same = check_contents(source, compiled)
+    result["steps_source"] = "compiler_log" if result["steps"] is not None else None
+    if result["steps"] is None and compiled.cached_steps() is not None:
+        result.update(steps=compiled.cached_steps(), steps_source="rebuilt_rom_download")
     return compiled, result | same | dict(state="compiled", passed=True, requires_full_compile=False)
 
 
@@ -323,7 +337,7 @@ def launch(job, exe, folder, base, script):
 def execute(snapshot, operation, job, exe, folder, base, script):
     """Called only with the private copy and the fixed script selected above."""
     launch(job, exe, folder, base, script)
-    project, result = finish(operation, folder, script, snapshot.opened)
+    project, result = finish(operation, folder, script, snapshot.opened, job["pro7_version"])
     snapshot._unchanged()
     if project is None:
         return result
@@ -334,7 +348,14 @@ def execute(snapshot, operation, job, exe, folder, base, script):
     saved = snapshot._publish(
         "Pro7_" + job["job_id"],
         project,
-        result | dict(job_id=job["job_id"], libraries=snapshot.libs, changed=[], sha256=project.sha256),
+        result
+        | dict(
+            job_id=job["job_id"],
+            libraries=snapshot.libs,
+            changed=[],
+            sha256=project.sha256,
+            output_version=project.version,
+        ),
     )
     return saved if messages is None else saved | dict(diagnostics=messages)
 
@@ -349,12 +370,13 @@ class Jobs:
     def status(self, job_id="", wait_seconds=0, diagnostic_offset=0):
         if not job_id:
             try:
-                exe = locate()
+                exe, version = locate()
                 available = idle()
                 return dict(
                     installed=True,
                     exe=str(exe),
-                    version=VERSION,
+                    version=version,
+                    supported_versions=list(VERSIONS),
                     idle=available,
                     enabled=available and not self.ws.read_only,
                     notice=NOTICE,
@@ -390,7 +412,12 @@ class Jobs:
         )
         check(expected_sha256 == current.sha256, "工程摘要已变化，请重新 open_project")
         ws._unchanged()
-        exe = locate()
+        exe, version = locate()
+        if operation == "compile":
+            check(
+                VERSIONS.index(current.version) <= VERSIONS.index(version),
+                f"工程 {current.version} 高于本机 Pro7 {version}，请先生成兼容副本",
+            )
         check(LOCK.acquire(blocking=False), "已有 Pro7 任务在运行")
         try:
             check(idle(), "检测到正在运行的 Pro7，请先保存并关闭该会话")
@@ -417,6 +444,7 @@ class Jobs:
                 info = dict(
                     job_id=key,
                     operation=operation,
+                    pro7_version=version,
                     source_sha256=expected_sha256,
                     batch_path=base + r"\test.scb",
                 )

@@ -2,24 +2,27 @@
   <img src="docs/assets/readme-mark.svg" width="64" height="64" alt="">
 </p>
 
-<h1 align="center">松下 PLC 工程工具集 · FPWIN-MCP</h1>
+<h1 align="center">FPWIN-MCP · 让 AI 助手读写松下 PLC 工程</h1>
 
-<p align="center">让 Codex 等 AI 助手在本机读写 FPWIN Pro 7 和 GR7 工程、维护用户库、调用 Pro7 离线编译。</p>
+<p align="center">面向 Codex 等 AI 客户端的本地 MCP 服务，支持 FPWIN Pro 7 与 GR7 工程、用户库和离线编译。</p>
 
 <p align="center">
-  <img src="docs/assets/readme-checks.svg" alt="v0.11.1 本地测试通过 157 项">
+  <img src="docs/assets/readme-checks.svg" alt="v0.12.0 本地测试通过 174 项">
   <img src="docs/assets/readme-runtime.svg" alt="Python 3.11+ · MCP stdio">
 </p>
 
 <p align="center">
-  <a href="#快速安装"><strong>下载与安装</strong></a> ·
+  <a href="https://amxzzzz.github.io/FPWIN-MCP/">项目官网</a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip"><strong>下载 Windows 离线包</strong></a> ·
+  <a href="#快速安装">安装指南</a> ·
   <a href="#连接客户端">接入 AI</a> ·
   <a href="#对话示例">对话示例</a> ·
   <a href="docs/status.md">功能支持表</a> ·
   <a href="#工具索引">工具索引</a> ·
-  <a href="#典型工作流">使用指南</a> ·
   <a href="README.en.md">English</a>
 </p>
+
+[**v0.12.0**](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.0)　支持在 Pro7 7.7.5 的梯形图和功能块图中读取、修改和插入 ST 网络，也可预检并另存 7.7.4 兼容副本。[查看转换范围和原厂编译结果](docs/pro7-775.md)
 
 ## 对话示例
 
@@ -38,13 +41,17 @@ FPWIN-MCP 通过 Model Context Protocol（MCP）向 AI 提供本地工具。[接
 | 手册检索 | 查本机 Pro7 帮助，核对 FP-XH C60T 是否支持 F385，列出参数说明和原文出处。 |
 | 编辑函数 | 把 `标准库.sul` 中 `F_Add` 的 `iValue + 1` 改成 `iValue + 2`。先展示差异，确认后另存副本并回读。 |
 | 安装预检 | 检查 `设备.pro` 是否已登记 `标准库` 和路径 `.\lib\标准库.sul`。同名同路径就跳过，冲突时列出已有登记。 |
+| 内嵌 ST | 找到 `Program_1` 的 ST 网络。把第 2 网的 DT100 赋值改成 2345，保留相邻梯形图。显示差异，确认后另存副本。 |
+| 兼容副本 | 预检当前 7.7.5 工程，列出需要转换的网络和阻断原因。确认后另存 7.7.4 兼容副本，保留原件。 |
 | 离线编译 | 用本机 Pro7 编译 `设备_复核.pro` 的临时副本。列出错误和警告，尽量标明程序名、ST 行号或 LD 网络号。 |
 
-**只读模式**提供 47 个工具，适合评审和查询。**副本模式**提供 71 个工具，可暂存修改、另存新文件和发起离线编译。服务不连接 PLC。AI 客户端会收到工具返回的代码和路径，使用云端模型前请核对工程资料的共享要求。
+**只读模式**提供 48 个工具，适合评审和查询。**副本模式**提供 75 个工具，可暂存修改、另存新文件和发起离线编译。服务不连接 PLC。AI 客户端会收到工具返回的代码和路径，使用云端模型前请核对工程资料的共享要求。
 
 ## 能力范围
 
-**v0.11.0 新增 Pro7 用户库独立编解码**　AI 可以直接读取、创建和修改未保护的 Unicode `.sul`（格式 99、101），也可以与多台整机的 `.pro` 缓存对比。文件操作无需安装 Pro7、`sc_base.dll` 或 .NET 编译器。将库安装到工程、编译调用方仍需 Pro7。见[用户库读写](#新建和编辑-pro7-用户库)和[验收记录](docs/sul.md#用-pro7-复核)。
+**Pro7 混合网络**　AI 可按网络号和网内行号追踪调用、定位编译错误。普通保存保留输入版本。另存旧版副本时先检查网络、指令、字符串和配套库，遇到无法确认的混合逻辑会停止。生成的副本仍需在 Pro7 7.7.4 中编译全部。
+
+**Pro7 用户库独立编解码**　AI 可以直接读取、创建和修改未保护的 Unicode `.sul`（格式 99、101），也可以与多台整机的 `.pro` 缓存对比。文件操作无需安装 Pro7、`sc_base.dll` 或 .NET 编译器。将库安装到工程、编译调用方仍需 Pro7。见[用户库读写](#新建和编辑-pro7-用户库)和[验收记录](docs/sul.md#用-pro7-复核)。
 
 **本机知识库与机型核对**　从电脑上已安装的 Pro7 帮助和 GR7 操作指南建立索引。可检索参数、代码示例和 GR7 手册页，按子型号核对指令、系统变量与地址变动。见[本机建库与检索](docs/offline-manual.md)和[功能支持表](docs/status.md)。
 
@@ -54,22 +61,22 @@ FPWIN-MCP 通过 Model Context Protocol（MCP）向 AI 提供本地工具。[接
 
 **GR7 原生读写**　读取 `.fpx` 的 PB、指令、条件关系和三套 I/O 注释。可重建嵌套并联和多线圈网络，替换已核验的操作数，另存原生副本。匹配的私有档案支持在没有松下 DLL 的工作站上处理已收录记录。新工程通常需先在参考机准备。见[原生读写](docs/gr7-native.md)和[无 DLL 工作站示例](docs/gr7-portable.md)。
 
-**Pro7 离线编译**　副本模式下可调用 Windows 上的 Control FPWIN Pro 7.7.4.0。每个导入或编译任务均需人工核对并确认 Pro7 的批处理提示。支持读取错误、警告、行号和网络号，完整重建且回读通过才输出编译副本。见[导入和编译实操](docs/pro7-automation.md)。
+**Pro7 离线编译**　副本模式下可调用 Windows 上的 Control FPWIN Pro 7.7.4 或 7.7.5。每个导入或编译任务均需人工核对并确认 Pro7 的批处理提示。支持读取错误、警告、行号和网络号，完整重建且回读通过才输出编译副本。见[导入和编译实操](docs/pro7-automation.md)。
 
 | 输入 | 可读取与比较 | 可写入新副本 |
 | --- | --- | --- |
-| `.pro` 原生工程 | PLC 型号、系统配置、电脑连接参数、任务、对象、声明、库引用、ST 和 LD | 已有 ST 本体、单个 LD 网络。两种已验证的 FP-XH 布局额外支持部分通讯、系统和 PMX 定位字段、任务内重排、模板迁移 |
-| `.asc` 导出文件 | 支持的 PRG、FB、FUN、DUT、GVL 及其声明和代码 | ST 本体、单个 LD 网络、已有 GVL 变量的固定地址 |
+| `.pro` 原生工程 | PLC 型号、系统配置、电脑连接参数、任务、对象、声明、库引用、ST、LD 和 FBD | 修改 ST 本体和单个图形网络，编辑或插入内嵌 ST，预检并另存 7.7.4 兼容副本。两种已验证的 FP-XH 布局额外支持部分通讯、系统和 PMX 定位字段、任务内重排、模板迁移 |
+| `.asc` 导出文件 | 支持的 PRG、FB、FUN、DUT、GVL 及其声明和代码 | ST 本体、LD/FBD 网络、内嵌 ST、已有 GVL 变量的固定地址 |
 | `.zip` 导入包 | 逐个读取包内 ASC，保留其余成员 | 与 ASC 相同，按原成员路径重新封装 |
 | GR7 `.fpx` | 文件头和摘要。外层编解码可用时，查程序步、指令、网格、地址引用与注释 | 限定的串并联编辑、网络复制和操作数修改后另存 `.fpx`。也可原样复制或单独导入 Pro7。转换后的 `LD_GR` 只读 |
-| 独立 `.sul` 用户库 | FB、FUN、结构体 DUT、GVL、字段、注释和本体 | 新建空库或带对象的库，增删替换对象，编辑 ST 或 LD。GVL 可替换 |
-| `.pro` 引用的 `lib/*.sul` | 读取缓存中的库对象，核对配套文件摘要 | 另存工程时原样复制库文件。库缓存只读，单独编辑库需打开对应的 `.sul` |
+| 独立 `.sul` 用户库 | FB、FUN、结构体 DUT、GVL、字段、注释和本体 | 新建空库或带对象的库，增删替换对象，编辑 ST、LD 或 FBD。GVL 可替换 |
+| `.pro` 引用的 `lib/*.sul` | 读取缓存中的库对象，核对配套文件摘要 | 通常原样复制库文件，降版时单独列出需转换的库。库缓存只读，单独编辑库需打开对应的 `.sul` |
 
 **写入范围**　所有修改先暂存，确认差异后另存到新目录。只有显式调用导入和编译工具才启动本机 Pro7。`.pro` 副本沿用原有编译缓存，需单独执行“编译全部”。当前不支持在 `.pro` 中增删对象或重建声明，也不提供 PLC 在线读写、下载、强制 I/O 或运动控制。
 
 ## 快速安装
 
-从 [GitHub Releases](https://github.com/AMXZzzz/FPWIN-MCP/releases) 选择版本，可下载的文件以发布页为准。也可用 Git 获取[仓库源码](https://github.com/AMXZzzz/FPWIN-MCP)。需要独立读写 `.sul` 时，请确认安装版本为 **v0.11.0 或以上**。
+Windows x64 工作站可直接下载下表中的离线包，使用 [SHA256SUMS](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/SHA256SUMS) 核对后解压。需要从源码安装时，也可以用 Git 获取仓库。
 
 ```powershell
 git clone https://github.com/AMXZzzz/FPWIN-MCP.git
@@ -80,9 +87,9 @@ Set-Location FPWIN-MCP
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| `FPWIN-MCP-0.11.1-win-amd64-cpython312-offline.zip` | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| `FPWIN-MCP-0.11.1-source.zip` 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| `fpwin_mcp-0.11.1-py3-none-any.whl` | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| [`FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip) | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| [`FPWIN-MCP-0.12.0-source.zip`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-source.zip) 或 Git 检出目录 | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| [`fpwin_mcp-0.12.0-py3-none-any.whl`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/fpwin_mcp-0.12.0-py3-none-any.whl) | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 首次接入建议先选择只读模式。以下示例中的 `D:\PLC\标准化` 应替换为本机已有的工程目录。未指定 `--root` 时，安装程序会在项目下创建空的 `projects/`。
 
@@ -98,7 +105,7 @@ py -3.12 .\install.py --root "D:\PLC\标准化" --root "D:\PLC\发布包" --outp
 
 如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
 
-安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **47** 个，副本模式为 **71** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。只读模式为 **48** 个，副本模式为 **75** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
 
 ### 各自在本机建立索引
 
@@ -144,6 +151,17 @@ $python = ".\.venv\Scripts\python.exe"
 升级前结束当前 MCP 会话并保留需要的副本。将新版本解压到独立目录，按原来的根目录及模式重新运行安装程序，更新客户端条目。若需回退，重新指向上一版虚拟环境。移除时先从客户端移除 `fpwin` 条目，确认 `projects/`、`work/` 和自定义输出目录中没有待保留的工程，再清理本地安装目录。
 
 ## 典型工作流
+
+### 修改内嵌 ST 与生成兼容副本
+
+| 目标 | 让 AI 调用的工具 | 关键检查 |
+| --- | --- | --- |
+| 读取或修改一个 ST 网络 | `list_ladder_networks` → `get_ladder_network` → `set_st_network` | 选择 `network_type=ST`，提交完整的 `st_code` 和该网络的摘要 |
+| 在现有网络后插入 ST | `get_pou_code` → `insert_st_network` | 使用最新的本体摘要。`after_network=0` 表示插入到首网前 |
+| 保存同版本副本 | `preview_changes` → `save_project` → `verify_saved_project` | 复核相邻网络、任务和库引用 |
+| 生成 7.7.4 副本 | `inspect_pro7_downgrade` → `save_pro7_downgrade` | 对已保存的 7.7.5.0 `.pro` 先读差异和阻断项。仅在 `can_save=true` 时使用 `plan_sha256` 另存 |
+
+空图形网与 ST 可合并为独立 ST。包含实际梯形图逻辑时，目前只转换简单赋值。测试中一份混合程序从 47 步增加到 52 步，交付前请在目标版本复编并检查剩余容量。[完整示例与限制](docs/pro7-775.md)
 
 ### 新建和编辑 Pro7 用户库
 
@@ -245,6 +263,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 7 | `verify_saved_project` | `{"path":"<步骤 6 的 path>"}` |
 
 - `old` 必须在目标范围内唯一。完整替换 ST 时先按 `next_line` 读完全部代码，避免将分页片段作为完整本体传回。
+- 修改内嵌 ST 时，先用 `get_ladder_network` 读 `st_code` 和网络摘要，再用 `set_st_network` 传完整正文。插入时用 `get_pou_code` 返回的本体摘要调用 `insert_st_network`。
 - 修改 LD 时先调用 `list_ladder_networks`、`get_ladder_network`。替换文字时传入 `number` 及该网络的摘要。完整替换网络时应保留 `NET_WORK` 到 `END_NET_WORK` 的全部内容。
 - 修改 ASC 或 ZIP 中的固定地址时，先用 `get_variables` 获得旧值。`set_variable_address` 接受 `name`、`variable`、`expected_address` 和 `new_address`。新地址使用 IEC 格式，由工程师根据点表或分配表确定。服务会拒绝已识别的地址重叠。
 - 预览显示 `truncated=true` 时按 `next_offset` 继续读取。每次修改后需重新预览。配置编辑使用 `config_sha256`，模板迁移使用 `migration_sha256`。`discard_changes` 撤销当前连接的全部草稿。未保存时拒绝切换或关闭工程，进程退出会丢失草稿。
@@ -305,6 +324,9 @@ $python = ".\.venv\Scripts\python.exe"
 | 定位读取 | `get_pmx_configuration`、`get_pmx_table`、`get_pmx_runtime_writes` | 通道、轴参数、定位表与 F385 写入位置 |
 | 定位编辑¹ | `set_pmx_axis`、`set_pmx_table` | 暂存已启用单轴的部分参数，列出可能被程序覆盖的字段 |
 | 配置编辑¹ | `set_plc_serial_port`、`set_communication_parameters`、`set_system_registers`、`set_task_order`、`stage_plc_migration` | PLC 串口、电脑连接、系统字段、任务顺序、按目标模板迁移程序 |
+| 混合网络¹ | `set_st_network`、`insert_st_network` | 修改或插入 7.7.5 的内嵌 ST 正文 |
+| 降版预检 | `inspect_pro7_downgrade` | 预览网络转换、阻断原因与正文差异 |
+| 兼容副本¹ | `save_pro7_downgrade` | 核对计划摘要后另存 7.7.4.0 工程与配套库 |
 | 编辑¹ | `set_pou_code`、`set_ladder_network`、`replace_pou_text`、`set_variable_address` | 暂存正文、网络、唯一文字替换或固定地址变更 |
 | 副本¹ | `discard_changes`、`save_project`、`create_review_copy` | 放弃草稿、另存修改或创建原样复核副本 |
 
@@ -312,13 +334,15 @@ $python = ".\.venv\Scripts\python.exe"
 
 ## 验证与限制
 
-v0.11.0 在 Windows x64、Python 3.12 环境中通过了 **157 项本地测试**。8 份不同的用户库重新编码后与原件逐字节一致。禁用松下组件调用和子进程后，格式 99 和 101 均完成新建、修改、保存与回读。另用 Pro7 7.7.4.0 将两份库装入同一临时工程，调用两个库函数并编译全部，结果为 **0 错误、0 警告**。详见[用户库验收记录](docs/sul.md#用-pro7-复核)。
+v0.12.0 在 Windows x64、Python 3.12 环境中通过 **174 项本地测试**。独立混合网络样本通过 Pro7 7.7.5.0 的离线全编译。兼容副本已通过旧解析器复读，仍需在 7.7.4 IDE 上编译全部。
 
-- **格式**　当前针对 `7.7.4.0` 的已验证记录布局和 ASC 子集。ASC 支持 UTF-8、带 BOM 的 UTF-16LE/BE。ZIP 支持未加密的 Store 或 Deflate，最多 256 个成员，单个成员不超过 16 MiB，解压合计不超过 64 MiB。单个输入文件上限为 128 MiB。服务不会将输入 ZIP 解压到工程目录。
+此前的用户库验收中，8 份不同的用户库重新编码后与原件逐字节一致。禁用松下组件调用和子进程后，格式 99 和 101 均完成新建、修改、保存与回读。另用 Pro7 7.7.4.0 将两份库装入同一临时工程，调用两个库函数并编译全部，结果为 **0 错误、0 警告**。详见[用户库验收记录](docs/sul.md#用-pro7-复核)。
+
+- **格式**　支持 `7.7.4.0`、`7.7.4.1` 和 `7.7.5.0` 的已识别记录布局和 ASC 子集。7.7.4.1 仅经合成文件回归。ASC 支持 UTF-8、带 BOM 的 UTF-16LE/BE。ZIP 支持未加密的 Store 或 Deflate，最多 256 个成员，单个成员不超过 16 MiB，解压合计不超过 64 MiB。单个输入文件上限为 128 MiB。服务不会将输入 ZIP 解压到工程目录。
 - **静态检查**　`invalid_address`、`address_overlap`、`odd_double_word`、`unknown_word_span` 分别提示地址未识别、占用重叠、双字起始地址为奇数和字长无法判定。还检查外部变量、FB 实例、可识别的 LD 引脚和调用目标。未知类型、对齐、别名、设备地址范围及运行时行为仍需人工复核。
 - **调用图**　从全部 PRG 出发，解析识别到的 ST 直接调用和 LD 块。`unreachable_fb` 仅表示未从这些入口识别到可达路径。ASC 缺少原生任务信息，库引用和动态行为也可能导致漏报。
 - **保护原件**　仅开放指定根目录和输出目录。`.pro` 只接受本地相对引用 `lib/*.sul`。配套库缺失时仍可查阅缓存，但会拒绝保存。把工程内的注释和文本视为待审数据。客户端可接收代码与路径，接入前应确认使用范围。
-- **正文容量**　`.pro` 的 ST 和 LD 修改先用 zlib 压缩。若放不下且未压缩记录不超过 64 KiB，再尝试 Zopfli。两种方法都保留原记录位置和容量，仍超限时拒绝修改。独立 `.sul` 的正文上限为 16 MiB，不支持系统库、受保护库或非 Unicode 格式。
+- **正文容量**　`.pro` 的 ST 和 LD 修改先用 zlib 压缩。若放不下且未压缩记录不超过 64 KiB，再尝试 Zopfli。若仍超限，7.7.5 可在正文索引、物理链和预留容量均通过检查时复用文件内的预留区，其他情况拒绝修改。独立 `.sul` 的正文上限为 16 MiB，不支持系统库、受保护库或非 Unicode 格式。
 - **验收**　合成测试覆盖协议、只读隔离、GR 梯形图、失效摘要、编译记录和清单复核。真实 IDE 另行验证。`compiled_by_mcp` 表示已执行编译，成功与否看 `state` 和 `passed`。
 
 ### 常见问题
@@ -326,7 +350,7 @@ v0.11.0 在 Windows x64、Python 3.12 环境中通过了 **157 项本地测试**
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 `fpwin_mcp` 或客户端启动后退出 | 重新运行安装程序，检查配置中是否指向项目自己的 `.venv`，再运行 `--doctor` |
-| 工具只有 47 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
+| 工具只有 48 个 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
 | 无法打开或版本不符 | 检查是否为受支持的工程、导出文件或导入包。`list_projects` 会显示扩展名匹配的候选 ZIP |
 | 压缩后超出原记录 | 保留预览差异，改用 ASC 导入或在 Pro7 内编辑。不要手动扩展二进制记录 |
 | 工程、库或差异摘要已变化 | 先保留差异，再重新打开最新文件，按最新内容重新应用并预览 |
@@ -353,6 +377,7 @@ fpwin_mcp/
 ├── fpx_profile.py    # 私有工程档案和本机参数接口
 ├── fpx_codec.py      # 可选的本机松下文件组件桥接器
 ├── gr7_ladder.py     # 转换后的 LD_GR 梯形图、元件与注释
+├── downgrade.py      # 7.7.5 内嵌 ST 转换及 7.7.4 兼容副本预检
 ├── pro7.py           # 本机导入、编译、诊断与输出复核
 ├── sul.py            # Pro7 用户库目录、对象定义和 GUID
 ├── sul_install.py    # 用户库安装前检查与本地构建脚本入口

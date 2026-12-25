@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>FPWIN-MCP · Panasonic PLC tools for AI assistants</title>
-  <meta name="description" content="Connect Codex and other MCP clients to local Panasonic FPWIN Pro 7 and GR7 projects. Trace ladder logic, edit .sul libraries, search manuals and build copies with Pro7.">
+  <meta name="description" content="Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.">
   <meta name="theme-color" content="#0b1019">
   <link rel="canonical" href="https://amxzzzz.github.io/FPWIN-MCP/en/">
   <link rel="alternate" hreflang="zh-Hans" href="https://amxzzzz.github.io/FPWIN-MCP/">
@@ -14,24 +14,24 @@
   <meta property="og:site_name" content="FPWIN-MCP">
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="FPWIN-MCP · Panasonic PLC tools for AI assistants">
-  <meta property="og:description" content="Connect Codex and other MCP clients to local Panasonic FPWIN Pro 7 and GR7 projects. Trace ladder logic, edit .sul libraries, search manuals and build copies with Pro7.">
+  <meta property="og:description" content="Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.">
   <meta property="og:url" content="https://amxzzzz.github.io/FPWIN-MCP/en/">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="FPWIN-MCP · Panasonic PLC tools for AI assistants">
-  <meta name="twitter:description" content="Connect Codex and other MCP clients to local Panasonic FPWIN Pro 7 and GR7 projects. Trace ladder logic, edit .sul libraries, search manuals and build copies with Pro7.">
+  <meta name="twitter:description" content="Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.">
   <link rel="icon" href="../assets/readme-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../assets/style.css?ai=1">
+  <link rel="stylesheet" href="../assets/style.css?v=0.12.0">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "FPWIN-MCP",
-    "description": "Connect Codex and other MCP clients to local Panasonic FPWIN Pro 7 and GR7 projects. Trace ladder logic, edit .sul libraries, search manuals and build copies with Pro7.",
+    "description": "Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.",
     "url": "https://amxzzzz.github.io/FPWIN-MCP/en/",
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
     "runtimePlatform": "Python 3.11+",
-    "version": "0.11.1",
+    "version": "0.12.0",
     "inLanguage": "en",
     "keywords": [
       "Model Context Protocol",
@@ -40,6 +40,8 @@
       "Codex",
       "Panasonic PLC",
       "FPWIN Pro 7",
+      "FPWIN Pro 7.7.5",
+      "Inline ST",
       "FPWIN GR7",
       "FP-XH",
       ".sul",
@@ -57,7 +59,7 @@
       <a class="brand" href="./" aria-label="FPWIN-MCP · Project home">
         <img src="../assets/readme-mark.svg" width="32" height="32" alt="">FPWIN-MCP
       </a>
-      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.11.1" title="Release notes">v0.11.1</a>
+      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.0" title="Release notes">v0.12.0</a>
       <nav aria-label="Main navigation">
         <a href="#examples">Prompts</a>
         <a href="#features">Tools</a>
@@ -74,10 +76,10 @@
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
         <h1 id="title">Connect your <span>AI assistant</span> <br>to Panasonic PLC projects</h1>
-        <p>FPWIN-MCP is a local MCP server for Codex and other AI clients. <br>Inspect Pro7 and GR7 logic, edit user libraries and run offline Pro7 builds from chat.</p>
+        <p>Ask Codex or another MCP client to inspect local FPWIN Pro 7 and GR7 projects. <br>In v0.12.0, <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#pro7-775-inline-st-and-774-copies">edit inline ST in Pro7 7.7.5 and check compatibility with 7.7.4</a>.</p>
         <div class="actions">
           <a class="button primary" href="#start">Connect your AI assistant<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.11.1/FPWIN-MCP-0.11.1-win-amd64-cpython312-offline.zip" title="Offline kit for Windows x64, requires CPython 3.12"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download for Windows</a>
+          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip" title="Offline kit for Windows x64, requires CPython 3.12"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download for Windows</a>
         </div>
       </section>
 
@@ -89,15 +91,31 @@
         <div class="chooser prompts" data-chooser>
           <div class="options" role="tablist" aria-label="Prompts" hidden></div>
           <section id="prompt-1" data-panel>
-            <h3>First connection</h3>
+            <h3>Connect</h3>
             <p class="question" data-text>Use fpwin to check my access mode, project folders and .sul support. List the Panasonic PLC projects and user libraries you find without changing any files.</p>
             <div class="panel-foot">
               <div class="tools"><span>Read-only</span><code>get_project_status</code><code>list_projects</code><code>get_sul_status</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
             </div>
           </section>
+          <section id="prompt-inline" data-panel>
+            <h3>Inline ST</h3>
+            <p class="question" data-text>Use fpwin to open Mixed.pro and check that network 2 in Program_1 is ST. Change the DT100 assignment to 2345 and show the diff. Wait for my approval before saving and verifying a copy.</p>
+            <div class="panel-foot">
+              <div class="tools"><span class="needs-copy">Copy mode required</span><code>get_ladder_network</code><code>set_st_network</code><code>preview_changes</code></div>
+              <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
+            </div>
+          </section>
+          <section id="prompt-compat" data-panel>
+            <h3>7.7.4 check</h3>
+            <p class="question" data-text>Use fpwin to check whether Mixed.pro from Pro7 7.7.5 can be saved for 7.7.4. Show the proposed changes and any blockers, including library issues. Keep the check read-only.</p>
+            <div class="panel-foot">
+              <div class="tools"><span>Read-only</span><code>open_project</code><code>inspect_pro7_downgrade</code></div>
+              <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
+            </div>
+          </section>
           <section id="prompt-2" data-panel>
-            <h3>Ladder logic</h3>
+            <h3>Ladder</h3>
             <p class="question" data-text>Use fpwin to open Loader.pro and find the ladder networks that call FB_Infeed. List the programs, network numbers and instance names, and explain when each call runs.</p>
             <div class="panel-foot">
               <div class="tools"><span>Read-only</span><code>open_project</code><code>get_call_graph</code><code>get_ladder_network</code></div>
@@ -105,7 +123,7 @@
             </div>
           </section>
           <section id="prompt-3" data-panel>
-            <h3>GR7 program</h3>
+            <h3>GR7</h3>
             <p class="question" data-text>Use fpwin to find the program blocks and networks that write to Y0 in Machine.fpx. Explain when each parallel branch conducts and flag any unresolved conditions.</p>
             <div class="panel-foot">
               <div class="tools"><span>Read-only</span><code>get_gr7_program</code><code>search_gr7_devices</code><code>get_gr7_network</code></div>
@@ -113,7 +131,7 @@
             </div>
           </section>
           <section id="prompt-4" data-panel>
-            <h3>User library</h3>
+            <h3>Libraries</h3>
             <p class="question" data-text>Use fpwin to open Standard.sul and change iValue + 1 to iValue + 2 in F_Add. Show the diff first. Wait for my approval, then save a new copy and verify it by reading it back.</p>
             <div class="panel-foot">
               <div class="tools"><span class="needs-copy">Copy mode required</span><code>get_sul_object</code><code>set_pou_code</code><code>preview_changes</code></div>
@@ -121,7 +139,7 @@
             </div>
           </section>
           <section id="prompt-5" data-panel>
-            <h3>Instructions</h3>
+            <h3>Manuals</h3>
             <p class="question" data-text>Use fpwin to check the local Pro7 help for F385 support on the FP-XH C60T. Include the parameters, model restrictions and source pages.</p>
             <div class="panel-foot">
               <div class="tools"><span>Read-only</span><code>get_instruction</code><code>check_instruction_support</code><code>get_manual_topic</code></div>
@@ -129,7 +147,7 @@
             </div>
           </section>
           <section id="prompt-6" data-panel>
-            <h3>Offline build</h3>
+            <h3>Build</h3>
             <p class="question" data-text>Use fpwin to check that Pro7 is available. Rebuild a temporary copy of Unloader.pro and list any errors and warnings with ST line or ladder network numbers where available.</p>
             <div class="panel-foot">
               <div class="tools"><span class="needs-copy">Copy mode required</span><code>get_pro7_status</code><code>open_project</code><code>compile_project</code></div>
@@ -144,7 +162,7 @@
       <div class="heading">
         <div>
           <h2 id="tools-title">What can your AI assistant do?</h2>
-          <p>Choose from <strong>47</strong> tools in read-only mode or <strong>71</strong> in copy mode.</p>
+          <p>Choose from <strong>48</strong> tools in read-only mode or <strong>75</strong> in copy mode.</p>
         </div>
         <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引" hreflang="zh-Hans">Full tool index<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
@@ -152,7 +170,7 @@
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18M21 3v18M3 8h5m4 0h9M8 5.5v5m4-5v5M3 16h8m4 0h6m-10-2.5v5m4-5v5m0-5-4 5"/></svg>
           <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#formats">Inspect Pro7 projects<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Read code and declarations in .pro, .asc and ZIP files. Trace function block calls to Structured Text lines and ladder networks.</p>
+          <p>Trace calls across .pro, .asc and ZIP files. Edit ST networks in LD or FBD and preview changes before saving a separate 7.7.4 copy.</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="4" height="16" rx="1"/><path d="M3 8h4M11 4v16m4-15 3-1 4 15-3 1z"/></svg>
@@ -177,7 +195,7 @@
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m6 9 3 3-3 3m6-2 2 2 4-5"/></svg>
           <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#local-import-and-offline-build">Build with Pro7<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Import GR7 files or rebuild a copy using Pro7 7.7.4.0 on Windows. Review the batch prompt in Pro7 before each run.</p>
+          <p>Import GR7 or run a full build in Pro7 7.7.4 or 7.7.5 on Windows. Confirm the batch prompt in Pro7. Rebuild compatibility copies in 7.7.4.</p>
         </article>
       </div>
     </section>
@@ -192,7 +210,7 @@
         <ol class="steps">
           <li>
             <h3>Prepare your computer</h3>
-            <p>Install 64-bit CPython 3.12 on Windows x64. Download and extract the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.11.1/FPWIN-MCP-0.11.1-win-amd64-cpython312-offline.zip">offline kit</a>, then open PowerShell in the folder containing <code>install.py</code>. You can also <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#demo">install from source</a>.</p>
+            <p>Install 64-bit CPython 3.12 on Windows x64. Download and extract the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip">offline kit</a>, then open PowerShell in the folder containing <code>install.py</code>. You can also <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#demo">install from source</a>.</p>
           </li>
           <li>
             <h3>Choose what your assistant can do</h3>

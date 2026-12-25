@@ -1,6 +1,10 @@
 # 用本机 Pro7 导入 GR7 工程和编译离线副本
 
-FPWIN-MCP 0.11.1 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4.0，执行两个固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。两个任务单独发起，每次都需要核对 Pro7 的执行确认框。
+FPWIN-MCP 0.12.0 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4 或 7.7.5，执行两个固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。两个任务单独发起，每次都需要核对 Pro7 的执行确认框。
+
+`get_pro7_status` 返回本机 IDE 的实际版本。如果工程版本更高，编译会在启动 IDE 前停止。新版 IDE 编译旧版工程时可能自动升级输出副本，请一起检查 `source_version`、`pro7_version`、`same_ide_version` 和 `output_version`。兼容交付请看[7.7.4 副本流程](pro7-775.md)。
+
+7.7.5 的混合网络诊断可同时包含 `network_type=ST`、`network` 和网内 `line`。重建日志未提供步数时，已识别的单段 FP-XH 工程可从重建后的程序段计算，并标记 `steps_source=rebuilt_rom_download`。仅打开工程时的 `cached_steps` 是历史缓存。
 
 已有导入后的 `.pro` 时，直接在只读模式使用下文的查询工具即可。无需安装 IDE 即可查阅已支持的工程格式。仅打开、检查、编辑、另存副本或建立手册索引均不会启动 Pro7。
 

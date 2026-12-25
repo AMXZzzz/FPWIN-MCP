@@ -1,0 +1,279 @@
+"""Loss-aware 7.7.5 -> 7.7.4 copy planning. Never patch an input file on disk."""
+
+from __future__ import annotations
+
+import re
+import struct
+
+from .analysis import hash_json
+from .asc import clean
+from .project import (
+    LADDERS,
+    PRO775,
+    VERSION,
+    Project,
+    body_span,
+    check,
+    digest,
+    network_title,
+    network_type,
+    networks,
+    records,
+    sections,
+    st_code,
+    uint,
+)
+from .sul import SulLibrary
+from .sul_codec import HEADERS
+
+# Panasonic's 7.7.5 release notes. Match calls or graphic instruction types, not text in comments.
+NEW_CALLS = re.compile(
+    r"(?i)\b(?:E_)?(EQ_REAL|EQ_EPSILON|IS_VALID_(?:BCD|REAL|STRING)|"
+    r"(?:FROM|TO)_(?:BIG|LITTLE)_ENDIAN|IsPLCType(?:16|32)Bit|IsIndexRegisterSize16Bit)\b"
+)
+LITERAL = re.compile(r"'(?:\$[^\r\n]|[^'\r\n$])*'")
+LABEL = re.compile(r"(?m)^[ \t]*NETWORK_LABEL[ \t]*:=[ \t]*(.*?)[ \t]*;[ \t]*\r?$")
+ASSIGN = re.compile(r"([^\W\d]\w*)\s*:=\s*(.+)", re.S)
+SIMPLE = re.compile(r"(?:[^\W\d]\w*|[+-]?\d+)(?:\s*[+\-*/]\s*(?:[^\W\d]\w*|\d+))*")
+
+
+def incompatible(text, graphic=False):
+    """Find compiler features which cannot be silently ported to the older IDE."""
+    if graphic:
+        a, b = body_span(text)
+        text = "\n".join(x for x in text[a:b].splitlines() if not x.lstrip().startswith("B(B_COMMENT,"))
+    literal_text = clean(text)
+    if any(
+        not m[0].isascii() or re.search(r"(?i)\$[89a-f][0-9a-f]", m[0])
+        for m in LITERAL.finditer(literal_text)
+    ):
+        yield "non_ascii_literal", "字符串含非 ASCII 字符或高位转义，需核对 UTF-8 与 Latin-1"
+    body = clean(text, True)
+    for m in NEW_CALLS.finditer(body):
+        if re.match(r"\s*(?:\(|(?:-\d+)?!)", body[m.end() :]) or (
+            graphic and re.search(r"B\(B_F(?:B)?,@?$", body[max(0, m.start() - 10) : m.start()])
+        ):
+            yield "new_instruction", m[1]
+
+
+def _empty(block):
+    a, b = body_span(block)
+    rows = [x.strip() for x in block[a:b].splitlines() if x.strip()]
+    return all(re.fullmatch(r"L\(1,0,1,\d+\);", line) for line in rows)
+
+
+def _moves(block, number):
+    """One unconditional E_MOVE per simple assignment. No evaluation or control flow rewriting."""
+    code = clean(st_code(block)).strip()
+    check(code.endswith(";"), "ST 语句缺少结束符")
+    out = []
+    for statement in code[:-1].split(";"):
+        m = ASSIGN.fullmatch(statement.strip())
+        check(
+            m and len(m[2]) <= 128 and SIMPLE.fullmatch(m[2]),
+            f"第 {number} 网含非简单赋值，不能等价转换为 E_MOVE",
+        )
+        target, expr = m[1], " ".join(m[2].split())
+        title = network_title(block) or f"ST {number}"
+        check(not re.search(r"[;\r\n]", title), "网络标题含分隔符")
+        out.append(
+            "    NET_WORK\r\n"
+            "        NETWORK_TYPE := NWTYPELD ;\r\n"
+            "        NETWORK_LABEL :=  ;\r\n"
+            f"        NETWORK_TITLE := {title} ;\r\n"
+            "        NETWORK_HEIGHT := 5 ;\r\n"
+            "        NETWORK_BODY\r\n"
+            "B(B_F,E_MOVE!,,19,1,25,5,,?DEN?D?AENO?C);\r\n"
+            f"B(B_VARIN,,{expr},17,3,19,5,);\r\n"
+            f"B(B_VAROUT,,{target},25,3,27,5,);\r\n"
+            "L(1,0,1,5);\r\nL(1,3,19,3);\r\n"
+            "        END_NETWORK_BODY\r\n    END_NET_WORK"
+        )
+    return "\r\n".join(out)
+
+
+def lower(source, language):
+    """Keep real LD networks. When graphics are just placeholders, retain all ST as one POU."""
+    nets = networks(source)
+    inline = [i for i, n in enumerate(nets, 1) if network_type(n[0]) == "ST"]
+    if not inline:
+        return language, source, []
+    check(language in ("LD", "FBD"), "带 ST 的 LD_GR 需要人工转换")
+    check(
+        not any(label.strip() for label in LABEL.findall(source)) and "B(B_JUMP," not in source,
+        "含跳转或标签，不能确认同等执行顺序",
+    )
+    for i in inline:
+        block = nets[i - 1][0]
+        head = block[: body_span(block)[0]]
+        check(
+            all(
+                re.fullmatch(
+                    r"(?:NET_WORK|NETWORK_BODY|NETWORK_(?:TYPE|LABEL|TITLE)\s*:=.*;)", line.strip()
+                )
+                for line in head.splitlines()
+                if line.strip()
+            ),
+            f"第 {i} 网含未知的 ST 网络属性",
+        )
+    if all(_empty(n[0]) for n in nets if network_type(n[0]) != "ST"):
+        parts = []
+        for i, n in enumerate(nets, 1):
+            title = network_title(n[0])
+            if title:
+                check("(*" not in title and "*)" not in title, "标题不能安全转换为注释")
+                parts.append(f"(* {i} {title} *)\r\n")
+            if network_type(n[0]) == "ST":
+                code = st_code(n[0])
+                check(
+                    not re.search(r"(?i)\b(?:JMP|GOTO|RETURN)\b", clean(code, True)),
+                    "ST 含跳转或提前返回，需人工确认",
+                )
+                parts.append(code)
+        body = "".join(parts)
+        check(body.strip(), "没有可保留的 ST 正文")
+        return "ST", body, inline
+    check(language == "LD", "混合 FBD 的图形逻辑无法自动转换")
+    for i in reversed(inline):
+        n = nets[i - 1]
+        source = source[: n.start()] + _moves(n[0], i) + source[n.end() :]
+    return "LD", source, inline
+
+
+def inspect_sources(project, report, origin):
+    changes = {}
+    for key, obj in project.entries.items():
+        where = dict(file=origin, object=obj["name"], id=key)
+        for var in obj["variables"]:
+            for code, detail in incompatible(var["initial"]):
+                report["blockers"].append(where | dict(code=code, detail=detail, variable=var["name"]))
+        if key not in project.sources:
+            continue
+        src, lang = project.sources[key], obj["language"]
+        for kind, part, loc in sections(lang, src):
+            try:
+                for code, detail in incompatible(part, kind in LADDERS):
+                    report["blockers"].append(where | loc | dict(code=code, detail=detail))
+            except ValueError as exc:
+                report["blockers"].append(where | loc | dict(code="invalid_source", detail=str(exc)))
+        if lang not in LADDERS:
+            continue
+        try:
+            new_lang, new_src, inline = lower(src, lang)
+            if inline:
+                check(not obj["library"], "请先用兼容库重新生成工程缓存，不能单独转换外部库缓存")
+                changes[key] = (new_lang, new_src)
+                report["conversions"].append(
+                    where
+                    | dict(
+                        networks=inline,
+                        before_networks=obj["networks"],
+                        after_networks=len(networks(new_src)) if new_lang != "ST" else 0,
+                        method="standalone_st" if new_lang == "ST" else "ld_e_move",
+                        before_sha256=digest(src.encode()),
+                        after_sha256=digest(new_src.encode()),
+                    )
+                )
+        except ValueError as exc:
+            report["blockers"].append(where | dict(code="manual_conversion", detail=str(exc)))
+    return changes
+
+
+def _native(project, changes):
+    out = bytearray(project.binary)
+    for marker in (b"SC!VERS\0\0\0", b"Pro!Vers:\0"):
+        offsets = [m.end() for m in re.finditer(re.escape(marker), project.binary)]
+        if not offsets and marker.startswith(b"SC!"):
+            continue
+        check(len(offsets) == 1 and offsets[0] <= 4096, "版本字段不唯一或不在原生文件头")
+        at = offsets[0]
+        check(out[at : at + 8] == PRO775.encode() + b"\0", "原生版本记录不一致")
+        out[at : at + 7] = VERSION.encode()
+    sources = project.sources.copy()
+    entries = project.entries.copy()
+    objects = project.objects.copy()
+    for key in project.body_order(changes.keys() | project.ladder_suffixes.keys()):
+        obj = project.entries[key]
+        check(
+            project.ladder_suffixes.get(key, b"\0") == b"\0",
+            f"{obj['name']} 的非零图形尾标记无法安全降版",
+        )
+        body_id = obj["body_id"]
+        lang, src = changes.get(key, (obj["language"], sources[key]))
+        raw = src.encode("utf-16le")
+        if lang == "ST":
+            # The native body object's type and payload both change. Keep its ID, header and task.
+            (row,) = [r for t, r in records(project.binary) if t == 2 and uint(r.data) == body_id]
+            struct.pack_into("<I", out, row.offset + 18 + 8, 26)
+            objects[body_id] = (*objects[body_id][:2], 26)
+            raw = struct.pack("<I", len(raw) // 2) + raw + b"\x01"
+            entries[key] = {k: v for k, v in obj.items() if k != "networks"} | dict(language="ST")
+        else:
+            entries[key] = obj | dict(networks=len(networks(src)))
+        sources[key] = src
+        project.write_body(out, obj, raw)
+    other = Project(bytes(out))
+    project.config.verify(other.config, {})
+    check(
+        other.version == VERSION
+        and not other.ladder_suffixes
+        and other.sources == sources
+        and other.entries == entries
+        and other.objects == objects
+        and other.tasks == project.tasks
+        and other.libraries == project.libraries
+        and other.address_comments == project.address_comments
+        and other.plc == project.plc,
+        "降版后回读与转换计划不一致",
+    )
+    return other
+
+
+def plan(project, libs, read_library):
+    """Bind a deterministic conversion to the original file, companion hashes and exact candidate."""
+    check(isinstance(project, Project) and project.version == PRO775, "请打开已保存的 7.7.5.0 .pro 工程")
+    report = dict(
+        source_version=project.version,
+        target_version=VERSION,
+        source_sha256=project.sha256,
+        source_cached_steps=project.cached_steps(),
+        source_libraries=libs,
+        blockers=[],
+        conversions=[],
+        converted_libraries=[],
+        normalized_graphic_records=len(project.ladder_suffixes),
+        requires_full_compile=True,
+        verified_in_target_ide=False,
+        note="离线兼容副本沿用旧的编译缓存。E_MOVE 只保留赋值和标题，可能增加程序步数，原 ST 注释保留在源工程。请用 7.7.4 编译全部，核对容量和执行结果。",
+    )
+    changes = inspect_sources(project, report, "project")
+    converted = {}
+    for ref, sha in libs.items():
+        try:
+            check(sha, "配套库缺失或路径不受支持")
+            library = SulLibrary(read_library(ref))
+            check(library.sha256 == sha, "配套库已变化")
+            if library.version != VERSION:
+                edits = inspect_sources(library, report, ref)
+                check(not edits, "配套库内嵌 ST 需要与工程缓存同步转换")
+                text = HEADERS[VERSION] + library.text[len(HEADERS[library.version]) :]
+                target = SulLibrary.from_text(library.format_code, text)
+                check(
+                    target.sources == library.sources and target.entries == library.entries,
+                    "降版库回读不一致",
+                )
+                converted[ref] = target.binary
+                report["converted_libraries"].append(ref)
+        except (ValueError, OSError) as exc:
+            report["blockers"].append(dict(code="library", file=ref, detail=str(exc)))
+    candidate = None
+    if not report["blockers"]:
+        try:
+            candidate = _native(project, changes)
+        except ValueError as exc:
+            report["blockers"].append(dict(code="layout", detail=str(exc)))
+    report["libraries"] = libs | {ref: digest(data) for ref, data in converted.items()}
+    report["can_save"] = bool(candidate)
+    report["candidate_sha256"] = candidate.sha256 if candidate else None
+    report["plan_sha256"] = hash_json(report)
+    return report, candidate, converted

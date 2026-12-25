@@ -1,10 +1,14 @@
-# FPWIN-MCP · Panasonic PLC project review
+# FPWIN-MCP · Panasonic PLC tools for AI assistants
 
 [**简体中文**](README.md) · [Project site](https://amxzzzz.github.io/FPWIN-MCP/en/) · [Releases](https://github.com/AMXZzzz/FPWIN-MCP/releases/latest) · [Report an issue](CONTRIBUTING.md)
 
-**FPWIN-MCP** is a local Model Context Protocol (MCP) server for Panasonic FPWIN Pro 7 and FPWIN GR7. Use a stdio client such as Codex to compare PLC projects, find the Structured Text (ST) change inside a function block and trace the ladder logic (LD) network that calls it.
+**FPWIN-MCP** is a local Model Context Protocol (MCP) server for Panasonic FPWIN Pro 7 and FPWIN GR7. Connect an AI client such as Codex over stdio to inspect projects, trace function block calls, edit user libraries and run offline Pro7 builds on copies.
 
-**v0.11.1 · Python 3.11+ · MCP stdio · 47 tools in read-only mode · 71 in copy mode**
+**v0.12.0 · Python 3.11+ · MCP stdio · 48 tools in read-only mode · 75 in copy mode**
+
+[Download the Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip) · [Checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/SHA256SUMS) · [Connect your client](#connect)
+
+**New in [v0.12.0](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.0)** · Edit inline Structured Text (ST) in Pro7 7.7.5 ladder and function block diagrams, or preview a [7.7.4 compatibility copy](#pro7-775-inline-st-and-774-copies). Rebuild the copy in the target IDE before use.
 
 ## Demo
 
@@ -28,7 +32,7 @@ The files are removed when the demo exits. You should see `"different": 1` and `
 
 ## Connect
 
-1. Re-run the installer with an existing folder. Replace the example path below with your own. Repeat `--root` for multiple folders.
+1. On Windows x64 with 64-bit CPython 3.12, extract the offline kit and open PowerShell in the folder containing `install.py`. You can also use the source checkout above. Run the installer with an existing project folder. Replace the example path below with your own. Repeat `--root` for multiple folders.
 2. Copy the generated `[mcp_servers.fpwin]` section from `fpwin.local.toml` into your Codex configuration, or merge `mcpServers.fpwin` from `fpwin.local.json` into a compatible JSON client. The installer never edits a client's global settings.
 3. Reload the service. Try `get_project_status`, `list_projects` and `open_project`. Both configuration files contain absolute local paths. Generate new ones on each machine.
 
@@ -40,6 +44,8 @@ $python = ".\.venv\Scripts\python.exe"
 
 Try these requests with your own file names.
 
+- “In Mixed.pro, list the networks in Program_1. Change the DT100 assignment in ST network 2 to 2345. Show the diff before saving a copy.”
+- “Check if Mixed.pro can be saved for Pro7 7.7.4. Show the proposed conversions and blockers without writing any files.”
 - “Compare the function blocks in Line_B.asc against Reference.asc. Show only the differences and the networks that call the changed blocks.”
 - “Open Line_A.pro in read-only mode. List the PLC model, task order and serial settings. Separate PC connection parameters from PLC configuration.”
 - “Check this project against FP-XH C60ET. List the instruction exceptions and system variables whose addresses change.”
@@ -50,13 +56,19 @@ Each stdio process has its own project snapshot. The service opens local files a
 
 | Input | Inspection | Changes saved to a new copy |
 | --- | --- | --- |
-| FPWIN Pro 7 `.pro` | Verified 7.7.4.0 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | Existing ST bodies, individual LD networks and selected settings on two verified FP-XH layouts |
-| `.asc` and ZIP exports | PRG, FB, FUN, DUT and GVL, declarations and code | Existing ST bodies, LD networks and supported fixed GVL addresses |
+| FPWIN Pro 7 `.pro` | Recognized 7.7.4 and 7.7.5 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | ST bodies, individual LD/FBD networks, inline ST, compatibility copies and selected settings on two verified FP-XH layouts |
+| `.asc` and ZIP exports | PRG, FB, FUN, DUT and GVL, declarations and code | ST bodies and LD/FBD networks including inline ST and supported fixed GVL addresses |
 | Standalone Pro7 `.sul` | Read FB, FUN, struct DUT and GVL definitions, fields and bodies | Create a library, add, replace or remove objects, edit ST or LD and save a copy. The GVL can be replaced |
-| `lib/*.sul` referenced from a project | Inspect cached definitions and compare file digests | Companion files are copied unchanged |
+| `lib/*.sul` referenced from a project | Inspect cached definitions and compare file digests | Normal saves preserve companion files. Downgrades list any library conversions |
 | GR7 `.fpx` | Inspect headers, native PBs, ladder cells, program words, and three sets of I/O comments | Rebuild nested parallel paths and grouped outputs, copy verified networks and edit eligible operands, addresses and primary I/O comments in a new .fpx. Converted LD_GR remains read-only |
 
 Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html) into its GR/GR7 editor. Read the [conversion restrictions](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html) before migrating.
+
+### Pro7 7.7.5 inline ST and 7.7.4 copies
+
+Use `list_ladder_networks` to find ST networks in LD or FBD. Read `st_code` with `get_ladder_network`. Pass the complete replacement body and that network's hash to `set_st_network`. To insert a new network, call `insert_st_network` with the **POU** hash from `get_pou_code` and `after_network` (0 inserts first). Preview and save a copy. A normal save retains the original version. Use `version="7.7.5.0"` when creating a new user library with inline ST.
+
+For a saved 7.7.5.0 `.pro`, run `inspect_pro7_downgrade` and review the diff and blockers. Pass the returned `plan_sha256` to `save_pro7_downgrade` to create a separate 7.7.4.0 folder. ST with empty graphical networks becomes a standalone ST body. With real LD logic, only simple assignments can be lowered to E_MOVE. Check the resulting step count. Complex mixed logic, unsupported instructions and ambiguous string encodings block conversion. All 174 local tests passed. The previous parser read both sample copies, and Pro7 7.7.5.0 compiled them. One conversion to E_MOVE increased the step count from 47 to 52. A full rebuild in **7.7.4** is still required. See [test results and limitations](docs/pro7-775.md).
 
 ### Native Pro7 user libraries
 
@@ -70,7 +82,7 @@ Run `python examples/sul.py --output work/sul-demo --name McpCheck` with the ins
 
 ### Local import and offline build
 
-Install Control FPWIN Pro 7.7.4.0 on an interactive Windows desktop. Save and close any active Pro7 session first. Copy mode exposes two explicit IDE actions. Each requires a native confirmation. Untested versions and incompatible output are rejected. The local integration was tested with the Chinese IDE.
+Install Control FPWIN Pro 7.7.4 or 7.7.5 on an interactive Windows desktop. Save and close any active Pro7 session first. Copy mode exposes two explicit IDE actions. Each requires a native confirmation. Untested versions and incompatible output are rejected. The local integration was tested with the Chinese IDE.
 
 1. Check `get_pro7_status` for `enabled`. Use `open_project` and pass the returned `sha256` as `expected_sha256` to `import_gr7_project` for a saved `.fpx`, or `compile_project` for a saved `.pro`.
 2. Check the Pro7 prompt against the exact `batch_path`. Poll `get_pro7_status` with the same session's `job_id` and `wait_seconds` up to 30. Keep the session open until the IDE exits.

@@ -120,7 +120,7 @@ class LibraryTests(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 SulLibrary(data)
-        with patch.object(codec, "HEADER", "unrecognized\r\n"):
+        with patch.dict(codec.HEADERS, {"invalid": "unrecognized\r\n"}):
             bad = codec.encode("unrecognized\r\n" + p.text, 101)
         self.assertRaisesRegex(ValueError, "不支持受保护", SulLibrary, bad)
         with patch.object(codec, "_transport") as transport:
