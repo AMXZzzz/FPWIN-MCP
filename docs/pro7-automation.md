@@ -22,11 +22,11 @@ $python = ".\.venv\Scripts\python.exe"
 使用 MCP 的工程师需要按[客户端配置](../README.md#连接客户端)加载这台电脑生成的配置。下面的示例会自行建立一条本机 stdio 连接，无需改动现有客户端配置。
 
 ```powershell
+# 只读查询测试文件的 GR7 程序块，需要本地 GR7 文件后端
+& $python -I -X utf8 .\examples\pro7.py ".\demo\Parallel.fpx"
+
 # 导入一份关闭的 GR7 工程，输出 JSON 包含转换副本的实际 path
 & $python -I -X utf8 .\examples\pro7.py ".\demo\Parallel.fpx" --action import --output ".\work\demo-copies"
-
-# 只读查询 7.7.5 测试工程，也可换成上一步返回的实际路径
-& $python -I -X utf8 .\examples\pro7.py ".\demo\Mixed.pro"
 
 # 在 Pro7 7.7.5 上编译测试工程的临时副本
 & $python -I -X utf8 .\examples\pro7.py ".\demo\Mixed.pro" --action compile --output ".\work\demo-copies"
