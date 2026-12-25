@@ -15,8 +15,13 @@ from .pmx import Pmx, require_pmx
 from .project import check, digest, pack_record, string, uint
 from .slots import RowSpace
 
-# Only these two 7.7.4.0 profiles have been exercised against actual project records.
-PROFILES = {"FP-XH 32k C30T/P,C40T,C60T/P": 0x836, "FP-XH 32k C40ET,C60ET": 0x834}
+# Key on the stored layout as well as the model. A 7.7.4 compatibility copy can
+# still contain the 730-byte record created by 7.7.5.
+PROFILES = {
+    (726, "FP-XH 32k C30T/P,C40T,C60T/P"): 0x836,
+    (726, "FP-XH 32k C40ET,C60ET"): 0x834,
+    (730, "FP-XH 32k C40ET,C60ET"): 0xC14,
+}
 MIRRORS = {106: ("WR", 82, 597, 511), 107: ("DT", 118, 539, 32764)}
 # Pro7 7.7.4.0 FP-XH project field IDs, not numbers printed in the register editor.
 # COM4's protocol is fixed in the shared COM3/COM4 editor.
@@ -217,7 +222,7 @@ def connection_fields(raw):
     return text, found
 
 
-def rewrite(buffer, record, raw, label, *, row=False, storage=None):
+def rewrite(buffer, record, raw, label, *, row=False, storage=None, allow_tail=False):
     prefix = 18 if row else 16
     available = record.capacity - 18 - prefix
     if storage is not None:
@@ -232,6 +237,13 @@ def rewrite(buffer, record, raw, label, *, row=False, storage=None):
                 packed = pack_record(raw, available)
     else:
         packed = pack_record(raw, available)
+    if row and allow_tail and len(packed) > available:
+        from .catalog import Catalog
+
+        db = Catalog(buffer)
+        db.move_system(record, raw, packed)
+        buffer[:] = db.finish()
+        return
     check(
         len(packed) <= available,
         f"{label} 压缩后需 {len(packed)} 字节，记录仅容纳 {available} 字节，请在 Pro7 内修改",
@@ -291,12 +303,15 @@ class Configuration:
                     )
                     self.memory_key = k
                     self.model_code = uint(raw, 362)
-                    self.profile = len(raw) == 726 and PROFILES.get(p.plc) == self.model_code
-                    if self.profile and raw[716:718] == b";\x00" and raw[722:] == bytes(4):
+                    self.profile = PROFILES.get((len(raw), p.plc)) == self.model_code
+                    valid_end = raw[-10:-8] == b";\x00" and raw[-4:] == bytes(4)
+                    if len(raw) == 730:
+                        self.profile = self.profile and valid_end
+                    if self.profile and valid_end:
                         self.type_record = dict(
                             key=str(k),
-                            time_word=uint(raw, 718),
-                            other_bytes_sha256=digest(raw[:718] + raw[722:]),
+                            time_word=uint(raw, len(raw) - 8),
+                            other_bytes_sha256=digest(raw[:-8] + raw[-4:]),
                         )
                     self.mirrors = {
                         code: uint(raw, offset) for code, (_, offset, _, _) in MIRRORS.items()
@@ -449,11 +464,25 @@ class Configuration:
                 or needed <= capacity
                 or self.space.candidate(row.key, needed + 36, self.space.free) is not None
                 or len(pack_record(raw, capacity)) <= capacity
+                or self._fits_tail(row, raw)
             )
         return self._serial_fit[key]
 
+    def _fits_tail(self, row, raw):
+        if self.model_code != 0xC14:
+            return False
+        from .catalog import Catalog
+
+        try:
+            db = Catalog(self._binary)
+            db.move_system(self._sysrows[row.key], raw, zlib.compress(raw))
+            db.finish()
+            return True
+        except ValueError:
+            return False
+
     def serial_ports(self, read_only=False):
-        """Decode device-side values only for the two measured FP-XH profiles."""
+        """Decode device-side values only for measured FP-XH layouts."""
         check(self.profile, "仅已核对的 FP-XH 配置支持串口解释，请用 get_system_registers 读取原始值")
         ports = {}
         for port, fields in PORT_FIELDS.items():
@@ -571,6 +600,7 @@ class Configuration:
                     key,
                     row=True,
                     storage=storage if code in SERIAL_WRITES else None,
+                    allow_tail=self.model_code == 0xC14,
                 )
                 if code in MIRRORS:
                     if mirror is None:
@@ -626,7 +656,20 @@ class Configuration:
                     allowed.add(str(self.memory_key))
                     mirrors[int(item["id"])] = int(updates[key])
             check(expected == other.fields[key], f"{key} 配置回读不一致")
-        if any(self._sysrows[k].offset != other._sysrows[k].offset for k in self._sysrows):
+        moved = {k for k in self._sysrows if self._sysrows[k].offset != other._sysrows[k].offset}
+        if moved and self.model_code == 0xC14 and uint(other._binary, 8) > uint(self._binary, 8):
+            from .catalog import Catalog
+
+            before, after = Catalog(self._binary), Catalog(other._binary)
+            expected_rows = {self.fields[k]["row_id"] for k in updates if k.startswith("system:")}
+            check(
+                moved <= expected_rows
+                and before.high(4) == after.high(4)
+                and before.rows[5].keys() == after.rows[5].keys()
+                and len(self._binary) == len(other._binary),
+                "系统记录扩容后索引无效",
+            )
+        elif moved:
             check(self.space.free and other.space.free, "系统记录迁移后索引无效")
 
             def slots(cfg):

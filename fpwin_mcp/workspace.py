@@ -307,6 +307,17 @@ class Workspace:
         self.path, self.libs = path, libs
         return self.status()
 
+    def inspection(self, filename=""):
+        """A path inspects saved bytes without replacing the current snapshot or its draft."""
+        if not filename:
+            return self.current
+        path = self._resolve(filename)
+        if path.suffix.lower() == ".pro":
+            from .structure import StructureProject
+
+            return StructureProject(read_file(path))
+        return self.read(path)
+
     def close(self):
         check(not self.dirty, "存在未保存修改，请先保存或撤销")
         self._reset()
@@ -904,6 +915,20 @@ class Workspace:
             ),
         )
 
+    def additions_plan(self, **items):
+        from .additions import plan
+
+        check(not self.dirty, "请先保存或撤销草稿，再新增原生对象")
+        project = self.current
+        self._unchanged()
+        return plan(project, self.libs, **items)
+
+    def save_additions(self, name, plan_sha256, **items):
+        self._writable()
+        report, candidate = self.additions_plan(**items)
+        check(plan_sha256 == report["plan_sha256"], "新增计划有变化，请重新 inspect_pro7_additions")
+        return self._publish(name, candidate, report)
+
     def downgrade_plan(self):
         from .downgrade import plan
 
@@ -960,8 +985,8 @@ class Workspace:
             reread = read_file(out)
             check(reread == p.binary, "磁盘回读不一致")
             native = isinstance(p, Gr7File) and self.dirty
-            if result.get("operation") == "downgrade_pro7":
-                check(snapshot(Project(reread)) == snapshot(p), "降版副本复核失败")
+            if result.get("operation") in {"downgrade_pro7", "pro7_additions"}:
+                check(snapshot(Project(reread)) == snapshot(p), "原生副本复核失败")
             elif isinstance(p, SulLibrary):
                 check(SulLibrary(reread).text == p.text, "用户库副本回读不一致")
             elif native:

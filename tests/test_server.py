@@ -19,6 +19,7 @@ from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "save_pro7_additions",
     "save_pro7_downgrade",
     "insert_st_network",
     "set_st_network",
@@ -48,6 +49,11 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "inspect_pro7_additions",
+    "export_variable_csv",
+    "inspect_project_structure",
+    "get_dut_structure",
+    "get_sfc_chart",
     "inspect_pro7_downgrade",
     "check_sul_install",
     "get_sul_status",
@@ -130,6 +136,49 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     return result.structuredContent
 
             yield call
+
+    async def test_native_additions_over_stdio(self):
+        data = (ROOT / "demo" / "Mixed.pro").read_bytes()
+        (self.root / "demo.pro").write_bytes(data)
+        items = dict(
+            programs=[dict(name="DemoStep", code="G_Demo := 7;", externals=["G_Demo"])],
+            bindings=[dict(task="Programs", program="DemoStep")],
+            variables_csv="name,type,initial,address,comment,scope\nG_Demo,INT,0,,测试,VAR_GLOBAL\n",
+        )
+        async with self.client(True) as call:
+            await call("open_project", path="demo.pro")
+            plan = await call("inspect_pro7_additions", **items)
+            self.assertFalse(plan["unbound_new_programs"])
+            self.assertFalse(self.out.exists())
+        async with self.client() as call:
+            await call("open_project", path="demo.pro")
+            saved = await call(
+                "save_pro7_additions", name="新增", plan_sha256=plan["plan_sha256"], **items
+            )
+            self.assertEqual(saved["sha256"], plan["sha256"])
+            self.assertEqual((await call("export_variable_csv", name="GVL"))["count"], 0)
+            await call("open_project", path=saved["path"])
+            self.assertIn(
+                "G_Demo,INT,0,,测试,VAR_GLOBAL",
+                (await call("export_variable_csv", name="GVL"))["csv_text"],
+            )
+            self.assertEqual((self.root / "demo.pro").read_bytes(), data)
+
+    async def test_structural_queries(self):
+        from tests.test_structure import DUTS, fixture
+
+        (self.root / "legacy.pro").write_bytes(fixture())
+        (self.root / "types.asc").write_bytes(asc(DUTS))
+        async with self.client(True) as call:
+            await call("open_project", path="types.asc")
+            result = await call("get_dut_structure", name="Branch")
+            self.assertEqual(result["total"], 4)
+            result = await call("inspect_project_structure", path="legacy.pro")
+            self.assertEqual(result["charts"][0]["name"], "Chart")
+            r = await call("get_sfc_chart", path="legacy.pro", name="Chart", transitions_only=True)
+            self.assertTrue(r["items"][0]["linked"])
+            self.assertEqual((await call("get_project_status"))["format"], "asc")
+            await call("get_sfc_chart", path="../outside.pro", name="Chart", fail=True)
 
     async def test_mixed_network_roundtrip_and_legacy_copy(self):
         from tests.test_pro775 import sample

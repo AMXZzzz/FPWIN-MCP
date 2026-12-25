@@ -1,0 +1,190 @@
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from fpwin_mcp import variable_csv
+from fpwin_mcp.additions import plan
+from fpwin_mcp.catalog import Catalog
+from fpwin_mcp.project import Project, ids, string, uint
+from fpwin_mcp.workspace import Workspace
+
+DEMO = Path(__file__).resolve().parents[1] / "demo"
+REQUEST = dict(
+    programs=[dict(name="DemoStep", code="G_Demo := 7;\n", externals=["G_Demo"])],
+    global_variables=[dict(name="G_Demo", type="INT", initial="0", comment="测试")],
+    bindings=[dict(task="Programs", program="DemoStep")],
+)
+
+
+class NativeTests(unittest.TestCase):
+    def setUp(self):
+        self.raw = (DEMO / "Mixed.pro").read_bytes()
+        self.p = Project(self.raw)
+
+    def test_repeatable_two_versions_and_native_references(self):
+        for file in ["Mixed.pro", "Legacy.pro"]:
+            with self.subTest(file=file):
+                p = Project((DEMO / file).read_bytes())
+                report, v = plan(p, {}, **REQUEST)
+                again, other = plan(p, {}, **REQUEST)
+                self.assertEqual(report, again)
+                self.assertEqual(v.binary, other.binary)
+                self.assertEqual(p.version, v.version)
+                self.assertEqual(p.sources[57], v.sources[57])
+                self.assertEqual(v.sources[60], "G_Demo := 7;\r\n")
+                self.assertEqual(v.tasks, {"Programs": ["Program_1", "DemoStep"]})
+                self.assertEqual(ids(v.content(7)), (57, 60))
+                self.assertEqual(ids(v.content(5), 4), (288,))
+                self.assertEqual(ids(v.content(61), 4), (289,))
+                self.assertEqual(v.entries[60]["variables"][0]["scope"], "VAR_EXTERNAL")
+                self.assertEqual(v.entries[5]["variables"][0]["comment"], "测试")
+                for key in (288, 289, 290):
+                    raw = v.decls[key].unpack(18)
+                    self.assertEqual(uint(raw, string(raw)[1]), 0xFFFFFFFE)
+                self.assertFalse(report["compiled_by_mcp"])
+                self.assertTrue(report["requires_full_compile"])
+                self.assertFalse(report["unbound_new_programs"])
+                self.assertEqual(Catalog(v.binary).high(4), 290)
+
+    def test_add_then_bind_to_previously_empty_task(self):
+        r, a = plan(
+            self.p, {}, programs=REQUEST["programs"], global_variables=REQUEST["global_variables"]
+        )
+        self.assertEqual(r["unbound_new_programs"], ["DemoStep"])
+        target = "Programs 2"
+        _, b = plan(a, {}, bindings=[dict(program="demostep", task=target)])
+        self.assertEqual(b.tasks[target], ["DemoStep"])
+        self.assertEqual(a.sources, b.sources)
+        with self.assertRaisesRegex(ValueError, "已绑定"):
+            plan(b, {}, bindings=REQUEST["bindings"])
+
+    def test_csv_and_tail_growth(self):
+        text = (
+            '\ufeffname,type,initial,address,comment,scope\r\nG_Demo,INT,0,,"单元,测试",VAR_GLOBAL\r\n'
+        )
+        text += "".join(f"备用值{i},INT,{i},%MW5.{200 + i},变量{i},VAR_GLOBAL\r\n" for i in range(32))
+        _, v = plan(
+            self.p, {}, variables_csv=text, programs=REQUEST["programs"], bindings=REQUEST["bindings"]
+        )
+        self.assertGreater(len(v.binary), len(self.raw))
+        self.assertEqual(len(v.binary) % 32768, 0)
+        self.assertEqual(uint(v.binary), len(v.binary) - 1)
+        self.assertEqual(variable_csv.export(v, "GVL")["csv_text"], text[1:])
+        part = variable_csv.export(v, "GVL", 1, 3)
+        self.assertEqual((part["count"], part["total"]), (3, 33))
+        self.assertEqual(variable_csv.read(part["csv_text"])[0]["name"], "备用值0")
+        self.assertEqual(v.entries[60]["variables"][0]["comment"], "单元,测试")
+        self.assertEqual(v.entries[5]["variables"][-1]["fp"], "DT231")
+        self.assertEqual(self.raw, (DEMO / "Mixed.pro").read_bytes())
+
+    def test_csv_quotes_and_unsafe_prefixes(self):
+        for comment in ("=2+3", "-f(x)", "@use", "'hello", '+foo,\n"a"'):
+            row = dict(name="G_test", type="INT", comment=comment, initial="-4")
+            _, v = plan(self.p, {}, global_variables=[row])
+            text = variable_csv.export(v, "GVL")["csv_text"]
+            self.assertIn("G_test,INT,-4,", text)
+            self.assertIn("'" + comment.split(",")[0], text)
+            self.assertEqual(variable_csv.read(text)[0]["comment"], comment)
+
+    def test_decline_malformed_or_overlapping_inputs(self):
+        header = "name,type,initial,address,comment,scope\n"
+        for invalid in (
+            {},
+            dict(global_variables=[dict(name="PROGRAM_1", type="BOOL")]),
+            dict(programs=[dict(name="Bad", code="")]),
+            dict(programs=REQUEST["programs"]),
+            dict(programs=[dict(name="Test", code="x;", external=["a"])]),
+            dict(global_variables=[dict(name="Foo", type="REAL", address="%MX0.5.1")]),
+            dict(
+                global_variables=[
+                    dict(name="a", type="DINT", address="%MD5.50"),
+                    dict(name="b", type="INT", address="%MW5.51"),
+                ]
+            ),
+            dict(global_variables=REQUEST["global_variables"] * 2),
+            dict(bindings=[dict(task="unknown", program="none")]),
+            dict(variables_csv="oops"),
+            dict(variables_csv=header + 'X,"INT,,,,VAR_GLOBAL'),
+            dict(variables_csv=header + "x,BOOL,0,,,VAR_EXTERNAL\n"),
+            dict(variables_csv=header + "x,BOOL,0,,,VAR_GLOBAL,extra\n"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                plan(self.p, {}, **invalid)
+
+    def test_corrupt_page_or_chain_cannot_be_appended_to(self):
+        catalog = Catalog(self.raw)
+        for offset in (
+            8,
+            catalog.meta[2] + 16,
+            catalog.meta[7] + 24,
+            catalog.meta[5] + 72,
+            catalog.pages[3][0][0] + 36,
+            catalog.pages[6][0][0] + 36,
+            catalog.pages[5][1][0] + 22,
+            catalog.pages[7][0][0] + 40,
+        ):
+            data = bytearray(self.raw)
+            struct.pack_into("<I", data, offset, 0)
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                Catalog(data)
+        data = bytearray(self.raw)
+        data[catalog.end] = 1
+        with self.assertRaises(ValueError):
+            plan(Project(bytes(data)), {}, **REQUEST)
+
+    def test_index_limit_no_silent_split(self):
+        with self.assertRaisesRegex(ValueError, "拆分索引页"):
+            plan(self.p, {}, global_variables=[dict(name=f"Value{i}", type="INT") for i in range(93)])
+
+    def test_manifest_stale_plan_source_and_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            path = root / "input.pro"
+            path.write_bytes(self.raw)
+            ro = Workspace([root], read_only=True)
+            ro.load(path)
+            report, _ = ro.additions_plan(**REQUEST)
+            key = report["plan_sha256"]
+            with self.assertRaisesRegex(ValueError, "只读"):
+                ro.save_additions("a", key, **REQUEST)
+            ws = Workspace([root], root / "out")
+            ws.load(path)
+            with self.assertRaisesRegex(ValueError, "计划"):
+                ws.save_additions("a", key, **(REQUEST | dict(bindings=[])))
+            self.assertFalse((root / "out").exists())
+            saved = ws.save_additions("a", key, **REQUEST)
+            self.assertEqual(ws.current.binary, self.raw)
+            verified = ws.verify_saved(saved["path"])
+            for field in (
+                "same_binary",
+                "same_objects",
+                "same_libraries",
+                "same_configuration",
+                "same_metadata",
+            ):
+                self.assertTrue(verified[field])
+            with self.assertRaisesRegex(ValueError, "已存在"):
+                ws.save_additions("a", key, **REQUEST)
+            path.write_bytes(self.raw + b"!")
+            with self.assertRaisesRegex(ValueError, "源文件已变化"):
+                ws.save_additions("b", key, **REQUEST)
+
+    def test_730_byte_layout_combined_edits(self):
+        cfg = self.p.config
+        self.assertTrue(cfg.profile)
+        self.assertEqual(cfg.model_code, 0xC14)
+        self.assertEqual(cfg.pmx.mask, 0)
+        settings = cfg.serial_changes("COM1", station=12, baud_rate=57600, protocol="Modbus RTU")
+        self.assertEqual(settings, {"330": "12", "331": "#3", "338": "#2"})
+        settings.update({"106": "503", "107": "32400", "556": "192.168.1.19"})
+        updates = {"system:" + key: v for key, v in settings.items()}
+        data = self.p.render({}, settings=updates)
+        self.p.verify(data, {}, settings=updates)
+        self.assertGreater(Catalog(data).end, Catalog(self.raw).end)
+        self.assertEqual(len(data), len(self.raw))
+        new = Project(data)
+        self.assertEqual(new.config.mirrors, {106: 503, 107: 32400})
+        self.assertEqual(new.config.public("system:338")["decoded"], 57600)
+        self.assertEqual(new.config.pmx.raw, cfg.pmx.raw)
+        self.assertEqual(new.sources, self.p.sources)

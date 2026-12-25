@@ -195,13 +195,12 @@ class ProjectIndex:
     """Read the saved object directory, including libraries, even before POUs are imported."""
 
     format = "pro"
+    legacy = False
 
     def __init__(self, binary: bytes):
         self.binary = binary
         self.sha256 = digest(binary)
-        self.version = self._attribute(b"Pro!Vers:")
-        check(self.version in VERSIONS, f"支持 {', '.join(VERSIONS)}，读到 {self.version}")
-        self.plc = self._attribute(b"PLC!Type:")
+        self._identity()
         self.objects, self.contents, self.decls = {}, {}, {}
         self.libraries = {}
         self.sysrows = {}
@@ -234,13 +233,18 @@ class ProjectIndex:
         self.root = roots[0]
         for k, (_, _parent, kind) in self.objects.items():
             if kind == 24:
-                self.libraries[k] = string(self.content(k), 32)[0]
+                self.libraries[k] = string(self.content(k), 24 if self.legacy else 32)[0]
                 check(self.libraries[k], "外部库引用为空")
 
     @property
     def user_libraries(self):
         # The navigator name need not match the .sul file stem.
         return [dict(id=k, name=self.objects[k][0], path=ref) for k, ref in self.libraries.items()]
+
+    def _identity(self):
+        self.version = self._attribute(b"Pro!Vers:")
+        check(self.version in VERSIONS, f"支持 {', '.join(VERSIONS)}，读到 {self.version}")
+        self.plc = self._attribute(b"PLC!Type:")
 
     def _attribute(self, key):
         values = set(re.findall(re.escape(key) + rb"\0([^\0]{1,256})", self.binary))
@@ -252,10 +256,12 @@ class ProjectIndex:
         return self.contents[key].unpack(16)
 
 
-class Project(ProjectIndex, ProjectView):
-    def __init__(self, binary: bytes):
-        from .configuration import Configuration
+class ProgramIndex(ProjectIndex, ProjectView):
+    """Read the navigation tree from its actual directory and binding records."""
 
+    inspection = False
+
+    def __init__(self, binary: bytes):
         super().__init__(binary)
         self.tasks, self.entries, self.sources = {}, {}, {}
         self.ladder_suffixes = {}
@@ -263,8 +269,11 @@ class Project(ProjectIndex, ProjectView):
         # GR7 I/O comments use unnamed type-51 declarations. They do not declare variables.
         self.address_comments = []
         self.task_slots = {}
+        self.task_details = []
         root = self.root
         for folder, (_, owner, kind) in self.objects.items():
+            if self.legacy and (owner == root or owner in self.libraries) and kind == 13:
+                self._entry(folder, self.objects[folder][0], kind, self.libraries.get(owner, ""))
             if kind not in (3, 4, 18, 42) or (owner != root and owner not in self.libraries):
                 continue
             for key in ids(self.content(folder)):
@@ -278,12 +287,12 @@ class Project(ProjectIndex, ProjectView):
                     self._entry(key, name, typ, self.libraries.get(owner, ""))
         expected = {k for k, (_, _, t) in self.objects.items() if t in KINDS}
         check(self.entries and set(self.entries) == expected, "存在未解析或未归属的工程对象")
-        self.config = Configuration(self, root, self.sysrows)
 
     def _task(self, key, name):
         task, pos = self.content(key), 4
-        for _ in range(3):
-            _, pos = string(task, pos)
+        fields = {}
+        for field in ("single", "interval", "priority"):
+            fields[field], pos = string(task, pos)
         programs = []
         slots = []
         for i, row in enumerate(ids(task, pos + 4)):
@@ -294,6 +303,15 @@ class Project(ProjectIndex, ProjectView):
             if value:
                 programs.append(value)
                 slots.append((pos + 8 + 4 * i, row, value))
+        self.task_details.append(
+            dict(
+                id=key,
+                name=name,
+                **fields,
+                programs=programs,
+                bindings=[dict(id=row, program=value) for _, row, value in slots],
+            )
+        )
         if programs:
             check(name not in self.tasks, "存在同名任务")
             self.tasks[name] = programs
@@ -301,14 +319,17 @@ class Project(ProjectIndex, ProjectView):
 
     def _variables(self, key):
         values = []
-        for row in ids(self.content(key), 84 if self.objects[key][2] == 12 else 4):
+        offset = 84 if self.objects[key][2] == 12 and not self.legacy else 4
+        for row in ids(self.content(key), offset):
             check(row in self.decls, f"缺少声明记录 {row}")
             rec = self.decls[row]
             typ = uint(rec.data, 8)
             check(uint(rec.data, 4) == key and typ in (50, 51, 52), f"变量归属不符 {row}")
             raw = rec.unpack(18)
             name, p = string(raw)
-            _, p = string(raw, p + 4)
+            p += 4
+            if not self.legacy:
+                _, p = string(raw, p)  # 7.x declaration GUID
             p += 2
             fields = []
             while p < len(raw):
@@ -342,8 +363,9 @@ class Project(ProjectIndex, ProjectView):
         header = key
         if typ in (15, 16, 17):
             data = self.content(key)
-            check(len(data) >= 92, f"程序记录不完整 {name}")
-            header, body = struct.unpack_from("<II", data, 84)
+            offset = 0 if self.legacy else 84
+            check(len(data) >= offset + 8, f"程序记录不完整 {name}")
+            header, body = struct.unpack_from("<II", data, offset)
             check(
                 header in self.objects
                 and body in self.objects
@@ -351,8 +373,17 @@ class Project(ProjectIndex, ProjectView):
                 and self.objects[body][1] == key,
                 "程序关联不一致",
             )
+            body_type = self.objects[body][2]
+            if body_type in (5, 8) and not self.inspection:
+                raise ValueError("IL / SFC 请用 inspect_project_structure(path=工程路径) 只读检查")
             raw = self.content(body)
-            if self.objects[body][2] == 26:
+            if body_type == 8:
+                lang = "SFC"
+                source = None
+            elif body_type == 5:
+                lang = "IL"
+                source = raw.decode("utf-16le")
+            elif body_type == 26:
                 source, pos = string(raw)
                 check(pos == len(raw) - 1, "未知 ST 结尾")
                 lang = "ST"
@@ -371,18 +402,29 @@ class Project(ProjectIndex, ProjectView):
                     "未知梯形图格式",
                 )
                 lang = GRAPHICS[self.objects[body][2]]
-                item["networks"] = ladder_count(source, lang, self.version)
-            check("\0" not in source, "代码含空字符")
-            self.sources[key] = source
+                item["networks"] = (
+                    len(networks(source)) if self.legacy else ladder_count(source, lang, self.version)
+                )
+            if source is not None:
+                check("\0" not in source, "代码含空字符")
+                self.sources[key] = source
             item.update(
                 language=lang,
                 body_id=body,
                 header_id=header,
-                return_type=string(data, 108)[0] if typ == 17 else "",
-                editable=not library and lang != "LD_GR",
+                return_type=string(data, offset + 24)[0] if typ == 17 else "",
+                editable=not self.inspection and not library and lang != "LD_GR",
             )
         item["variables"] = self._variables(header)
         self.entries[key] = item
+
+
+class Project(ProgramIndex):
+    def __init__(self, binary: bytes):
+        from .configuration import Configuration
+
+        super().__init__(binary)
+        self.config = Configuration(self, self.root, self.sysrows)
 
     def cached_steps(self):
         """Observed FP-XH single ROM_Download segment, never proof of a build."""
