@@ -1,6 +1,6 @@
 # Pro7 原生用户库 .sul
 
-FPWIN-MCP 0.12.0 可独立读写未保护的 Unicode 用户库。可以从零创建，也可以打开原库，修改后另存副本。文件操作无需安装 Pro7，无需引用库的 `.pro`，也无需从其他电脑复制松下组件或配置文件。
+FPWIN-MCP 0.12.1 可独立读写未保护的 Unicode 用户库。可以从零创建，也可以打开原库，修改后另存副本。文件操作无需安装 Pro7，无需引用库的 `.pro`，也无需从其他电脑复制松下组件或配置文件。
 
 ## 使用前检查
 
@@ -37,9 +37,9 @@ FPWIN-MCP 0.12.0 可独立读写未保护的 Unicode 用户库。可以从零创
 
 ```json
 {
-  "project_path": "下板机/主机.pro",
-  "name": "标准库",
-  "path": ".\\lib\\标准库.sul"
+  "project_path": "Mixed.pro",
+  "name": "Demo",
+  "path": ".\\Demo.sul"
 }
 ```
 
@@ -56,11 +56,11 @@ FPWIN-MCP 0.12.0 可独立读写未保护的 Unicode 用户库。可以从零创
 
 ### 只读运行示例
 
-在已安装项目的 PowerShell 中运行[只读示例](../examples/check_sul_install.py)。把路径和名称替换成实际值。示例以工程所在目录为读取范围，启动独立 MCP 会话，输出 JSON，不打开 Pro7。遇到冲突、阻止或预检失败时会以非零状态退出。
+在已安装项目的 PowerShell 中运行[只读示例](../examples/check_sul_install.py)。以下命令使用随包测试工程，预期返回 `action="install"`，表示未登记且库文件存在。预检不会实际安装。示例以工程所在目录为读取范围，启动独立 MCP 会话，输出 JSON，不打开 Pro7。遇到冲突、阻止或预检失败时会以非零状态退出。
 
 ```powershell
 $python = ".\.venv\Scripts\python.exe"
-$json = & $python -I -X utf8 .\examples\check_sul_install.py "D:\PLC\设备\主机.pro" --name "标准库" --path ".\lib\标准库.sul"
+$json = & $python -I -X utf8 .\examples\check_sul_install.py ".\demo\Mixed.pro" --name "Demo" --path ".\Demo.sul"
 if ($LASTEXITCODE -ne 0) { throw "安装前检查未通过 $json" }
 $plan = $json | ConvertFrom-Json
 if ($plan.should_install) {
@@ -79,8 +79,8 @@ from fpwin_mcp.sul_install import install_sul_if_needed
 
 result = install_sul_if_needed(
     project_path=project_file,
-    name="标准库",
-    path=r".\lib\标准库.sul",
+    name="Demo",
+    path=r".\Demo.sul",
     installer=install_in_pro7,
 )
 print(result["action"], result["installer_called"])
@@ -122,7 +122,7 @@ else:
 
 ### 读取现有库
 
-1. 用 `list_projects` 查找候选文件，调用 `open_project` 并传入 `{"path":"lib/示例.sul"}`。可用 `get_project_status` 核对 `format_code`、`counts`、`guid_count` 和 `staged_sha256`。
+1. 用 `list_projects` 查找候选文件，调用 `open_project` 并传入 `{"path":"Demo.sul"}`。可用 `get_project_status` 核对 `format_code`、`counts`、`guid_count` 和 `staged_sha256`。
 2. 用 `list_objects` 获取对象目录。用 `get_variables` 查询成员、注释、地址和初始值，或用 `get_pou_code` 查看本体。梯形图可用 `list_ladder_networks` 和 `get_ladder_network` 分网查看。
 3. 需要修改声明时，调用 `get_sul_object` 并传入对象名。按 `next_offset` 拼接所有 `definition`，确认每页的 `staged_sha256` 相同。定义中保留代码和注释，去掉由服务维护的标识与时间戳。默认每页 12000 个字符，上限 50000。
 4. 用 `compare_libraries` 的 `kind=ALL` 比较 FB、FUN、DUT。跨 `.sul` 与 `.pro` 比较时，工具会忽略库中无注释、无地址且初值为 FALSE 的默认首对 EN/ENO，以及本体末尾的换行。返回值 `normalization` 标明这一处理。需要逐项查看原始差异时用 `get_object_diff`。

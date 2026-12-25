@@ -1,4 +1,4 @@
-# FPWIN-MCP 0.12.0 本机知识库
+# FPWIN-MCP 0.12.1 本机知识库
 
 将松下安装目录里的 Pro7 HTML 帮助和 GR7 PDF 操作指南索引到本机 SQLite 数据库。两类资料可单独使用。设备支持判断只读取 **Pro7 的两张官方机型表**。GR7 指南用于检索和定位原文。
 
@@ -7,7 +7,7 @@
 Windows x64、Python 3.12 的离线安装包包含建库程序和依赖。每位工程师在自己的电脑运行安装程序，使用自己安装的产品资料。安装目录可含空格和中文。
 
 ```powershell
-py -3.12 .\install.py --root "D:\PLC\工程" --read-only
+py -3.12 .\install.py --root ".\demo" --read-only
 ```
 
 安装程序在常用 Panasonic 安装目录查找手册，完成后显示产品、语言和数量。本机缺少资料时保留工程服务。`--skip-index` 可保留已有索引并跳过自动建库。命令行独立建库无需打开工程。

@@ -20,7 +20,7 @@
   <meta name="twitter:title" content="FPWIN-MCP · 让 AI 助手读写松下 PLC 工程">
   <meta name="twitter:description" content="让 Codex 等 AI 助手在本机读写松下 FPWIN Pro 7 和 GR7 工程。支持 7.7.5 梯形图内嵌 ST 读写、7.7.4 兼容副本预检、.sul 用户库和离线编译。">
   <link rel="icon" href="./assets/readme-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./assets/style.css?v=0.12.0">
+  <link rel="stylesheet" href="./assets/style.css?v=0.12.1">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -31,7 +31,7 @@
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
     "runtimePlatform": "Python 3.11+",
-    "version": "0.12.0",
+    "version": "0.12.1",
     "inLanguage": "zh-Hans",
     "keywords": [
       "Model Context Protocol",
@@ -59,7 +59,7 @@
       <a class="brand" href="./" aria-label="FPWIN-MCP · 项目首页">
         <img src="./assets/readme-mark.svg" width="32" height="32" alt="">FPWIN-MCP
       </a>
-      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.0" title="发布记录">v0.12.0</a>
+      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.1" title="发布记录">v0.12.1</a>
       <nav aria-label="网站导航">
         <a href="#examples">对话示例</a>
         <a href="#features">工具能力</a>
@@ -76,32 +76,31 @@
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
         <h1 id="title">让 <span>AI 助手</span>读写松下 PLC 工程</h1>
-        <p>把本地 FPWIN Pro 7 和 GR7 工程接入 Codex 等支持 MCP 的 AI 客户端。<br>v0.12.0 支持<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/pro7-775.md">读写 7.7.5 内嵌 ST 网络，预检并另存 7.7.4 兼容副本</a>。</p>
+        <p>把本地 FPWIN Pro 7 和 GR7 工程接入 Codex 等支持 MCP 的 AI 客户端。<br>v0.12.1 随包提供 6 份测试 Demo，也可<a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-demo.zip">单独下载 Demo</a>。</p>
         <div class="actions">
           <a class="button primary" href="#start">接入 AI 助手<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip" title="Windows x64 离线包，需 CPython 3.12"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>下载 Windows 离线包</a>
+          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip" title="Windows x64 离线包，需 CPython 3.12"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>下载 Windows 离线包</a>
         </div>
       </section>
 
       <section class="examples wrap" id="examples" aria-labelledby="examples-title">
         <div class="caption">
           <h2 id="examples-title"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-5 4v-4Z"/><path d="M7 10h.2m4.7 0h.2m4.7 0h.2" stroke-width="2.4"/></svg>试着这样问 AI</h2>
-          <p>复制到已接入 fpwin 的客户端，替换示例文件名即可。</p>
+          <p>把工程目录设为 demo，复制提问即可试用。</p>
         </div>
         <div class="chooser prompts" data-chooser>
           <div class="options" role="tablist" aria-label="对话示例" hidden></div>
           <section id="prompt-1" data-panel>
-            <h3>首次连接</h3>
-            <p class="question" data-text>请用 fpwin 检查当前的读写模式和工程目录，确认能否读取 .sul 用户库。
-列出这些目录中的松下 PLC 工程和用户库，全程只读，不修改任何文件。</p>
+            <h3>计数对比</h3>
+            <p class="question" data-text>请用 fpwin 比较 Line_B.asc 和 Reference.asc 中的 FB_Count，列出改动的 ST 语句，再找出调用它的程序、梯形图网络号和实例名。全程只读。</p>
             <div class="panel-foot">
-              <div class="tools"><span>只读可用</span><code>get_project_status</code><code>list_projects</code><code>get_sul_status</code></div>
+              <div class="tools"><span>只读可用</span><code>compare_libraries</code><code>get_object_diff</code><code>get_call_graph</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
             </div>
           </section>
           <section id="prompt-inline" data-panel>
             <h3>内嵌 ST</h3>
-            <p class="question" data-text>请用 fpwin 打开 Mixed.pro，确认 Program_1 第 2 网是 ST 后，把 DT100 的赋值改成 2345，保留相邻梯形图。先展示差异，等我确认后另存并复读副本。</p>
+            <p class="question" data-text>请用 fpwin 打开 Mixed.pro，确认 Program_1 第 2 网是 ST 后，把 DT100 的赋值改成 2345，保留其他语句和相邻网络。先展示差异，等我确认后另存并回读副本。</p>
             <div class="panel-foot">
               <div class="tools"><span class="needs-copy">需副本模式</span><code>get_ladder_network</code><code>set_st_network</code><code>preview_changes</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
@@ -109,47 +108,47 @@
           </section>
           <section id="prompt-compat" data-panel>
             <h3>降版预检</h3>
-            <p class="question" data-text>请用 fpwin 只读检查 7.7.5 工程 Mixed.pro 能否另存为 7.7.4 兼容副本。列出需转换的网络、拟修改的代码、配套库和阻断原因，先不要生成文件。</p>
+            <p class="question" data-text>请用 fpwin 预检 Mixed.pro 另存为 Pro7 7.7.4 兼容副本的方案。列出需要转换的网络和阻断项，再对照 Legacy.pro 中的独立 ST 本体。全程只读。</p>
             <div class="panel-foot">
-              <div class="tools"><span>只读可用</span><code>open_project</code><code>inspect_pro7_downgrade</code></div>
+              <div class="tools"><span>只读可用</span><code>open_project</code><code>inspect_pro7_downgrade</code><code>get_pou_code</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
             </div>
           </section>
           <section id="prompt-2" data-panel>
             <h3>调用追踪</h3>
-            <p class="question" data-text>请用 fpwin 打开上板机.pro，查找调用 FB_进板 的梯形图网络。按程序名、网络号和实例名列出结果，并说明每处调用的启动条件。</p>
+            <p class="question" data-text>请用 fpwin 打开 Line_B.asc，查找调用 FB_Count 的梯形图网络，列出程序名、网络号、标题和实例名。</p>
             <div class="panel-foot">
               <div class="tools"><span>只读可用</span><code>open_project</code><code>get_call_graph</code><code>get_ladder_network</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
             </div>
           </section>
           <section id="prompt-3" data-panel>
-            <h3>GR7 程序</h3>
-            <p class="question" data-text>请用 fpwin 在设备.fpx 中查找所有写入 Y0 的程序块和网络。解释每条并联支路的接通条件，标注无法确认的部分。</p>
+            <h3>GR7 支路</h3>
+            <p class="question" data-text>请用 fpwin 检查本机 GR7 文件后端。若可用，找出 Parallel.fpx 中写入 R10 的程序块和网络，解释每条并联支路的接通条件。若不可用，只读取文件头。</p>
             <div class="panel-foot">
-              <div class="tools"><span>只读可用</span><code>get_gr7_program</code><code>search_gr7_devices</code><code>get_gr7_network</code></div>
+              <div class="tools"><span>只读可用</span><code>get_gr7_native_status</code><code>search_gr7_devices</code><code>get_gr7_network</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
             </div>
           </section>
           <section id="prompt-4" data-panel>
             <h3>用户库</h3>
-            <p class="question" data-text>请用 fpwin 打开标准库.sul，把 F_Add 里的 iValue + 1 改为 iValue + 2。先展示差异，等我确认后再另存为新库并回读核对。</p>
+            <p class="question" data-text>请用 fpwin 打开 Demo.sul，把 F_Add 里的 iValue + 1 改为 iValue + 2。先展示差异，等我确认后再另存为新库并回读核对。</p>
             <div class="panel-foot">
               <div class="tools"><span class="needs-copy">需副本模式</span><code>get_sul_object</code><code>set_pou_code</code><code>preview_changes</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
             </div>
           </section>
           <section id="prompt-5" data-panel>
-            <h3>指令查询</h3>
-            <p class="question" data-text>请用 fpwin 查阅本机 Pro7 帮助，核对 FP-XH C60T 是否支持 F385。列出参数、机型限制和原文出处。</p>
+            <h3>通讯参数</h3>
+            <p class="question" data-text>请用 fpwin 读取 Mixed.pro 中 PLC 侧 COM1 的站号、模式和速度原始值，保留枚举代码。另列电脑端的连接参数。</p>
             <div class="panel-foot">
-              <div class="tools"><span>只读可用</span><code>get_instruction</code><code>check_instruction_support</code><code>get_manual_topic</code></div>
+              <div class="tools"><span>只读可用</span><code>open_project</code><code>get_communication_parameters</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
             </div>
           </section>
           <section id="prompt-6" data-panel>
             <h3>离线编译</h3>
-            <p class="question" data-text>请用 fpwin 检查本机 Pro7 是否可用，再编译下板机.pro 的临时副本。列出错误和警告，并标明能定位的 ST 行号或梯形图网络号。</p>
+            <p class="question" data-text>请用 fpwin 检查本机 Pro7 版本。若已安装 7.7.5，编译 Mixed.pro 的临时副本。列出错误和警告，并标明能定位的 ST 行号或梯形图网络号。</p>
             <div class="panel-foot">
               <div class="tools"><span class="needs-copy">需副本模式</span><code>get_pro7_status</code><code>open_project</code><code>compile_project</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
@@ -211,17 +210,17 @@
         <ol class="steps">
           <li>
             <h3>准备本地环境</h3>
-            <p>在 Windows x64 上安装 64 位 CPython 3.12。下载并解压<a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip">离线包</a>，在含有 <code>install.py</code> 的目录打开 PowerShell。也可以<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#快速安装">从源码安装</a>。</p>
+            <p>在 Windows x64 上安装 64 位 CPython 3.12。下载并解压<a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip">离线包</a>，在含有 <code>install.py</code> 的目录打开 PowerShell。也可以<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#快速安装">从源码安装</a>。</p>
           </li>
           <li>
             <h3>选择 AI 可以执行的操作</h3>
-            <p>先复制命令，将 <code>D:\PLC\Projects</code> 替换为已有的工程目录后再运行。安装程序会生成客户端配置，并尝试索引本机手册。</p>
+            <p>下方命令使用随包的 demo 目录，跳过手册索引。首次试用建议选择只读模式。</p>
             <div class="chooser commands" data-chooser>
               <div class="options" role="tablist" aria-label="选择工作模式" hidden></div>
               <section id="mode-1" data-panel>
                 <h4>只读模式</h4>
-                <p>AI 可查看工程、检索手册和检查用户库，不能保存修改。</p>
-                <pre><code data-text>py -3.12 .\install.py --root "D:\PLC\Projects" --read-only</code></pre>
+                <p>查看测试工程、对比计数逻辑和追踪调用，全程只读。</p>
+                <pre><code data-text>py -3.12 .\install.py --root ".\demo" --read-only --skip-index</code></pre>
                 <div class="panel-foot">
                   <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9 0h7"/></svg> PowerShell</span>
                   <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制命令</span></button>
@@ -229,8 +228,8 @@
               </section>
               <section id="mode-2" data-panel>
                 <h4>副本模式</h4>
-                <p>AI 可编辑并另存新文件。将 D:\PLC\Review 换成你的副本输出目录。</p>
-                <pre><code data-text>py -3.12 .\install.py --root "D:\PLC\Projects" --output "D:\PLC\Review"</code></pre>
+                <p>AI 可编辑 Demo，并把新副本保存到 work\demo-copies。</p>
+                <pre><code data-text>py -3.12 .\install.py --root ".\demo" --output ".\work\demo-copies" --skip-index</code></pre>
                 <div class="panel-foot">
                   <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9 0h7"/></svg> PowerShell</span>
                   <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制命令</span></button>
@@ -240,7 +239,7 @@
           </li>
           <li>
             <h3>加载配置并验证连接</h3>
-            <p>使用 Codex 时，把 <code>fpwin.local.toml</code> 中的 <code>[mcp_servers.fpwin]</code> 段合并到客户端配置。使用 JSON 客户端时，合并 <code>fpwin.local.json</code> 中的 <code>mcpServers.fpwin</code> 条目。重新加载服务后，在对话中发送<a href="#examples" data-first>首次连接示例</a>。</p>
+            <p>使用 Codex 时，把 <code>fpwin.local.toml</code> 中的 <code>[mcp_servers.fpwin]</code> 段合并到客户端配置。使用 JSON 客户端时，合并 <code>fpwin.local.json</code> 中的 <code>mcpServers.fpwin</code> 条目。重新加载服务后，在对话中发送<a href="#examples" data-first>计数对比示例</a>。</p>
           </li>
         </ol>
       </div>

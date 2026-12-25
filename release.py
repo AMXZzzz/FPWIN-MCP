@@ -22,6 +22,32 @@ README_ASSETS = {
     PREFIX + "docs/assets/readme-checks.svg",
     PREFIX + "docs/assets/readme-runtime.svg",
 }
+# Keep the exception to the no-project-files policy exact. Replacing an example
+# with another project of the same name must fail the release build.
+DEMO_SHA256 = {
+    "Demo.sul": "0e195efdb43400b25fa624f256f47f650266a5f7031e6d2b7ad601974bbd1e89",
+    "Legacy.pro": "0847467d32211f99d33fa3f86a54c8fbd34180c282348f885c9656e416f401d9",
+    "Line_B.asc": "7447021f9a7693074c477a376b25758c9faef516be7e0274d865df1243a9565b",
+    "Mixed.pro": "caa92750b83dcaca470529fee2d0a64364e81c5b534fb9a192164e7e3affac97",
+    "Parallel.fpx": "a9d932833b95246299b0d244a2cf8a5d4d84924cd865e4df7f28deb51de0fcda",
+    "Reference.asc": "05a9c947568a5518897b9cabba636aa30580ba470b86d5e575ae04e541ba86fa",
+}
+
+
+def package_demo(source, output):
+    """Check the Git archive before producing a separate, self-contained demo ZIP."""
+    root = PREFIX + "demo/"
+    names = {root + f for f in (*DEMO_SHA256, "README.md")}
+    files = [f for f in source.namelist() if f.startswith(root) and not f.endswith("/")]
+    if len(files) != len(names) or set(files) != names:
+        raise SystemExit("Missing, duplicate or unreviewed files in demo/")
+    for name, expected in DEMO_SHA256.items():
+        if hashlib.sha256(source.read(root + name)).hexdigest() != expected:
+            raise SystemExit(f"Demo file changed: {name}")
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        for f in files:
+            z.writestr(f.removeprefix(PREFIX), source.read(f))
+    return names
 
 
 def checksums(files):
@@ -47,17 +73,19 @@ def main():
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
         source = tmp / f"{BASENAME}-source.zip"
+        demo = tmp / f"{BASENAME}-demo.zip"
         subprocess.run(
             ["git", "archive", "--format=zip", "--prefix=" + PREFIX, "--output", str(source), revision],
             check=True,
             cwd=HERE,
         )
         with zipfile.ZipFile(source) as z:
+            reviewed = package_demo(z, demo)
             missing = README_ASSETS.difference(z.namelist())
             if missing:
                 raise SystemExit(f"Missing README assets in source package: {sorted(missing)}")
             for f in z.namelist():
-                if f.endswith("/") or f == PREFIX + ".gitignore" or f in README_ASSETS:
+                if f.endswith("/") or f == PREFIX + ".gitignore" or f in README_ASSETS or f in reviewed:
                     continue
                 if Path(f).suffix.lower() not in (".py", ".md", ".toml") and f not in (
                     PREFIX + ".gitattributes",
@@ -74,7 +102,7 @@ def main():
             check=True,
         )
         wheel = tmp / f"fpwin_mcp-{__version__}-py3-none-any.whl"
-        outputs = [source, wheel]
+        outputs = [source, wheel, demo]
         if args.offline:
             platform = sysconfig.get_platform()
             tag = f"{sys.implementation.name}{sys.version_info.major}{sys.version_info.minor}"

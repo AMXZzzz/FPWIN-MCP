@@ -1,6 +1,6 @@
 # PLC 配置操作指南
 
-适用于 FPWIN-MCP 0.12.0 和 FPWIN Pro 7.7.4 / 7.7.5 已识别布局的离线 `.pro` 工程。首次使用建议先用 `--read-only` 检查文件。`.asc` 和导入 ZIP 缺少完整的原生硬件配置，配置工具会拒绝这些输入。
+适用于 FPWIN-MCP 0.12.1 和 FPWIN Pro 7.7.4 / 7.7.5 已识别布局的离线 `.pro` 工程。首次使用建议先用 `--read-only` 检查文件。`.asc` 和导入 ZIP 缺少完整的原生硬件配置，配置工具会拒绝这些输入。
 
 本机已建 Pro7 索引时，用 `get_system_register(field_id="330")` 将工程字段与检索结果一起查阅。用 `check_plc_compatibility(plc="FP-XH C60ET")` 检查程序中的引用和地址变动。详见[知识库指南](offline-manual.md)。
 

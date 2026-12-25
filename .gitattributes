@@ -3,6 +3,8 @@
 *.cmd text eol=crlf
 *.pro binary
 *.sul binary
+*.fpx binary
+demo/*.asc -text whitespace=cr-at-eol
 *.zip binary
 *.png binary
 docs/index.html export-ignore

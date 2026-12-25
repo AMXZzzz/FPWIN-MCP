@@ -48,3 +48,13 @@ review.json
 *.fpxparam
 *.fpxprofile
 *.fpxplan.json
+
+# Only the reviewed synthetic demo set may be tracked here.
+/demo/*
+!/demo/README.md
+!/demo/Reference.asc
+!/demo/Line_B.asc
+!/demo/Mixed.pro
+!/demo/Legacy.pro
+!/demo/Demo.sul
+!/demo/Parallel.fpx

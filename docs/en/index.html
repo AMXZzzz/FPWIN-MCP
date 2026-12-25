@@ -20,7 +20,7 @@
   <meta name="twitter:title" content="FPWIN-MCP · Panasonic PLC tools for AI assistants">
   <meta name="twitter:description" content="Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.">
   <link rel="icon" href="../assets/readme-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../assets/style.css?v=0.12.0">
+  <link rel="stylesheet" href="../assets/style.css?v=0.12.1">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -31,7 +31,7 @@
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
     "runtimePlatform": "Python 3.11+",
-    "version": "0.12.0",
+    "version": "0.12.1",
     "inLanguage": "en",
     "keywords": [
       "Model Context Protocol",
@@ -59,7 +59,7 @@
       <a class="brand" href="./" aria-label="FPWIN-MCP · Project home">
         <img src="../assets/readme-mark.svg" width="32" height="32" alt="">FPWIN-MCP
       </a>
-      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.0" title="Release notes">v0.12.0</a>
+      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.1" title="Release notes">v0.12.1</a>
       <nav aria-label="Main navigation">
         <a href="#examples">Prompts</a>
         <a href="#features">Tools</a>
@@ -76,31 +76,31 @@
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
         <h1 id="title">Connect your <span>AI assistant</span> <br>to Panasonic PLC projects</h1>
-        <p>Ask Codex or another MCP client to inspect local FPWIN Pro 7 and GR7 projects. <br>In v0.12.0, <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#pro7-775-inline-st-and-774-copies">edit inline ST in Pro7 7.7.5 and check compatibility with 7.7.4</a>.</p>
+        <p>Inspect local FPWIN Pro 7 and GR7 projects with Codex or another MCP client. <br>v0.12.1 includes six test files. <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-demo.zip">Download the demo files separately</a>.</p>
         <div class="actions">
           <a class="button primary" href="#start">Connect your AI assistant<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip" title="Offline kit for Windows x64, requires CPython 3.12"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download for Windows</a>
+          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip" title="Offline kit for Windows x64, requires CPython 3.12"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download for Windows</a>
         </div>
       </section>
 
       <section class="examples wrap" id="examples" aria-labelledby="examples-title">
         <div class="caption">
           <h2 id="examples-title"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-5 4v-4Z"/><path d="M7 10h.2m4.7 0h.2m4.7 0h.2" stroke-width="2.4"/></svg>Ask your AI assistant</h2>
-          <p>Copy a prompt into your connected AI client and replace the sample file names.</p>
+          <p>Connect the demo folder, then copy a prompt into your AI client.</p>
         </div>
         <div class="chooser prompts" data-chooser>
           <div class="options" role="tablist" aria-label="Prompts" hidden></div>
           <section id="prompt-1" data-panel>
-            <h3>Connect</h3>
-            <p class="question" data-text>Use fpwin to check my access mode, project folders and .sul support. List the Panasonic PLC projects and user libraries you find without changing any files.</p>
+            <h3>Compare</h3>
+            <p class="question" data-text>Use fpwin to compare FB_Count in Line_B.asc with Reference.asc. Show the changed ST line and the caller, ladder network number and instance. Keep this read-only.</p>
             <div class="panel-foot">
-              <div class="tools"><span>Read-only</span><code>get_project_status</code><code>list_projects</code><code>get_sul_status</code></div>
+              <div class="tools"><span>Read-only</span><code>compare_libraries</code><code>get_object_diff</code><code>get_call_graph</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
             </div>
           </section>
           <section id="prompt-inline" data-panel>
             <h3>Inline ST</h3>
-            <p class="question" data-text>Use fpwin to open Mixed.pro and check that network 2 in Program_1 is ST. Change the DT100 assignment to 2345 and show the diff. Wait for my approval before saving and verifying a copy.</p>
+            <p class="question" data-text>Use fpwin to open Mixed.pro and check that network 2 in Program_1 is ST. Change only the DT100 assignment to 2345. Show the diff and wait for approval before saving and verifying a copy.</p>
             <div class="panel-foot">
               <div class="tools"><span class="needs-copy">Copy mode required</span><code>get_ladder_network</code><code>set_st_network</code><code>preview_changes</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
@@ -108,15 +108,15 @@
           </section>
           <section id="prompt-compat" data-panel>
             <h3>7.7.4 check</h3>
-            <p class="question" data-text>Use fpwin to check whether Mixed.pro from Pro7 7.7.5 can be saved for 7.7.4. Show the proposed changes and any blockers, including library issues. Keep the check read-only.</p>
+            <p class="question" data-text>Use fpwin to preview the Pro7 7.7.4 conversion of Mixed.pro. List affected networks and blockers. Compare the proposed code with the standalone ST body in Legacy.pro. Keep this read-only.</p>
             <div class="panel-foot">
-              <div class="tools"><span>Read-only</span><code>open_project</code><code>inspect_pro7_downgrade</code></div>
+              <div class="tools"><span>Read-only</span><code>open_project</code><code>inspect_pro7_downgrade</code><code>get_pou_code</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
             </div>
           </section>
           <section id="prompt-2" data-panel>
             <h3>Ladder</h3>
-            <p class="question" data-text>Use fpwin to open Loader.pro and find the ladder networks that call FB_Infeed. List the programs, network numbers and instance names, and explain when each call runs.</p>
+            <p class="question" data-text>Use fpwin to open Line_B.asc and find the ladder networks calling FB_Count. List the program, network number, title and instance name.</p>
             <div class="panel-foot">
               <div class="tools"><span>Read-only</span><code>open_project</code><code>get_call_graph</code><code>get_ladder_network</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
@@ -124,31 +124,31 @@
           </section>
           <section id="prompt-3" data-panel>
             <h3>GR7</h3>
-            <p class="question" data-text>Use fpwin to find the program blocks and networks that write to Y0 in Machine.fpx. Explain when each parallel branch conducts and flag any unresolved conditions.</p>
+            <p class="question" data-text>Use fpwin to check the local GR7 backend. If available, find the block and network writing R10 in Parallel.fpx and explain the parallel branches. Otherwise read only the file header.</p>
             <div class="panel-foot">
-              <div class="tools"><span>Read-only</span><code>get_gr7_program</code><code>search_gr7_devices</code><code>get_gr7_network</code></div>
+              <div class="tools"><span>Read-only</span><code>get_gr7_native_status</code><code>search_gr7_devices</code><code>get_gr7_network</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
             </div>
           </section>
           <section id="prompt-4" data-panel>
-            <h3>Libraries</h3>
-            <p class="question" data-text>Use fpwin to open Standard.sul and change iValue + 1 to iValue + 2 in F_Add. Show the diff first. Wait for my approval, then save a new copy and verify it by reading it back.</p>
+            <h3>Library</h3>
+            <p class="question" data-text>Use fpwin to open Demo.sul and change iValue + 1 to iValue + 2 in F_Add. Show the diff first. Wait for approval, then save a new library and verify it by reading it back.</p>
             <div class="panel-foot">
               <div class="tools"><span class="needs-copy">Copy mode required</span><code>get_sul_object</code><code>set_pou_code</code><code>preview_changes</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
             </div>
           </section>
           <section id="prompt-5" data-panel>
-            <h3>Manuals</h3>
-            <p class="question" data-text>Use fpwin to check the local Pro7 help for F385 support on the FP-XH C60T. Include the parameters, model restrictions and source pages.</p>
+            <h3>COM1</h3>
+            <p class="question" data-text>Use fpwin to read the PLC station number, mode and speed for COM1 in Mixed.pro. Keep the raw codes. Show the PC connection settings separately.</p>
             <div class="panel-foot">
-              <div class="tools"><span>Read-only</span><code>get_instruction</code><code>check_instruction_support</code><code>get_manual_topic</code></div>
+              <div class="tools"><span>Read-only</span><code>open_project</code><code>get_communication_parameters</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
             </div>
           </section>
           <section id="prompt-6" data-panel>
             <h3>Build</h3>
-            <p class="question" data-text>Use fpwin to check that Pro7 is available. Rebuild a temporary copy of Unloader.pro and list any errors and warnings with ST line or ladder network numbers where available.</p>
+            <p class="question" data-text>Use fpwin to check the local Pro7 version. If 7.7.5 is installed, build a temporary copy of Mixed.pro. List any errors and warnings with ST line or network numbers where available.</p>
             <div class="panel-foot">
               <div class="tools"><span class="needs-copy">Copy mode required</span><code>get_pro7_status</code><code>open_project</code><code>compile_project</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
@@ -210,17 +210,17 @@
         <ol class="steps">
           <li>
             <h3>Prepare your computer</h3>
-            <p>Install 64-bit CPython 3.12 on Windows x64. Download and extract the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip">offline kit</a>, then open PowerShell in the folder containing <code>install.py</code>. You can also <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#demo">install from source</a>.</p>
+            <p>Install 64-bit CPython 3.12 on Windows x64. Download and extract the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip">offline kit</a>, then open PowerShell in the folder containing <code>install.py</code>. You can also <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#demo">install from source</a>.</p>
           </li>
           <li>
             <h3>Choose what your assistant can do</h3>
-            <p>Copy the command and replace <code>D:\PLC\Projects</code> with an existing project folder before running it. The installer generates a client configuration and looks for local manuals to index.</p>
+            <p>Both commands use the bundled demo folder and skip manual indexing. Start with read-only mode.</p>
             <div class="chooser commands" data-chooser>
               <div class="options" role="tablist" aria-label="Select the access mode" hidden></div>
               <section id="mode-1" data-panel>
                 <h4>Read-only mode</h4>
-                <p>Inspect projects, search manuals and check libraries without saving changes.</p>
-                <pre><code data-text>py -3.12 .\install.py --root "D:\PLC\Projects" --read-only</code></pre>
+                <p>Inspect test files, compare counter logic and trace calls without saving changes.</p>
+                <pre><code data-text>py -3.12 .\install.py --root ".\demo" --read-only --skip-index</code></pre>
                 <div class="panel-foot">
                   <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9 0h7"/></svg> PowerShell</span>
                   <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy command</span></button>
@@ -228,8 +228,8 @@
               </section>
               <section id="mode-2" data-panel>
                 <h4>Copy mode</h4>
-                <p>Edit and save new copies. Replace D:\PLC\Review with your output folder.</p>
-                <pre><code data-text>py -3.12 .\install.py --root "D:\PLC\Projects" --output "D:\PLC\Review"</code></pre>
+                <p>Edit the demos and save new copies in work\demo-copies.</p>
+                <pre><code data-text>py -3.12 .\install.py --root ".\demo" --output ".\work\demo-copies" --skip-index</code></pre>
                 <div class="panel-foot">
                   <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9 0h7"/></svg> PowerShell</span>
                   <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy command</span></button>
@@ -239,7 +239,7 @@
           </li>
           <li>
             <h3>Load the configuration and verify the connection</h3>
-            <p>For Codex, merge the <code>[mcp_servers.fpwin]</code> section of <code>fpwin.local.toml</code> into your client configuration. For JSON clients, merge the <code>mcpServers.fpwin</code> entry from <code>fpwin.local.json</code>. Reload the service and send the <a href="#examples" data-first>first connection prompt</a> in chat.</p>
+            <p>For Codex, merge the <code>[mcp_servers.fpwin]</code> section of <code>fpwin.local.toml</code> into your client configuration. For JSON clients, merge the <code>mcpServers.fpwin</code> entry from <code>fpwin.local.json</code>. Reload the service and send the <a href="#examples" data-first>counter comparison prompt</a> in chat.</p>
           </li>
         </ol>
       </div>

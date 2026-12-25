@@ -4,11 +4,11 @@
 
 **FPWIN-MCP** is a local Model Context Protocol (MCP) server for Panasonic FPWIN Pro 7 and FPWIN GR7. Connect an AI client such as Codex over stdio to inspect projects, trace function block calls, edit user libraries and run offline Pro7 builds on copies.
 
-**v0.12.0 · Python 3.11+ · MCP stdio · 48 tools in read-only mode · 75 in copy mode**
+**v0.12.1 · Python 3.11+ · MCP stdio · 48 tools in read-only mode · 75 in copy mode**
 
-[Download the Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/FPWIN-MCP-0.12.0-win-amd64-cpython312-offline.zip) · [Checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.0/SHA256SUMS) · [Connect your client](#connect)
+[Download the Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip) · [Download just the demo files](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-demo.zip) · [Checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/SHA256SUMS) · [Connect your client](#connect)
 
-**New in [v0.12.0](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.0)** · Edit inline Structured Text (ST) in Pro7 7.7.5 ladder and function block diagrams, or preview a [7.7.4 compatibility copy](#pro7-775-inline-st-and-774-copies). Rebuild the copy in the target IDE before use.
+**New in [v0.12.1](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.1)** · The source and offline packages include [six offline test files](demo/README.md). Try the prompts below without supplying a project. The standalone demo ZIP contains only the test files and instructions.
 
 ## Demo
 
@@ -17,7 +17,7 @@ Open PowerShell on Windows with Git and Python 3.12 installed. The source instal
 ```powershell
 git clone https://github.com/AMXZzzz/FPWIN-MCP.git
 Set-Location FPWIN-MCP
-py -3.12 .\install.py --read-only --skip-index
+py -3.12 .\install.py --root ".\demo" --read-only --skip-index
 & .\.venv\Scripts\python.exe -I -m fpwin_mcp --demo
 ```
 
@@ -28,27 +28,33 @@ The demo generates two ASC files in a temporary directory and starts a read-only
 +    value := value + 2;
 ```
 
-The files are removed when the demo exits. You should see `"different": 1` and `"function_block": "FB_Count"`. The command does not open a project from your workstation.
+The command removes its temporary files on exit. The six files in `demo/` stay available for your AI client. You should see `"different": 1` and `"function_block": "FB_Count"`. The command does not open a project from your workstation.
 
 ## Connect
 
-1. On Windows x64 with 64-bit CPython 3.12, extract the offline kit and open PowerShell in the folder containing `install.py`. You can also use the source checkout above. Run the installer with an existing project folder. Replace the example path below with your own. Repeat `--root` for multiple folders.
+1. On Windows x64 with 64-bit CPython 3.12, extract the offline kit and open PowerShell in the folder containing `install.py`. Use the command below to allow access to the bundled `demo` folder. If you ran the source installation above, continue with step 2.
 2. Copy the generated `[mcp_servers.fpwin]` section from `fpwin.local.toml` into your Codex configuration, or merge `mcpServers.fpwin` from `fpwin.local.json` into a compatible JSON client. The installer never edits a client's global settings.
 3. Reload the service. Try `get_project_status`, `list_projects` and `open_project`. Both configuration files contain absolute local paths. Generate new ones on each machine.
 
 ```powershell
-py -3.12 .\install.py --read-only --root "D:\PLC\Projects"
+py -3.12 .\install.py --root ".\demo" --read-only --skip-index
 $python = ".\.venv\Scripts\python.exe"
-& $python -I -X utf8 -m fpwin_mcp --root "D:\PLC\Projects" --read-only --doctor
+& $python -I -X utf8 -m fpwin_mcp --root ".\demo" --read-only --doctor
 ```
 
-Try these requests with your own file names.
+Try these read-only prompts with the supplied files.
 
-- “In Mixed.pro, list the networks in Program_1. Change the DT100 assignment in ST network 2 to 2345. Show the diff before saving a copy.”
-- “Check if Mixed.pro can be saved for Pro7 7.7.4. Show the proposed conversions and blockers without writing any files.”
-- “Compare the function blocks in Line_B.asc against Reference.asc. Show only the differences and the networks that call the changed blocks.”
-- “Open Line_A.pro in read-only mode. List the PLC model, task order and serial settings. Separate PC connection parameters from PLC configuration.”
-- “Check this project against FP-XH C60ET. List the instruction exceptions and system variables whose addresses change.”
+> Use fpwin to compare FB_Count in Line_B.asc with Reference.asc. Show the changed ST line and the caller, network number and instance. Keep this read-only.
+
+Expect the increment to change from 1 to 2 in `FB_Count`. The call is in `Main`, network 1, instance `counter`.
+
+- “Compare FB_Count in Reference.asc and Line_B.asc against Demo.sul. Which one differs?”
+- “Open Mixed.pro. Show each network type in Program_1 and explain how ST network 2 calculates DT101.”
+- “Read the raw COM1 station, protocol and speed codes from Mixed.pro. Show PC connection settings separately. Keep the original codes.”
+- “Check whether Mixed.pro can be saved for Pro7 7.7.4. List blockers and compare the proposed ST with Legacy.pro. Do not write any files.”
+- “Check the GR7 backend. If available, find the network writing R10 in Parallel.fpx and explain the parallel branches. Otherwise read only the header.”
+
+In [copy mode](#saving-a-copy), try “In Mixed.pro, change the DT100 assignment in Program_1 ST network 2 to 2345. Show the diff before saving a copy.” You can also edit `F_Add` in `Demo.sul`. Keep all examples offline. Never download these files to a PLC.
 
 Each stdio process has its own project snapshot. The service opens local files and sends selected results to the client. Check your client's data policies before sharing PLC code with an external model.
 
@@ -68,7 +74,7 @@ Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/
 
 Use `list_ladder_networks` to find ST networks in LD or FBD. Read `st_code` with `get_ladder_network`. Pass the complete replacement body and that network's hash to `set_st_network`. To insert a new network, call `insert_st_network` with the **POU** hash from `get_pou_code` and `after_network` (0 inserts first). Preview and save a copy. A normal save retains the original version. Use `version="7.7.5.0"` when creating a new user library with inline ST.
 
-For a saved 7.7.5.0 `.pro`, run `inspect_pro7_downgrade` and review the diff and blockers. Pass the returned `plan_sha256` to `save_pro7_downgrade` to create a separate 7.7.4.0 folder. ST with empty graphical networks becomes a standalone ST body. With real LD logic, only simple assignments can be lowered to E_MOVE. Check the resulting step count. Complex mixed logic, unsupported instructions and ambiguous string encodings block conversion. All 174 local tests passed. The previous parser read both sample copies, and Pro7 7.7.5.0 compiled them. One conversion to E_MOVE increased the step count from 47 to 52. A full rebuild in **7.7.4** is still required. See [test results and limitations](docs/pro7-775.md).
+For a saved 7.7.5.0 `.pro`, run `inspect_pro7_downgrade` and review the diff and blockers. Pass the returned `plan_sha256` to `save_pro7_downgrade` to create a separate 7.7.4.0 folder. ST with empty graphical networks becomes a standalone ST body. With real LD logic, only simple assignments can be lowered to E_MOVE. Check the resulting step count. Complex mixed logic, unsupported instructions and ambiguous string encodings block conversion. All 180 local tests passed. The previous parser read both sample copies, and Pro7 7.7.5.0 compiled them. One conversion to E_MOVE increased the step count from 47 to 52. A full rebuild in **7.7.4** is still required. See [test results and limitations](docs/pro7-775.md).
 
 ### Native Pro7 user libraries
 
@@ -89,7 +95,7 @@ Install Control FPWIN Pro 7.7.4 or 7.7.5 on an interactive Windows desktop. Save
 3. For `converted`, open the returned `path` and inspect `get_gr7_program`, `get_gr7_network` and `search_gr7_devices`. Check the conversion notes in `GR_1_README` before requesting a separate build. These views also work on existing imported projects in read-only mode.
 4. For `compiled` with `passed=true`, review warnings and call `verify_saved_project` on the new copy. For `compile_errors`, inspect `diagnostics` and pass `next_diagnostic_offset` as `diagnostic_offset` for the next page. The `failed` state covers unverified results. Neither error state publishes a build.
 
-The [standalone example](examples/pro7.py) uses an installed server. Run `python examples/pro7.py imported.pro` to inspect a converted file or supply `--action import` or `--action compile` with `--output` to run one IDE job. See the [detailed guide in Chinese](docs/pro7-automation.md).
+The [standalone example](examples/pro7.py) uses an installed server. Run `python examples/pro7.py demo/Parallel.fpx` to inspect the test file. With Pro7 7.7.5 installed, `python examples/pro7.py demo/Mixed.pro --action compile --output work/build` runs an offline build on a copy. See the [detailed guide in Chinese](docs/pro7-automation.md).
 
 For an existing Pro7 build log, open the saved `.pro` with no pending edits and call `get_compile_report` with `{"filename":"compile.log"}`. Save one complete compile pane transcript in the project folder. The tool reports errors, warnings, steps and possible version mismatches. A log alone cannot establish which binary was compiled.
 
@@ -112,7 +118,7 @@ The reference Pro7 7.7.4.0 help installation contains 1,188 instructions, 2,180 
 
 ## Saving a copy
 
-For write access install with `--root "D:\PLC\Projects" --output "D:\PLC\Review"` and reload the new client settings. Read the current object and digest, stage the change, inspect `preview_changes`, call `save_project` with its `diff_sha256`, then use `verify_saved_project`. Keep the original. Review .fpx copies in GR7 and request a separate full build for .pro copies in Pro7. The server has no PLC download or runtime control tools.
+For write access install with `--root ".\demo" --output ".\work\demo-copies" --skip-index` and reload the new client settings. Read the current object and digest, stage the change, inspect `preview_changes`, call `save_project` with its `diff_sha256`, then use `verify_saved_project`. Keep the original. Review .fpx copies in GR7 and request a separate full build for .pro copies in Pro7. The server has no PLC download or runtime control tools.
 
 ### Native GR7 projects
 

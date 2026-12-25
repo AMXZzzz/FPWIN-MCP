@@ -1,6 +1,6 @@
 # 用本机 Pro7 导入 GR7 工程和编译离线副本
 
-FPWIN-MCP 0.12.0 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4 或 7.7.5，执行两个固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。两个任务单独发起，每次都需要核对 Pro7 的执行确认框。
+FPWIN-MCP 0.12.1 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4 或 7.7.5，执行两个固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。两个任务单独发起，每次都需要核对 Pro7 的执行确认框。
 
 `get_pro7_status` 返回本机 IDE 的实际版本。如果工程版本更高，编译会在启动 IDE 前停止。新版 IDE 编译旧版工程时可能自动升级输出副本，请一起检查 `source_version`、`pro7_version`、`same_ide_version` 和 `output_version`。兼容交付请看[7.7.4 副本流程](pro7-775.md)。
 
@@ -10,12 +10,12 @@ FPWIN-MCP 0.12.0 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4 或 7
 
 ## 安装和执行条件
 
-- 在自己的 Windows 交互桌面安装并激活 Pro7。集成在中文界面实测，其他语言的消息格式可能不同。安装包不含松下软件、帮助文件或工程。
+- 在自己的 Windows 交互桌面安装并激活 Pro7。集成在中文界面实测，其他语言的消息格式可能不同。安装包仅含测试样本，不含松下软件、帮助文件或生产工程。
 - 先保存并关闭当前 Pro7 会话。检测到运行中的 Pro7 会拒绝新任务。服务不会关闭已有窗口，不会自动确认安全提示。
-- 在解压后的项目目录安装。示例假设工程放在 `D:\PLC\Projects`，输出到 `D:\PLC\Review`。
+- 在解压后的项目目录安装。示例假设工程放在 `.\demo`，输出到 `.\work\demo-copies`。
 
 ```powershell
-py -3.12 .\install.py --root "D:\PLC\Projects" --output "D:\PLC\Review"
+py -3.12 .\install.py --root ".\demo" --output ".\work\demo-copies" --skip-index
 $python = ".\.venv\Scripts\python.exe"
 ```
 
@@ -23,13 +23,13 @@ $python = ".\.venv\Scripts\python.exe"
 
 ```powershell
 # 导入一份关闭的 GR7 工程，输出 JSON 包含转换副本的实际 path
-& $python -I -X utf8 .\examples\pro7.py "D:\PLC\Projects\sample.fpx" --action import --output "D:\PLC\Review"
+& $python -I -X utf8 .\examples\pro7.py ".\demo\Parallel.fpx" --action import --output ".\work\demo-copies"
 
-# 已有转换稿时只读查询。请换成对应的实际路径
-& $python -I -X utf8 .\examples\pro7.py "D:\PLC\Review\imported.pro"
+# 只读查询 7.7.5 测试工程，也可换成上一步返回的实际路径
+& $python -I -X utf8 .\examples\pro7.py ".\demo\Mixed.pro"
 
-# 编译一个独立保存的 Pro7 工程。也可使用上一步返回的转换稿
-& $python -I -X utf8 .\examples\pro7.py "D:\PLC\Projects\sample.pro" --action compile --output "D:\PLC\Review"
+# 在 Pro7 7.7.5 上编译测试工程的临时副本
+& $python -I -X utf8 .\examples\pro7.py ".\demo\Mixed.pro" --action compile --output ".\work\demo-copies"
 ```
 
 示例在标准错误流打印待核对的批处理路径，在标准输出写入结果 JSON。编译有错误或任务失败时返回非零退出码。示例自行创建的服务只使用命令指定的文件所在目录和输出目录，结束时退出。
@@ -39,7 +39,7 @@ $python = ".\.venv\Scripts\python.exe"
 | 步骤 | 工具和参数 | 应核对的返回值 |
 | --- | --- | --- |
 | 1 | `get_pro7_status` 传 `{}` | `enabled=true`，版本与安装目录正确。只读模式可检查安装，不能发起任务 |
-| 2 | `open_project` 传 `{"path":"sample.fpx"}` 或 `{"path":"sample.pro"}` | 记下 `sha256`，有草稿时先预览并另存 |
+| 2 | `open_project` 传 `{"path":"Parallel.fpx"}` 或 `{"path":"Mixed.pro"}` | 记下 `sha256`，有草稿时先预览并另存 |
 | 3 | `import_gr7_project` 或 `compile_project` 传 `{"expected_sha256":"替换为上一步的完整摘要"}` | 取得 `job_id` 和 `batch_path`。每次只选择一个操作 |
 | 4 | 比对弹窗中完整的 `.scb` 路径 | 路径和任务内容确认无误后，在 Pro7 手动确认。不能确认时拒绝运行 |
 | 5 | `get_pro7_status` 传 `{"job_id":"上一步的任务ID","wait_seconds":5}` | 同一 MCP 连接重复查询到终态。单次等待 0 至 30 秒 |
@@ -79,4 +79,4 @@ $python = ".\.venv\Scripts\python.exe"
 - 只允许预置的导入或重建步骤。任务会复制已保存的工程和可验证的 `lib/*.sul`，写入单独的 `.staging-pro7-…` 目录并锁定脚本。临时目录优先放在输出路径，必要时尝试 Windows 短路径或用户临时目录。脚本参数仅接受受限字符组成的本地短绝对路径。早期测试发现相对路径及错误参数会导致 IDE 异常退出，含空格的路径可能被截断。
 - 成功重建需同时核对进程退出、批处理日志、消息窗内容、错误和警告计数、重建标志，以及保存后的程序、任务、地址注释、库和已识别配置。允许已识别的类型记录时间变化。结果写入 `Pro7_<job_id>` 目录，包含 `.pro`、配套库及 `review.json`。清单含摘要和对象名称，不保留诊断正文。
 - 临时目录在本次进程退出并完成核对后清理。任务状态只在创建它的 MCP 连接内有效。遇到其他弹窗或取消任务时，先核对窗口属于本次临时副本，按 IDE 提示处理并关闭该测试实例。断开客户端不会强制结束 IDE。遇到异常退出时先检查临时目录与本机诊断记录。
-- 测试覆盖真实非空 GR7 工程导入、正常编译、故意引入的 ST 语法错误，以及转换稿的编译诊断。安装路径、Pro7 版本和本地化消息格式可能影响结果。未连接 PLC，未验证设备行为。示例和分发包均不含实际工程。
+- 测试覆盖真实非空 GR7 工程导入、正常编译、故意引入的 ST 语法错误，以及转换稿的编译诊断。安装路径、Pro7 版本和本地化消息格式可能影响结果。未连接 PLC，未验证设备行为。示例和分发包均不含生产工程。

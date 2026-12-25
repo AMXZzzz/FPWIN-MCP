@@ -1,6 +1,6 @@
 # GR7 原生 .fpx 读写与复核
 
-适用于 FPWIN-MCP 0.12.0。保留关闭的源工程，所有编辑在内存暂存，经预览后另存到新的目录。服务不连接 PLC。
+适用于 FPWIN-MCP 0.12.1。保留关闭的源工程，所有编辑在内存暂存，经预览后另存到新的目录。服务不连接 PLC。
 
 ## 先确定这台工作站能做什么
 
@@ -15,19 +15,19 @@
 
 运行 `get_gr7_native_status` 或检查 `--doctor` 输出的 `gr7_native`。在 `backend=panasonic` 模式下，`available=true` 表示已发现匹配的文件及 x86 C# 编译器。第一次读取正文时才会将随包提供的 `ProjectFileCodec.cs` 编译到临时目录，通过标准输入输出传递字节。桥接器不接受自定义 DLL 路径、密码或工程文件路径。缺少组件时可继续读文件头，也能查阅已有的 Pro7 转换稿。
 
-按照[安装说明](../README.md)安装后，可直接在项目目录执行以下只读检查，路径换成已关闭的普通工程副本。
+按照[安装说明](../README.md)安装后，可直接在项目目录用随包的 `Parallel.fpx` 执行以下只读检查。该样本已有两个网络，后文需要空白工程的写入示例须另备空白测试文件。
 
 ```powershell
 $python = ".\.venv\Scripts\python.exe"
-& $python -I -X utf8 -m fpwin_mcp --root "D:\PLC\Projects" --read-only --doctor
-& $python -I -X utf8 .\examples\pro7.py "D:\PLC\Projects\blank.fpx"
+& $python -I -X utf8 -m fpwin_mcp --root ".\demo" --read-only --doctor
+& $python -I -X utf8 .\examples\pro7.py ".\demo\Parallel.fpx"
 ```
 
 第二条命令通过本地 MCP 会话读取程序概要。不要附加 `--action import`，该选项会改用 Pro7 的转换流程。
 
 ## 查询原生程序
 
-1. 用 `open_project` 打开 `{"path":"blank.fpx"}`。此时仅检查文件头和长度。`sample_plc_hint` 是样本匹配提示。
+1. 用 `open_project` 打开 `{"path":"Parallel.fpx"}`。此时仅检查文件头和长度。`sample_plc_hint` 是样本匹配提示。
 2. 调用 `get_gr7_program`，确认 `language="FPX"` 和 `program_decoded=true`。结果包含原生 PB 的名称、启用状态、步数、网络数、图元与 F 指令统计。无程序步的网络仍可能含有图元。
 3. 用 `list_ladder_networks` 传 `{"name":"#1"}` 查看第一个 PB。也可使用唯一的 PB 名称。`#1` 表示原生目录的第一项，其名称可以是 `PB2`。
 4. 用 `get_gr7_network` 传 `{"name":"#1","number":1,"include_wires":false}` 读取图元、行列、地址、三套注释及读写标志。设为 `true` 可同时查看空格和导线。`series` 用于简单串联。`topology` 返回能精确重建的条件段和分支。两者都为空时不允许整网替换。
