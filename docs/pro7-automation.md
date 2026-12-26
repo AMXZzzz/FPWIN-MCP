@@ -1,6 +1,6 @@
 # 用本机 Pro7 导入 GR7 工程和编译离线副本
 
-FPWIN-MCP 0.12.1 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4 或 7.7.5，执行两个固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。两个任务单独发起，每次都需要核对 Pro7 的执行确认框。
+FPWIN-MCP 0.14.0 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4 或 7.7.5，执行两个固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。两个任务单独发起，每次都需要核对 Pro7 的执行确认框。
 
 `get_pro7_status` 返回本机 IDE 的实际版本。如果工程版本更高，编译会在启动 IDE 前停止。新版 IDE 编译旧版工程时可能自动升级输出副本，请一起检查 `source_version`、`pro7_version`、`same_ide_version` 和 `output_version`。兼容交付请看[7.7.4 副本流程](pro7-775.md)。
 

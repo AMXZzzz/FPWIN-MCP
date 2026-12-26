@@ -4,23 +4,28 @@
 
 **FPWIN-MCP** is a local Model Context Protocol (MCP) server for Panasonic FPWIN Pro 7 and FPWIN GR7. Connect an AI client such as Codex over stdio to inspect projects, trace function block calls, edit user libraries and run offline Pro7 builds on copies.
 
-**main v0.14.0 · Python 3.11+ · MCP stdio · 54 tools in read-only mode · 82 in copy mode**
+**v0.14.0 · Python 3.11+ · MCP stdio · 54 tools in read-only mode · 82 in copy mode**
 
-[Download the v0.12.1 Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip) · [Download just the demo files](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-demo.zip) · [Checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/SHA256SUMS) · [Connect your client](#connect)
+[Download the v0.14.0 Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-win-amd64-cpython312-offline.zip) · [Download just the demo files](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-demo.zip) · [Checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/SHA256SUMS) · [Connect your client](#connect)
 
-**Source checkout** · Inspect the project tree, nested DUT fields, task bindings and SFC transitions. Create ST programs and global variables in a native copy, import CSV declarations and append bindings to existing tasks. See [parameters and offline build results](docs/native-projects.md). The v0.12.1 packages do not include these additions.
+**New in v0.14.0** · Inspect the project tree, nested DUT fields, task bindings and SFC transitions. Create ST programs and global variables in a native copy, import CSV declarations and append bindings to existing tasks. See [parameters and offline build results](docs/native-projects.md).
 
 For a standard-library-only query from the repository root, run `python -S -m fpwin_mcp.structure demo/Mixed.pro --view tasks --limit 2`. The MCP server still needs the dependencies installed below.
 
-**Demo kit [v0.12.1](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.1)** · The source and offline packages include [six offline test files](demo/README.md). Try the prompts below without supplying a project. The standalone demo ZIP contains only the test files and instructions.
+**Demo kit [v0.14.0](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.14.0)** · The source and offline packages include [six offline test files](demo/README.md). Try the prompts below without supplying a project. The standalone demo ZIP contains only the test files and instructions.
 
 ## Demo
 
-Open PowerShell on Windows with Git and Python 3.12 installed. The source installer uses the configured package index. Once installed, the demo runs locally without FPWIN, a PLC, a model account or a customer project.
+On Windows x64, install 64-bit CPython 3.12. Extract the offline kit and open PowerShell in the folder containing `install.py`. To use Git instead, get the tagged source with the commands below. The source installer uses the configured package index.
 
 ```powershell
-git clone https://github.com/AMXZzzz/FPWIN-MCP.git
+git clone --branch v0.14.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
 Set-Location FPWIN-MCP
+```
+
+Run these commands from either folder. The demo runs locally without FPWIN, a PLC, a model account or a customer project.
+
+```powershell
 py -3.12 .\install.py --root ".\demo" --read-only --skip-index
 & .\.venv\Scripts\python.exe -I -m fpwin_mcp --demo
 ```
@@ -64,7 +69,7 @@ Each stdio process has its own project snapshot. The service opens local files a
 
 ## Native additions and monitoring
 
-With the source checkout installed, run `.\.venv\Scripts\python.exe -X utf8 examples/native_program.py --output .\work\Named`. The [example](examples/native_program.py) imports three variables, appends external declarations to an existing program, adds a second program to the task and edits inline ST. It verifies copies without starting the IDE. A separate Pro7 7.7.5.0 build of the final copy produced 42 steps, zero errors and zero warnings.
+After installing the offline kit or source package, run `.\.venv\Scripts\python.exe -X utf8 examples/native_program.py --output .\work\Named`. The [example](examples/native_program.py) imports three variables, appends external declarations to an existing program, adds a second program to the task and edits inline ST. It verifies copies without starting the IDE. A separate Pro7 7.7.5.0 build of the final copy produced 42 steps, zero errors and zero warnings.
 
 Use `find_plc_templates` to check existing files before a model migration. A compatible target project is still required. SFC inspection now resolves both linked bodies and local Boolean transitions and handles older charts retained in upgraded projects. No SFC editing is available.
 
@@ -86,7 +91,7 @@ Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/
 
 Use `list_ladder_networks` to find ST networks in LD or FBD. Read `st_code` with `get_ladder_network`. Pass the complete replacement body and that network's hash to `set_st_network`. To insert a new network, call `insert_st_network` with the **POU** hash from `get_pou_code` and `after_network` (0 inserts first). Preview and save a copy. A normal save retains the original version. Use `version="7.7.5.0"` when creating a new user library with inline ST.
 
-For a saved 7.7.5.0 `.pro`, run `inspect_pro7_downgrade` and review the diff and blockers. Pass the returned `plan_sha256` to `save_pro7_downgrade` to create a separate 7.7.4.0 folder. ST with empty graphical networks becomes a standalone ST body. With real LD logic, only simple assignments can be lowered to E_MOVE. Check the resulting step count. Complex mixed logic, unsupported instructions and ambiguous string encodings block conversion. All 215 local tests passed on the source checkout. The previous parser read both sample copies, and Pro7 7.7.5.0 compiled them. One conversion to E_MOVE increased the step count from 47 to 52. A full rebuild in **7.7.4** is still required. See [test results and limitations](docs/pro7-775.md).
+For a saved 7.7.5.0 `.pro`, run `inspect_pro7_downgrade` and review the diff and blockers. Pass the returned `plan_sha256` to `save_pro7_downgrade` to create a separate 7.7.4.0 folder. ST with empty graphical networks becomes a standalone ST body. With real LD logic, only simple assignments can be lowered to E_MOVE. Check the resulting step count. Complex mixed logic, unsupported instructions and ambiguous string encodings block conversion. All 215 local tests passed on Windows x64 with CPython 3.12. The previous parser read both sample copies, and Pro7 7.7.5.0 compiled them. One conversion to E_MOVE increased the step count from 47 to 52. A full rebuild in **7.7.4** is still required. See [test results and limitations](docs/pro7-775.md).
 
 ### Native Pro7 user libraries
 

@@ -4,7 +4,7 @@
 
 ## 用模拟器试用
 
-安装 [main 源码](../README.md#快速安装) 后，给 AI 客户端新增单独的配置，使用实际的 Python 绝对路径。
+安装 [FPWIN-MCP v0.14.0](../README.md#快速安装) 后，给 AI 客户端新增单独的配置，使用实际的 Python 绝对路径。
 
 ```toml
 [mcp_servers.fpwin_sim]

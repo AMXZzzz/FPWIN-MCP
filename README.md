@@ -13,8 +13,8 @@
 
 <p align="center">
   <a href="https://amxzzzz.github.io/FPWIN-MCP/">项目官网</a> ·
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip"><strong>下载 v0.12.1 离线包</strong></a> ·
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-demo.zip">只下载 Demo</a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-win-amd64-cpython312-offline.zip"><strong>下载 v0.14.0 离线包</strong></a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-demo.zip">只下载 Demo</a> ·
   <a href="#快速安装">安装指南</a> ·
   <a href="#连接客户端">接入 AI</a> ·
   <a href="#对话示例">对话示例</a> ·
@@ -23,9 +23,9 @@
   <a href="README.en.md">English</a>
 </p>
 
-**main 源码 v0.14.0**　AI 可以查询工程树、嵌套 DUT 和 SFC，给原生 `.pro` 新增 ST 程序、变量和任务绑定。[示例脚本](examples/native_program.py)生成的副本已在 Pro7 7.7.5 离线全编译通过，0 错误、0 警告。[查看参数与 Pro7 编译记录](docs/native-projects.md) · [从源码安装](#快速安装)
+**[v0.14.0](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.14.0)**　AI 可以查询工程树、嵌套 DUT 和 SFC，给原生 `.pro` 新增 ST 程序、变量和任务绑定。[示例脚本](examples/native_program.py)生成的副本已在 Pro7 7.7.5 离线全编译通过，0 错误、0 警告。[查看参数与 Pro7 编译记录](docs/native-projects.md) · [快速安装](#快速安装)
 
-**下载版** [**v0.12.1**](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.1)　不含上述新增工具。随包提供 [6 份测试 Demo](demo/README.md)，不用准备自己的工程。源码包和 Windows 离线包已含全部样本。已有 MCP 的用户可[单独下载 Demo](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-demo.zip)。
+**快速试用**　Windows 离线包和源码包均含 [6 份测试 Demo](demo/README.md)，无需准备自己的工程。已有 MCP 的用户可[单独下载 Demo](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-demo.zip)。
 
 ## 对话示例
 
@@ -60,7 +60,7 @@ py -3.12 .\install.py --root ".\demo" --read-only --skip-index
 | 写回内嵌 ST | 把 `Mixed.pro` 的 `Program_1` 第 2 网中 DT100 的赋值改为 2345，保留其他语句和相邻网络。先展示差异，确认后另存副本。 |
 | 离线编译 | 检查本机 Pro7 版本。若已安装 7.7.5，编译 `Mixed.pro` 的临时副本，列出错误和警告，并标明网络号及网内行号。 |
 
-**main 源码的只读模式**提供 54 个工具，适合评审和查询。**副本模式**提供 82 个工具，可暂存修改、另存新文件和发起离线编译。常规工程服务不连接 PLC。[独立 MEWTOCOL 服务](docs/mewtocol.md)可在纯内存模式下试用 DT 监视和读写，默认不注册写工具。AI 客户端会收到工具返回的代码和路径，使用云端模型前请核对工程资料的共享要求。
+**只读模式**提供 54 个工具，适合评审和查询。**副本模式**提供 82 个工具，可暂存修改、另存新文件和发起离线编译。常规工程服务不连接 PLC。[独立 MEWTOCOL 服务](docs/mewtocol.md)可在纯内存模式下试用 DT 监视和读写，默认不注册写工具。AI 客户端会收到工具返回的代码和路径，使用云端模型前请核对工程资料的共享要求。
 
 ## 能力范围
 
@@ -101,10 +101,10 @@ py -3.12 .\install.py --root ".\demo" --read-only --skip-index
 py -3.12 -X utf8 -S -m fpwin_mcp.structure demo/Mixed.pro --view tasks --limit 2
 ```
 
-**接入 AI 客户端**　使用新增工具请先执行下面的 Git 命令。需要 v0.12.1 的 Windows x64 工作站可下载下表中的离线包，使用 [SHA256SUMS](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/SHA256SUMS) 核对后解压。
+**接入 AI 客户端**　Windows x64 工作站可直接下载下表中的离线包，使用 [SHA256SUMS](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/SHA256SUMS) 核对后解压。也可以通过 Git 获取本版源码。
 
 ```powershell
-git clone https://github.com/AMXZzzz/FPWIN-MCP.git
+git clone --branch v0.14.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
 Set-Location FPWIN-MCP
 ```
 
@@ -112,10 +112,10 @@ Set-Location FPWIN-MCP
 
 | 分发件 | 适用场景 | 依赖来源 |
 | --- | --- | --- |
-| [`FPWIN-MCP-0.12.1-demo.zip`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-demo.zip) | 已安装服务，只需样本 | 解压后将工程根目录指向 `demo`，内含 6 份离线样本与使用说明 |
-| [`FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-win-amd64-cpython312-offline.zip) | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
-| [`FPWIN-MCP-0.12.1-source.zip`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/FPWIN-MCP-0.12.1-source.zip) | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
-| [`fpwin_mcp-0.12.1-py3-none-any.whl`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.12.1/fpwin_mcp-0.12.1-py3-none-any.whl) | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
+| [`FPWIN-MCP-0.14.0-demo.zip`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-demo.zip) | 已安装服务，只需样本 | 解压后将工程根目录指向 `demo`，内含 6 份离线样本与使用说明 |
+| [`FPWIN-MCP-0.14.0-win-amd64-cpython312-offline.zip`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-win-amd64-cpython312-offline.zip) | Windows x64、CPython 3.12 的离线工作站 | 附带 `wheelhouse/`，安装前核验各 wheel 的 SHA-256，安装时使用 `--no-index`。需自行安装 Python |
+| [`FPWIN-MCP-0.14.0-source.zip`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-source.zip) | 需要阅读、修改源码，或采用其他受支持的 Python 版本 | 安装时从已配置的 Python 包索引解析依赖 |
+| [`fpwin_mcp-0.14.0-py3-none-any.whl`](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/fpwin_mcp-0.14.0-py3-none-any.whl) | 已有独立 Python 环境 | 使用 pip 安装，依赖需另行提供 |
 
 先在只读模式下试用随包提供的 `demo` 文件夹。只使用测试样本时可以跳过本机手册索引。
 
@@ -180,7 +180,7 @@ $python = ".\.venv\Scripts\python.exe"
 
 ### 用随包 Demo 新增程序并复核
 
-在装好 main 源码的目录中运行。示例通过真实 MCP 会话读取 `demo/Mixed.pro`，导入三个变量，给已有的 `Program_1` 追加外部声明，新增 `DemoStep` 并绑定到 `Programs`。接着将内嵌 ST 的两个直接地址替换成指向相同地址的变量。示例只生成副本。重复运行请换一个空输出目录。
+从离线包或源码安装 v0.14.0 后，在含有 `install.py` 的目录运行以下命令。示例通过真实 MCP 会话读取 `demo/Mixed.pro`，导入三个变量，给已有的 `Program_1` 追加外部声明，新增 `DemoStep` 并绑定到 `Programs`。接着将内嵌 ST 的两个直接地址替换成指向相同地址的变量。示例只生成副本。重复运行请换一个空输出目录。
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 examples/native_program.py --output .\work\Named
@@ -382,7 +382,7 @@ demo-copies/
 
 ## 验证与限制
 
-v0.14.0 源码在 Windows x64、Python 3.12 环境中通过 **215 项本地测试**。Pro7 7.7.5.0 的一份综合测试副本包含 35 个全局变量、任务绑定、内嵌 ST、串口、IPv4、保持区及 PMX 修改，编译为 133 步、0 错误、0 警告。[查看验证范围](docs/native-projects.md#已验证范围)。独立混合网络样本通过 Pro7 7.7.5.0 的离线全编译。兼容副本已通过旧解析器复读，仍需在 7.7.4 IDE 上编译全部。
+v0.14.0 在 Windows x64、Python 3.12 环境中通过 **215 项本地测试**。Pro7 7.7.5.0 的一份综合测试副本包含 35 个全局变量、任务绑定、内嵌 ST、串口、IPv4、保持区及 PMX 修改，编译为 133 步、0 错误、0 警告。[查看验证范围](docs/native-projects.md#已验证范围)。独立混合网络样本通过 Pro7 7.7.5.0 的离线全编译。兼容副本已通过旧解析器复读，仍需在 7.7.4 IDE 上编译全部。
 
 此前的用户库验收中，8 份不同的用户库重新编码后与原件逐字节一致。禁用松下组件调用和子进程后，格式 99 和 101 均完成新建、修改、保存与回读。另用 Pro7 7.7.4.0 将两份库装入同一临时工程，调用两个库函数并编译全部，结果为 **0 错误、0 警告**。详见[用户库验收记录](docs/sul.md#用-pro7-复核)。
 

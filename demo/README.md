@@ -4,9 +4,9 @@
 
 ## 第一次使用
 
-[源码包和 Windows 离线包](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.12.1) 已包含 `demo` 目录。若只下载了 Demo 压缩包，请先解压，再把其中的 `demo` 文件夹放到 `install.py` 旁边。
+[源码包和 Windows 离线包](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.14.0) 已包含 `demo` 目录。若只下载了 Demo 压缩包，请先解压，再把其中的 `demo` 文件夹放到 `install.py` 旁边。
 
-在含有 `install.py` 的目录运行以下命令，随后按[接入指南](https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.12.1/README.md#连接客户端)加载生成的配置。已有 MCP 服务也可以直接将工程根目录指向解压后的 `demo` 文件夹。
+在含有 `install.py` 的目录运行以下命令，随后按[接入指南](https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.14.0/README.md#连接客户端)加载生成的配置。已有 MCP 服务也可以直接将工程根目录指向解压后的 `demo` 文件夹。
 
 ```powershell
 py -3.12 .\install.py --root ".\demo" --read-only --skip-index
@@ -30,12 +30,12 @@ py -3.12 .\install.py --root ".\demo" --read-only --skip-index
 | `Parallel.fpx` | GR7 空白工程中写入的并联测试逻辑。PB1 第 1 网写 R10、R11、R12，第 2 网写 R24，全部是内部继电器 |
 
 - 通讯参数示例使用 `get_communication_parameters(side="system", group="COM1")` 查 PLC 的原始字段，再用 `side="connection"` 读电脑连接设置。此样本的设备侧协议和速率为枚举代码，请保留原值。
-- GR7 正文需要[支持的本地组件或匹配的离线档案](https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.12.1/docs/gr7-native.md)。缺少后端时可读取文件头。Demo 不含厂商组件、私有档案或手册。
+- GR7 正文需要[支持的本地组件或匹配的离线档案](https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.14.0/docs/gr7-native.md)。缺少后端时可读取文件头。Demo 不含厂商组件、私有档案或手册。
 - 想试编辑时，安装命令中用 `--output ".\work\demo-copies"` 替换 `--read-only`，然后重新加载配置。先查看差异再保存副本。离线编译另需 Windows 上的 Pro7。
 
 ## English
 
-These six offline test files contain no production projects. Do not download them to a PLC. The source and Windows offline packages include this folder. For a standalone download, extract `demo` next to `install.py`, run the command above and [connect your AI client](https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.12.1/README.en.md#connect).
+These six offline test files contain no production projects. Do not download them to a PLC. The source and Windows offline packages include this folder. For a standalone download, extract `demo` next to `install.py`, run the command above and [connect your AI client](https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.14.0/README.en.md#connect).
 
 > Use fpwin to compare FB_Count in Line_B.asc with Reference.asc. Show the changed ST line and the caller, network number and instance. Keep this read-only.
 
