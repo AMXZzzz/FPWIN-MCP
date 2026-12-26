@@ -1,6 +1,6 @@
 # GR7 并联网络、指令与离线工作站
 
-FPWIN-MCP 0.14.0 支持直接重建原生 `.fpx` 的程序字和网格。工程结构由 Python 处理。读写外层文件时按下表选一种方式。全程只处理已获授权、未设置保护的工程副本。
+FPWIN-MCP 0.18.0 支持直接重建原生 `.fpx` 的程序字和网格。工程结构由 Python 处理。读写外层文件时按下表选一种方式。全程只处理已获授权、未设置保护的工程副本。
 
 | `get_gr7_native_status` 返回值 | 工作站需要什么 | 能处理的文件 |
 | --- | --- | --- |
@@ -72,9 +72,9 @@ py -3.12 .\install.py --root "D:\PLC\Tests" --output "D:\PLC\Review" --fpx-profi
 
 | 工具 | 输入要点 | 保护范围 |
 | --- | --- | --- |
-| `set_gr7_parallel` | `name`、`number`、`stages`、`outputs` | 目标须为普通空行或能精确重建的已启用网络。条件至多 9 列，输出在第 10 列，合计至多 32 行 |
+| `set_gr7_parallel` | `name`、`number`、`stages`、`outputs` | 目标须为普通空行或能精确重建的已启用网络。每行最多 10 列，输出末格为第 10 列，合计至多 32 行 |
 | `copy_gr7_network` | `name`、`source_number`、`number` | 同一个 PB，从源指令重新组装程序字并保留原网格，目标须为空行。拒绝未知编码和跨网控制指令。检查重复线圈和数据写入 |
-| `set_gr7_operand` | `name`、`number`、`offset`、`index`、`operand` | 用返回记录的首字偏移和 `editable_operands` 中从 1 起的序号。限同类同宽直接 DT、K、H 字段，保持其余指令不变 |
+| `set_gr7_operand` | `name`、`number`、`offset`、`index`、`operand` | 用返回记录的首字偏移和 `editable_operands` 中从 1 起的序号。限同类同宽的 DT、I0DT、I5DT、WY、WR、I、K、H、T 和 32 位 `float_bits:` 字段 |
 
 以下 `set_gr7_parallel` 参数表示先经过 R0，再从两个支路中取一路。上支路要求 R1 接通且 R2 或 R3 接通，下支路要求 R4 断开。之后分成两组输出。第一组经 R5 后同时驱动 R10、R11，第二组经 R6 驱动 R12。
 
@@ -91,7 +91,37 @@ py -3.12 .\install.py --root "D:\PLC\Tests" --output "D:\PLC\Review" --fpx-profi
 }
 ```
 
-`stages` 按串联顺序排列。字符串表示触点，数组表示两条或更多支路，每条支路又是一组串联条件。支持 `/R1`、`↑R1`、`↓R1`、普通 R 触点和已验证的 X、Y、L、T 组合。R 触点字编号 0 至 999，R 输出字编号 0 至 511。普通位的末位是十六进制位号。T 编号按十进制。输出支持 R、Y 的 `OT`、`SET`、`RST` 和 L 的 `OT`。实际地址范围、特殊继电器及堆栈容量需按具体 CPU 核对。示例仅用内部继电器。
+`stages` 按串联顺序排列。字符串表示触点，数组表示两条或更多支路，每条支路又是一组串联条件。支持 `/R1`、`↑R1`、`↓R1`、普通 R 触点和已验证的 X、Y、L、T 组合。R 触点字编号 0 至 999，R 输出字编号 0 至 511，X、Y、L 字编号 0 至 99。普通位的末位是十六进制位号。T 编号为十进制 0 至 1023。输出支持 R、Y 的 `OT`、`SET`、`RST` 和 L 的 `OT`。实际地址范围、特殊继电器及堆栈容量需按具体 CPU 核对。
+
+### 混合支路示例
+
+下面的 `set_gr7_parallel` 示例要求 R0 接通，并且满足两条并联条件之一。上路比较 DT17 和 DT34，下路串联 R1 常开和 R2 常闭。公共条件成立后，R3 控制定时器，R4 控制两条数据指令。
+
+```json
+{
+  "name": "#1",
+  "number": 1,
+  "stages": ["R0", [[{"compare": ">=", "bits": 16, "left": "DT17", "right": "DT34"}], ["R1", "/R2"]]],
+  "outputs": [
+    {"contacts": ["R3"], "timer": "T3", "mode": "TMX", "preset": "K31"},
+    {"contacts": ["R4"], "branches": [
+      {"function": "F0", "operands": ["K10", "DT2"]},
+      {"function": "F22", "operands": ["DT10", "K2", "DT12"]}
+    ]}
+  ],
+  "expected_sha256": "<当前工程的完整摘要>"
+}
+```
+
+| 类型 | 支持的字段与取值 | 占用列数 |
+| --- | --- | --- |
+| 比较条件 | `compare` 可选 `=`、`<>`、`>`、`<`、`>=`、`<=`。`bits` 取 16 或 32，`left` 和 `right` 可用 DT、十进制 K、十六进制 H。可放在 `stages` 或输出支路的 `contacts` | 3 |
+| 定时器 | `timer` 取 T 地址，`mode` 可选 TMX、TMY、TMR，`preset` 可用 K 或 DT | 2 |
+| 数据指令 | `function` 可选 F0、F1、F20、F22、F23、F25、F27、F28、F35、F36。`operands` 按指令顺序给出，源可用 DT、K、H，末项为直接 DT 目标。F35 和 F36 只填一个 DT | 指令编号占 1 列，每个操作数占 1 列 |
+
+先用 `get_gr7_instructions` 核对 `logic`、`operator`、`bits`、`time_base_ms` 和 `flow.outputs`。对 TMX、TMY、TMR，`set_gr7_operand` 的 `index=1` 表示编号，`index=2` 表示预置值。TMX 和 TMR 在 T255 与 T256 之间切换会改变编号的字数，须通过可重建网络的 `set_gr7_parallel` 整网调整。修改已有 32 位浮点字段时用十六进制原始位值，例如 `float_bits:3F800000`。工具不会把十进制小数自动转换成位值。
+
+合成程序字和网格测试覆盖 36 种比较组合、混合输出网络的 256 种条件组合，以及扩展地址增减程序步后的偏移复核。另用本机松下 7.7.5.0 文件组件，通过独立 stdio 会话对 `demo/Parallel.fpx` 的临时副本执行 7 次编辑。混合支路替换、触点及置位线圈换址、比较常量、定时器和 F0 操作数修改后，总步数从 27 变为 51。仅程序和网格分区有变化，第二网的起始步从 21 移至 45，程序字和图元不变。另存复核通过，再启动独立只读进程核对全部程序字。新增混合支路尚未在 GR7 内打开、编译或再保存。
 
 ## 实测覆盖与限制
 
@@ -104,4 +134,4 @@ py -3.12 .\install.py --root "D:\PLC\Tests" --output "D:\PLC\Review" --fpx-profi
 | 指令交叉检查 | 与同一工程的 Pro7 转换稿核对，26 种 F 指令的 307 次出现及 138 个比较表达式的频次一致。另识别 95 个定时器 |
 | 无 DLL 的运行路径 | 三个工程均通过禁用松下组件调用的 MCP 子进程读写及回读，再由参考机的文件组件单独确认正文一致 |
 
-`grid` 指有匹配图元和编码证据，`inferred_stack` 指由字码和栈关系推断，`raw` 保留未识别内容。栈助记符及指令用途可查[松下 FP-XH 编程手册](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_fpxh_cpu_programming_pid_en.pdf)。二进制对应关系来自样本比对。以上覆盖率仅适用于已测工程。未实现 GR7 全指令目录或任意网络自由汇编。当前 GR7 2.21 不支持该 ET 机型，ET 结果仅覆盖文件层。未对这些副本执行 PLC 下装、运行或现场验证。
+`grid` 指有匹配图元和编码证据，`inferred_stack` 指由字码和栈关系推断，`structural` 只确认结构，`raw` 保留未识别内容。栈助记符及指令用途可查[松下 FP-XH 编程手册](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_fpxh_cpu_programming_pid_en.pdf)。二进制对应关系来自样本比对。以上覆盖率仅适用于已测工程。未实现 GR7 全指令目录或任意网络自由汇编。当前 GR7 2.21 不支持该 ET 机型，ET 结果仅覆盖文件层。未对这些副本执行 PLC 下装、运行或现场验证。

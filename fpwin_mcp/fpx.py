@@ -74,6 +74,20 @@ def bit_address(text):
     return "XYR".index(m[1]), int(m[2] or 0) * 16 + int(m[3], 16)
 
 
+def device_address(text):
+    """Address forms shared by the branch compiler and single-cell edits."""
+    check(isinstance(text, str), "地址应为字符串")
+    upper = text.upper()
+    if re.fullmatch(r"T(?:0|[1-9][0-9]{0,3})", upper) and int(upper[1:]) < 1024:
+        return 4, int(upper[1:])
+    m = re.fullmatch(r"([XYRL])([1-9][0-9]{0,2})?([0-9A-F])", upper)
+    check(m, "地址格式错误")
+    dev = "XYRL".index(m[1])
+    v = int(m[2] or 0) * 16 + int(m[3], 16)
+    check(dev == 2 or v < 1600, "X、Y、L 仅支持字编号 0 至 99")
+    return dev, v
+
+
 def read_text(data, pos, end):
     size = integer(data, pos)
     next_pos = pos + 2 + 4 * size
@@ -159,7 +173,7 @@ class Network:
                     row["mode"] = "normal"
                 if mnemonic := self.mnemonic(kind, mode, offset, size):
                     row["mnemonic"] = mnemonic
-                row["editable"] = self.base(fields) is not None
+                row["editable"] = self.editable_device(fields) is not None
             elif kind == 9 and mode == 32 and device == 31:
                 row.update(instruction="F" + str(value), kind="function")
             elif kind in (9, 11, 12) and mode in (0, 32):
@@ -192,15 +206,20 @@ class Network:
             return None
         return ("OR", "AN", "ST")[last >> 14] + ("", "/", "↑", "↓")[mode]
 
-    def base(self, fields):
-        value, kind, mode, device, _, flags, layout, size, index = fields
-        if flags or layout != 0x1111:
+    def editable_device(self, fields):
+        from .fpx_instructions import writable_basic
+
+        _, kind, mode, _, _, flags, layout, size, index = fields
+        if flags or layout != 0x1111 or self.image[:2] != b"\x02\x00":
             return None
-        if self.image[:2] != b"\x02\x00" or size != 1 or index >= self.count or value >= 1600:
-            return None
-        base = integer(self.words, index * 2) - value
-        if base in BASES.get((kind, mode, device), ()):
-            return base
+        mnemonic = self.mnemonic(kind, mode, index, size)
+        block = mnemonic and writable_basic(fields, mnemonic)
+        if (
+            block
+            and len(block) == size
+            and self.words[2 * index : 2 * (index + size)] == struct.pack(f">{size}H", *block)
+        ):
+            return mnemonic
         return None
 
     def steps(self, indices):
@@ -548,7 +567,10 @@ class Native:
                 coverage[i] += coverage[i - 1]
         for row in rows:
             if row["editable"]:
-                row["editable"] = enabled and coverage[row["step_offset"]] == 1
+                start = row["step_offset"]
+                row["editable"] = enabled and all(
+                    coverage[i] == 1 for i in range(start, start + row["step_count"])
+                )
             if row.get("operand"):
                 device = (
                     4
@@ -697,28 +719,45 @@ class Native:
         return binary, new, dict(pb=name, network=number, before=before, after=after)
 
     def set_device(self, name, number, row, column, address):
+        from .fpx_instructions import writable_basic
+        from .fpx_parallel import recover
+
         net = self.select(name, number)
         check(1 <= row <= integer(net.image, 10) and 1 <= column <= 10, "元件行列越界")
         pos = ((row - 1) * 10 + column - 1) * 20
         fields = CELL.unpack_from(net.image, 12 + pos)
-        base = net.base(fields)
-        check(base is not None, "仅支持已识别的普通单步触点、线圈")
-        device, value = bit_address(address)
+        mnemonic = net.editable_device(fields)
+        check(mnemonic, "仅支持已核验的单步或多步触点、线圈")
+        device, value = device_address(address)
         check(device == fields[3] and value != fields[0], "请选择同一元件类型的其他地址")
-        idx = fields[-1]
+        size, idx = fields[-2:]
+        block = writable_basic((value, *fields[1:]), mnemonic)
+        check(block, "目标地址超出已验证的范围")
         check(
             sum(
                 1
                 for *_, count, offset in CELL.iter_unpack(net.image[12:])
-                if offset <= idx < offset + count
+                if count and offset < idx + size and idx < offset + count
             )
             == 1,
             "元件共享程序步，拒绝局部替换",
         )
         words, grid = bytearray(net.words), bytearray(net.image[12:])
-        struct.pack_into(">H", words, 2 * idx, base + value)
+        words[2 * idx : 2 * (idx + size)] = struct.pack(f">{len(block)}H", *block)
         struct.pack_into(">Q", grid, pos, value)
+        delta = len(block) - size
+        if delta:
+            check(recover(net) is not None, "变更程序步数需要可完整重建的网络")
+            struct.pack_into(">H", grid, pos + 16, len(block))
+            for i, (*_, offset) in enumerate(CELL.iter_unpack(net.image[12:])):
+                if idx < offset < 65535:
+                    struct.pack_into(">H", grid, i * CELL.size + 18, offset + delta)
         binary, new = self.edit_network(name, number, bytes(words), bytes(grid))
+        saved = new.select(name, number)
+        changed = CELL.unpack_from(saved.image, 12 + pos)
+        check(saved.editable_device(changed) == mnemonic and changed[0] == value, "元件指令回读不一致")
+        if delta:
+            check(recover(saved) is not None, "程序步变更后网格复核失败")
         return (
             binary,
             new,

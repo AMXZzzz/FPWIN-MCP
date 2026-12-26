@@ -38,7 +38,10 @@ def summarize(data, project, older):
     steps = int(steps[1]) if steps else None
     # The log may contain untrusted text. Return counts only.
     seen = {m[1].strip().casefold() for s in lines if (m := BODY.fullmatch(s))}
-    known = {project.entries[k]["name"].casefold() for k in project.sources}
+    known = {
+        project.entries[k]["name"].casefold()
+        for k in set(project.sources) | set(getattr(project, "charts", {}))
+    }
     unmatched = len(seen - known)
     if errors:
         status = "errors"

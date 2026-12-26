@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 PREFIX = "FPWIN-MCP/"
 BASENAME = f"FPWIN-MCP-{__version__}"
 README_ASSETS = {
+    PREFIX + "docs/assets/readme-header.svg",
     PREFIX + "docs/assets/readme-mark.svg",
     PREFIX + "docs/assets/readme-checks.svg",
     PREFIX + "docs/assets/readme-runtime.svg",

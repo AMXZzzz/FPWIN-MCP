@@ -9,9 +9,9 @@ import zlib
 from collections import defaultdict
 
 from . import variable_csv
-from .analysis import address_issues, assert_valid_location, hash_json
+from .analysis import assert_valid_location, check_changed_addresses, hash_json
 from .catalog import Catalog
-from .project import Project, check, digest, ids, records, string, uint
+from .project import PRO775, Project, check, digest, ids, ladder_count, records, string, uint
 
 MARKER = b"\xfe\xff\xff\xff"
 TYPES = {"BOOL", "INT", "UINT", "WORD", "DINT", "UDINT", "DWORD", "REAL", "TIME"}
@@ -50,19 +50,32 @@ def _validate(obj, keys, required):
             check(
                 isinstance(value, str)
                 and "\0" not in value
-                and len(value) <= (65536 if key == "code" else 512),
+                and len(value) <= (1_048_576 if key == "code" else 512),
                 f"{key} 文本无效",
             )
 
 
-def _variable(row):
+def _variable(row, types=TYPES):
     _validate(row, {"name", "type", "initial", "address", "comment"}, {"name", "type"})
     value = dict(initial="", address="", comment="") | row
-    typ = value["type"] = value["type"].upper()
-    check(typ in TYPES, f"暂不支持新增 {typ} 类型")
+    typ = value["type"].upper()
+    base = re.sub(r"^ARRAY\s*\[\s*\d+\s*\.\.\s*\d+\s*\]\s*OF\s+", "", typ)
+    check(base in types, f"暂不支持新增 {typ} 类型")
+    if typ in TYPES:
+        value["type"] = typ
     value["comment"] = value["comment"].strip()
     if loc := value["address"]:
         assert_valid_location(loc)
+        if typ not in TYPES:
+            from .configuration import DT_LAST
+
+            array = re.fullmatch(r"ARRAY\s*\[\s*(\d+)\s*\.\.\s*(\d+)\s*\]\s*OF\s+WORD", typ)
+            check(array and loc.startswith("%MW5."), "复杂类型仅支持一维 WORD 数组的 %MW5 固定地址")
+            first, last = map(int, array.groups())
+            check(first <= last <= 32767, "WORD 数组上下界须在 0..32767 且有序")
+            check(int(loc.split(".")[1]) + last - first <= DT_LAST, "WORD 数组超出 DT 地址范围")
+            value["type"] = f"ARRAY [{first}..{last}] OF WORD"
+            return value
         family = (
             ("%IX", "%QX", "%MX")
             if typ == "BOOL"
@@ -80,6 +93,9 @@ class _Builder:
         self.db = Catalog(project.binary)
         self.links = defaultdict(list)
         self.used = {obj["name"].casefold() for obj in project.entries.values()}
+        self.types = TYPES | {
+            obj["name"].upper() for obj in project.entries.values() if obj["kind"] in ("FB", "DUT")
+        }
         self.globals = defaultdict(list)
         self.programs = {}
         self.rows = []
@@ -109,7 +125,7 @@ class _Builder:
         key = self.db.high(4) + 1
         self.db.write(
             4,
-            struct.pack("<IIIBBI", key, owner, kind, 64, 2 if kind == 50 else 0, len(raw))
+            struct.pack("<IIIBBI", key, owner, kind, 64, 2 if kind in (50, 52) else 0, len(raw))
             + zlib.compress(raw),
         )
         return key
@@ -131,7 +147,7 @@ class _Builder:
         key = item["id"]
         check(self.p.content(key).startswith(MARKER), "未知全局变量目录")
         for value in values:
-            row = _variable(value)
+            row = _variable(value, self.types)
             n = _name(row["name"])
             check(n not in self.used, f"同名变量或对象 {row['name']}")
             self.used.add(n)
@@ -157,6 +173,15 @@ class _Builder:
             ),
             None,
         )
+        if source is None and (self.p.config.profile or self.p.config.fp0r):
+            # New directories and those with only FBs or SFCs lack a PROGRAM prototype.
+            # Fixed attributes and column widths from the public FP-XH 7.7.x demos.
+            fields = {
+                "id": (bytes(9) + b"\x0c\x22", ""),
+                "header_id": (bytes(10) + b"\x22", "头"),
+                "body_id": (bytes(10) + b"\x02", "本体"),
+            }
+            return folder, fields, struct.pack("<10I", 95, 250, 125, 75, 250, 0, 0, 0, 0, 0)
         check(source, "缺少可核对的 PROGRAM 记录")
         data = self.p.content(source["id"])
         check(
@@ -168,50 +193,155 @@ class _Builder:
         suffix = raw[8 + 4 * len(ids(raw, 4)) :]
         check(len(suffix) == 40, "未知程序头布局")
         templates = {uint(r.data): r.data[12:23] for t, r in records(self.p.binary) if t == 2}
-        return folder, source, templates, suffix
+        fields = {
+            key: (templates[source[key]], self.p.objects[source[key]][0])
+            for key in ("id", "header_id", "body_id")
+        }
+        return folder, fields, suffix
 
     def add_programs(self, values):
         if not values:
             return
-        folder, source, templates, suffix = self._prototype()
         for obj in values:
             _validate(obj, {"name", "code", "externals"}, {"name", "code"})
+        self.define([dict(o, kind="PRG") for o in values])
+
+    def _declarations(self, owner, variables, kind, n, local, verified):
+        result = []
+        for v in variables:
+            check(isinstance(v, dict) and not v.get("address"), "局部或成员变量不可指定地址")
+            row = _variable({k: x for k, x in v.items() if k != "scope"}, self.types)
+            field = _name(row["name"])
+            check(field not in local and field != n, "成员或局部变量重名")
+            local.add(field)
+            scope = v.get("scope", "STRUCT" if kind == "DUT" else "VAR")
+            allowed = {"STRUCT"} if kind == "DUT" else {"VAR", "VAR_EXTERNAL"}
+            if kind in ("FB", "FUN"):
+                allowed |= {"VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT"}
+            check(isinstance(scope, str) and scope in allowed, f"不支持的变量作用域 {scope}")
+            if scope == "VAR_EXTERNAL":
+                check(
+                    len(self.globals[field]) == 1
+                    and self.globals[field][0]["type"].casefold() == row["type"].casefold(),
+                    f"外部变量未找到或类型不符 {field}",
+                )
+            raw = (
+                _text(row["name"])
+                + MARKER
+                + self._guid("var", self.db.high(4) + 1, row["name"])
+                + bytes(2)
+                + _text(row["comment"])
+                + _text(row["type"])
+                + _text(row["initial"])
+            )
+            if kind != "DUT":
+                raw += _text(scope)
+            result.append(self._decl(owner, 52 if kind == "DUT" else 50, raw))
+            verified.append(row | {"scope": scope})
+        return result
+
+    def define(self, values):
+        if not values:
+            return
+        folder, templates, suffix = self._prototype()
+        for obj in values:
+            variables = obj.get("variables", [])
+            check(
+                isinstance(variables, list) and len(variables) <= 500, "variables 需为至多 500 项的列表"
+            )
+            kind = obj["kind"]
+            fields = (
+                {"name", "kind"} if kind == "DUT" else {"name", "kind", "language", "code", "externals"}
+            )
+            if kind in ("FUN", "FB"):
+                fields.add("enable")
+                check(obj.get("enable", "off") in ("on", "off"), "enable 需为 on 或 off")
+            if kind == "FUN":
+                fields.add("return_type")
+            _validate({k: v for k, v in obj.items() if k != "variables"}, fields, {"name", "kind"})
             name = obj["name"]
             n = _name(name)
             check(n not in self.used, f"同名变量或对象 {name}")
             self.used.add(n)
-            code = re.sub(r"\r\n?|\n", "\r\n", obj["code"])
-            check(code.strip(), "ST 正文为空")
             key = self.db.high(2) + 1
-            header, body = key + 1, key + 2
-            for dest, parent, kind, field in (
-                (key, folder, 15, "id"),
-                (header, key, 11, "header_id"),
-                (body, key, 26, "body_id"),
-            ):
-                template = source[field]
-                label = name if dest == key else self.p.objects[template][0]
+            local = set()
+            verified = []
+
+            if kind == "DUT":
+                folders = [
+                    k for k, (_, parent, t) in self.p.objects.items() if parent == self.p.root and t == 3
+                ]
+                check(len(folders) == 1 and variables, "需要唯一 DUT 目录及至少一个成员")
                 self.db.write(
-                    2, struct.pack("<III", dest, parent, kind) + templates[template] + _text(label)
+                    2, struct.pack("<III", key, folders[0], 12) + templates["id"][0] + _text(name)
                 )
-            external = self._externals(header, obj.get("externals", []), set())
+                members = self._declarations(key, variables, kind, n, local, verified)
+                self._content(
+                    key,
+                    MARKER
+                    + self._guid("dut", key, name)
+                    + struct.pack(f"<{1 + len(members)}I", len(members), *members)
+                    + struct.pack("<10I", 250, 125, 75, 250, 90, 350, 1000, 1000, 1000, 0),
+                )
+                self.links[folders[0], 0].append(key)
+                self.created.append(dict(name=name, kind=kind, id=key, variables=verified))
+                continue
+            lang = obj.get("language", "ST")
+            check(lang in ("LD", "FBD", "ST"), "语言需为 LD、FBD 或 ST")
+            code = re.sub(r"\r\n?|\n", "\r\n", obj.get("code", ""))
+            check(code.strip(), f"{lang} 正文为空")
+            if lang == "ST":
+                body_raw = _text(code) + b"\x01"
+            else:
+                check(
+                    code.strip().startswith("BODY")
+                    and code.strip().endswith("END_BODY")
+                    and ladder_count(code, lang, self.p.version) > 0,
+                    "图形正文需包含完整 BODY 和网络",
+                )
+                body_raw = code.encode("utf-16le") + (b"\x00" if self.p.version == PRO775 else b"")
+            header, body = key + 1, key + 2
+            for dest, parent, typ, field in (
+                (key, folder, {"PRG": 15, "FB": 16, "FUN": 17}[kind], "id"),
+                (header, key, 11, "header_id"),
+                (body, key, {"LD": 6, "FBD": 7, "ST": 26}[lang], "body_id"),
+            ):
+                template, label = templates[field]
+                label = name if dest == key else label
+                self.db.write(2, struct.pack("<III", dest, parent, typ) + template + _text(label))
+            rows = self._declarations(header, variables, kind, n, local, verified)
+            rows += self._externals(header, obj.get("externals", []), local)
+            tail = b""
+            enable = int(obj.get("enable") == "on")
+            if kind == "FB":
+                tail = struct.pack("<I", enable)
+            if kind == "FUN":
+                check(obj.get("return_type", "").upper() in self.types, "FUN 返回类型未定义")
+                tail = b"\xff" * 4 + _text(obj["return_type"]) + struct.pack("<II", enable, 0)
             self._content(
                 key,
-                b"\xff" * 4 + self._guid("pou", key, name) + struct.pack("<5I", header, body, 0, 0, 0),
+                b"\xff" * 4
+                + self._guid("pou", key, name)
+                + struct.pack("<5I", header, body, 0, 0, 0)
+                + tail,
             )
-            self._content(
-                header, MARKER + struct.pack(f"<{len(external) + 1}I", len(external), *external) + suffix
-            )
-            self._content(body, _text(code) + b"\x01")
+            self._content(header, MARKER + struct.pack(f"<{len(rows) + 1}I", len(rows), *rows) + suffix)
+            self._content(body, body_raw)
             self.links[folder, 0].append(key)
-            self.programs[n] = [name]
+            if kind == "PRG":
+                self.programs[n] = [name]
             self.created.append(
                 dict(
                     name=name,
                     id=key,
+                    kind=kind,
+                    language=lang,
                     header_id=header,
                     body_id=body,
-                    externals=obj.get("externals", []),
+                    return_type=obj.get("return_type", ""),
+                    variables=verified,
+                    externals=[v["name"] for v in verified if v["scope"] == "VAR_EXTERNAL"]
+                    + obj.get("externals", []),
                     code_sha256=digest(code.encode("utf-8")),
                 )
             )
@@ -224,7 +354,7 @@ class _Builder:
             used.add(ref)
             row = self.globals[ref][0]
             check(
-                row["type"] in TYPES and row.get("scope", "VAR_GLOBAL") == "VAR_GLOBAL",
+                row["type"].upper() in self.types and row.get("scope", "VAR_GLOBAL") == "VAR_GLOBAL",
                 "外部变量类型或作用域不支持",
             )
             external.append(self._variable(header, row, True))
@@ -329,9 +459,22 @@ class _Builder:
                 )
         for obj in self.created:
             entry = candidate.entries[obj["id"]]
+            actual = entry["variables"]
             check(
                 entry["name"] == obj["name"]
-                and entry["language"] == "ST"
+                and entry["kind"] == obj["kind"]
+                and len(actual)
+                == len(obj["variables"])
+                + len(obj.get("externals", []))
+                - sum(v["scope"] == "VAR_EXTERNAL" for v in obj["variables"])
+                and all(row.items() <= actual[i].items() for i, row in enumerate(obj["variables"])),
+                "新增对象声明复核失败",
+            )
+            if obj["kind"] == "DUT":
+                continue
+            check(
+                entry["language"] == obj["language"]
+                and entry["return_type"] == obj["return_type"]
                 and digest(candidate.sources[obj["id"]].encode("utf-8")) == obj["code_sha256"]
                 and [v["name"].casefold() for v in entry["variables"] if v["scope"] == "VAR_EXTERNAL"]
                 == [n.casefold() for n in obj["externals"]],
@@ -343,12 +486,7 @@ class _Builder:
         check(tasks == candidate.tasks, "任务绑定复核失败")
         added = {row["id"] for row in self.rows if row["address"]}
         if added:
-            for issue in address_issues(candidate):
-                check(
-                    issue["code"] != "address_overlap"
-                    or {issue["variable_id"], issue["other"]["variable_id"]}.isdisjoint(added),
-                    "新增变量地址重叠",
-                )
+            check_changed_addresses(candidate, added, "新增变量地址重叠")
         return candidate
 
 
@@ -362,9 +500,10 @@ def plan(
     gvl="GVL",
     variables_csv="",
     external_variables=None,
+    definitions=None,
 ):
     check(isinstance(project, Project), "请打开原生 .pro 工程")
-    groups = (programs, global_variables, bindings)
+    groups = (programs, global_variables, bindings, definitions)
     check(all(x is None or isinstance(x, list) for x in groups), "新增参数应为列表")
     if external_variables is None:
         external_variables = {}
@@ -383,7 +522,13 @@ def plan(
     if variables_csv:
         rows.extend(variable_csv.read(variables_csv))
     check(
-        1 <= len(rows) + len(programs or []) + len(bindings or []) + len(external_variables) <= 100,
+        1
+        <= len(rows)
+        + len(definitions or [])
+        + len(programs or [])
+        + len(bindings or [])
+        + len(external_variables)
+        <= 100,
         "每次需新增 1 至 100 项",
     )
     check(
@@ -397,7 +542,16 @@ def plan(
         "外部变量引用过多",
     )
     build = _Builder(project)
+    for obj in definitions or []:
+        check(
+            isinstance(obj, dict) and obj.get("kind") in ("DUT", "FB", "FUN", "PRG"),
+            "kind 需为 DUT、FB、FUN 或 PRG",
+        )
+        _name(obj.get("name"))
+        if obj["kind"] in ("DUT", "FB"):
+            build.types.add(obj["name"].upper())
     build.add_globals(gvl, rows)
+    build.define(definitions)
     build.add_programs(programs)
     build.append_externals(external_variables)
     build.bind(bindings or [])
@@ -413,7 +567,9 @@ def plan(
         gvl=gvl,
         bindings=build.bound,
         unbound_new_programs=[
-            e["name"] for e in build.created if e["name"].casefold() not in build.scheduled
+            e["name"]
+            for e in build.created
+            if e["kind"] == "PRG" and e["name"].casefold() not in build.scheduled
         ],
         requires_full_compile=True,
         compiled_by_mcp=False,

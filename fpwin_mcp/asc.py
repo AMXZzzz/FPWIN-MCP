@@ -42,7 +42,7 @@ ROW = re.compile(
     r":[ \t]*(?P<type>[^:;\r\n]+?)[ \t]*(?::=[ \t]*(?P<initial>[^\r\n]*?))?;[ \t]*$"
 )
 PLACEHOLDER = re.compile(r"@''\s*:\s*@''\s*;")
-TOKEN = re.compile(r"'(?:\$[^\r\n]|[^'\r\n$])*'|//[^\r\n]*|\(\*|\*\)")
+TOKEN = re.compile(r"""'(?:\$[^\r\n]|[^'\r\n$])*'|"(?:\$[^\r\n]|[^"\r\n$])*"|//[^\r\n]*|\(\*|\*\)""")
 BRACKET = re.compile(r"\(\*|\*\)")
 
 
@@ -52,7 +52,7 @@ def clean(text: str, hide_strings: bool = False) -> str:
     start = cursor = 0
     while token := TOKEN.search(text, cursor):
         cursor = token.end()
-        if token[0].startswith("'") and not hide_strings:
+        if token[0].startswith(("'", '"')) and not hide_strings:
             continue
         if token[0] == "(*":
             depth = 1
@@ -129,8 +129,12 @@ class IecObjects(ProjectView):
         self.sha256 = digest(binary)
         self.format = file_format
         self.version = VERSION
-        # IEC exports and libraries do not encode the controller choice or PLC execution order.
+        # Full SCB exports can include PLC identity and task assignments.
         self.tasks = {}
+        self.full_exports = set()
+        self.exported_tasks = {}
+        self.asc_charts = {}
+        self.asc_bodies = {}
         self.plc = None
         self.libraries = {}
         self.entries = {}
@@ -150,7 +154,26 @@ class IecObjects(ProjectView):
             end_pattern = re.compile(r"(?m)^[ \t]*END_" + kind + r"\b[ \t]*;?[ \t]*\r?$")
             end = end_pattern.search(masked, obj.end())
             check(end, f"{file} 缺少 END_{kind}")
-            check(not OBJECT.search(masked, obj.end(), end.start()), f"{file} 对象分隔错误 {name}")
+            body = masked[obj.end() : end.start()]
+            if kind == "CONFIGURATION" and file in self.full_exports:
+                task_pattern = re.compile(
+                    r"(?m)^[ \t]*TASK\s+(\w+|@'[^'\r\n]+')\s*\(\s*SINGLE\s*:=\s*([^,]+),"
+                    r"\s*INTERVAL\s*:=\s*([^,]+),\s*PRIORITY\s*:=\s*([0-9]+)\s*\)\s*;?[ \t]*\r?$"
+                )
+                for task_match in task_pattern.finditer(body):
+                    name_raw, single, interval, priority = task_match.groups()
+                    title = name_raw[2:-1] if name_raw.startswith("@'") else name_raw
+                    check(title not in self.exported_tasks, "ASC 中的任务声明重复")
+                    self.exported_tasks[title] = (single.strip(), interval.strip(), priority)
+                binding = re.compile(
+                    r"(?m)^[ \t]*PROGRAM[ \t]+(\w+)[ \t]+WITH[ \t]+(\w+|@'[^'\r\n]+')[ \t]*:[ \t]*scProgramType[ \t]*;?[ \t]*\r?$"
+                )
+                for match in binding.finditer(body):
+                    task = match[2]
+                    task = task[2:-1] if task.startswith("@'") else task
+                    self.tasks.setdefault(task, []).append(match[1])
+                body = binding.sub("", body)
+            check(not OBJECT.search(body), f"{file} 对象分隔错误 {name}")
             if kind == "CONFIGURATION":
                 gvl = re.findall(r"\(\*\$GVL_NAME:\s*(\w+)\s*\*\)", text[pos : obj.start()])
                 if implicit_gvl:
@@ -168,7 +191,22 @@ class IecObjects(ProjectView):
                 id=key, name=name, kind=object_kind, member=file, library="", editable=kind in POU
             )
             header_end = end.start()
-            if kind in POU:
+            sfc_marker = re.compile(r"(?m)^[ \t]*'SFC'[ \t]*\r?\n").search(masked, obj.end(), header_end)
+            if kind in POU and sfc_marker and not LANGUAGE.search(masked, obj.end(), sfc_marker.start()):
+                from .sfc_asc import parse
+
+                check(kind == "PROGRAM" and file in self.full_exports, "仅支持完整工程导出的 SFC")
+                stop = re.search(
+                    r"(?m)^[ \t]*END_BODY[ \t]*\s*\Z", masked[sfc_marker.end() : header_end]
+                )
+                check(stop, "缺少 SFC 总 END_BODY")
+                start = sfc_marker.end()
+                code = text[start : start + stop.start()].strip()
+                parse(self, key, code)
+                item.update(language="SFC", return_type="", editable=False)
+                self.sources[key] = code
+                header_end = sfc_marker.start()
+            elif kind in POU:
                 marker = LANGUAGE.search(masked, obj.end(), header_end)
                 check(marker, f"{name} 仅支持 ST、LD、FBD 与 LD_GR 本体")
                 stop = re.compile(r"(?m)^[ \t]*END_BODY[ \t]*\r?$").search(
@@ -217,7 +255,7 @@ class IecObjects(ProjectView):
                     self._row += 1
                     loc = m["address"] or ""
                     comment = text[offset + len(line.rstrip()) : offset + len(line)].strip()
-                    if not comment and self.format == "sul":
+                    if not comment and (self.format == "sul" or file in self.full_exports):
                         # Pro7 writes field descriptions below the declaration in user libraries.
                         begin = offset + len(raw)
                         if following := re.compile(r"[ \t]*(\(\*.*?\*\))", re.S).match(
@@ -263,7 +301,26 @@ class AscProject(IecObjects):
                 check(0 < len(raw) <= MAX_DATA, "ASC 为空或超过 16 MiB")
                 bom, codec = encoding(raw)
                 text = raw[len(bom) :].decode(codec)
-                header = re.search(r"\(\*FPWIN Pro:[^\r\n]*\s+VERSION:([\d.]+)\s*\*\)", text[:512])
+                start = 0
+                if text.startswith("BEGIN_OBJECT PROJECT"):
+                    end = re.search(r"(?m)^END_OBJECT PROJECT\r?\n", text)
+                    check(end and not self.full_exports, "完整 ASC 头缺失或重复")
+                    stack = []
+                    for field in re.finditer(
+                        r"(?m)^(BEGIN|END)_OBJECT ([A-Z0-9_]+)\r?$", text[: end.end()]
+                    ):
+                        if field[1] == "BEGIN":
+                            stack.append(field[2])
+                        else:
+                            check(stack and stack.pop() == field[2], "完整 ASC 配置块不匹配")
+                    check(not stack, "完整 ASC 配置块未闭合")
+                    start = end.end()
+                    plc = re.search(r"(?m)^PlcType=([^\r\n]{1,150})\r?$", text[:start])
+                    self.plc = plc[1] if plc else None
+                    self.full_exports.add(name)
+                header = re.search(
+                    r"\(\*FPWIN Pro:[^\r\n]*\s+VERSION:([\d.]+)\s*\*\)", text[start : start + 512]
+                )
                 check(
                     "\x00" not in text and header and header[1] in VERSIONS,
                     f"{name} 缺少支持的 FPWIN Pro 文件头",
@@ -271,7 +328,15 @@ class AscProject(IecObjects):
                 check(not self.documents or self.version == header[1], "ZIP 内 ASC 版本不一致")
                 self.version = header[1]
                 self.documents[name] = (text, bom, codec)
-                self._read(name, text)
+                if start:
+                    outer = re.search(r"(?m)^Version=([\d.]+)\r?$", text[:start])
+                    check(outer and outer[1] == self.version, "完整 ASC 内外版本不匹配")
+                    tail = clean(text[start:])
+                    block = re.match(r"\s*PLC_CONFIG\s+END_PLC_CONFIG\b", tail)
+                    check(block, "未知完整 ASC 工程配置")
+                    self._read(name, text, masked=" " * (start + block.end()) + tail[block.end() :])
+                else:
+                    self._read(name, text)
         check(self.entries, "未找到可识别的 ASC 对象")
 
     def render(self, changes, locations=None):
@@ -306,6 +371,9 @@ class AscProject(IecObjects):
         changed = {self.spans[k][0] for k in changes} | {self.addresses[r][0] for r in locations or {}}
         check(
             other.version == self.version
+            and other.tasks == self.tasks
+            and other.exported_tasks == self.exported_tasks
+            and other.plc == self.plc
             and other.entries == expected
             and other.sources == self.sources | changes
             and self.members.keys() == other.members.keys()

@@ -12,7 +12,14 @@ from collections import Counter
 from pathlib import Path, PureWindowsPath
 from threading import RLock
 
-from .analysis import address_issues, assert_valid_location, declaration, hash_json, inventory, validate
+from .analysis import (
+    assert_valid_location,
+    check_changed_addresses,
+    declaration,
+    hash_json,
+    inventory,
+    validate,
+)
 from .asc import EXTENSIONS, AscProject
 from .compile_report import summarize
 from .configuration import (
@@ -31,7 +38,6 @@ from .project import (
     PRO775,
     TITLE,
     VERSION,
-    Project,
     ProjectIndex,
     body_span,
     check,
@@ -41,6 +47,7 @@ from .project import (
     networks,
     st_code,
 )
+from .sfc_edit import read_project
 from .sul import SulLibrary
 from .sul_install import plan_install, target_path
 
@@ -88,6 +95,8 @@ def compare(left, right, kind="", shared_only=False):
         different = []
         if left.sources.get(x["id"]) != right.sources.get(y["id"]):
             different.append("source")
+        if getattr(left, "charts", {}).get(x["id"]) != getattr(right, "charts", {}).get(y["id"]):
+            different.append("sfc")
         if declaration(x) != declaration(y):
             different.append("declarations")
         different.extend(k for k in ("language", "return_type") if x.get(k) != y.get(k))
@@ -126,7 +135,7 @@ def parse(data, suffix):
     if suffix == ".sul":
         return SulLibrary(data)
     if suffix == ".pro":
-        return Project(data)
+        return read_project(data)
     return AscProject(data, suffix)
 
 
@@ -421,6 +430,22 @@ class Workspace:
             to_plc=self.original.plc,
         )
 
+    def model_plan(self, target_model=""):
+        from .model_change import plan
+
+        check(not self.dirty, "请先保存或撤销草稿")
+        p = self.current
+        self._unchanged()
+        return plan(p, self.libs, target_model)
+
+    def save_model(self, name, plan_sha256, target_model):
+        self._writable()
+        check(target_model, "请明确选择目标机型")
+        report, candidate = self.model_plan(target_model)
+        check(report["can_save"], "不支持该转换，请检查迁移预检中的 blockers")
+        check(plan_sha256 == report["plan_sha256"], "转换计划有变化，请重新 inspect_plc_migration")
+        return self._publish(name, candidate, report)
+
     def migration_plan(self, target_path, dst):
         src = self.current
         a, b = require_config(src), require_config(dst)
@@ -502,13 +527,7 @@ class Workspace:
         self.original.verify(data, changes, locations, **args)
         project = parse(data, self.path.suffix.lower())
         if locations:
-            overlap = [
-                i
-                for i in address_issues(project)
-                if i["code"] == "address_overlap"
-                and (i["variable_id"] in locations or i["other"]["variable_id"] in locations)
-            ]
-            check(not overlap, "修改的地址与已有变量重叠")
+            check_changed_addresses(project, locations, "修改的地址与已有变量重叠")
         self.project, self.changes, self.locations, self.settings = project, changes, locations, settings
 
     def set_settings(self, scope, changes, expected_sha256):
@@ -915,6 +934,17 @@ class Workspace:
             ),
         )
 
+    def create_pro7(self, name, plan_sha256, spec):
+        from .new_project import plan
+
+        self._writable()
+        report, project = plan(spec)
+        check(plan_sha256 == report["plan_sha256"], "新建计划有变化，请重新 inspect_new_pro7_project")
+        # A fresh build has no source or sidecar libraries. Keep any open
+        # engineering project and its staged changes in a separate session.
+        fresh = Workspace(self.roots, self.output)
+        return fresh._publish(name, project, report)
+
     def additions_plan(self, **items):
         from .additions import plan
 
@@ -927,6 +957,109 @@ class Workspace:
         self._writable()
         report, candidate = self.additions_plan(**items)
         check(plan_sha256 == report["plan_sha256"], "新增计划有变化，请重新 inspect_pro7_additions")
+        return self._publish(name, candidate, report)
+
+    def _donor(self, source_path):
+        check(not self.dirty, "请先保存或撤销草稿，再从其他工程复制")
+        self._unchanged()
+        path = self._resolve(source_path)
+        check(path != self.path, "请选择另一个工程或用户库")
+        source = self.read(path)
+        libs = self._libraries(source, path)
+        self._check_files(path, source, libs)
+        return path, source, libs
+
+    def hardware_plan(self, source_path, groups, change_model=False):
+        from .hardware import plan
+
+        target = self.current
+        donor = self._donor(source_path)
+        report, candidate = plan(target, self.libs, donor[1], groups, change_model)
+        return report, candidate, donor
+
+    def save_hardware(self, name, plan_sha256, source_path, groups, change_model=False):
+        self._writable()
+        report, candidate, donor = self.hardware_plan(source_path, groups, change_model)
+        check(
+            report["can_save"] and report["plan_sha256"] == plan_sha256,
+            "无变化或配置计划已变，请重新 inspect_pro7_hardware",
+        )
+        return self._publish(name, candidate, report, dependency=donor)
+
+    def _copy_plan(self, source_path, **options):
+        from .copy_pou import plan
+
+        target = self.current
+        path, source, libs = self._donor(source_path)
+        report, candidate = plan(target, self.libs, source, source_libraries=libs, **options)
+        return report, candidate, (path, source, libs)
+
+    def copy_plan(self, source_path, **options):
+        return self._copy_plan(source_path, **options)[0]
+
+    def save_copy(self, name, plan_sha256, source_path, **options):
+        self._writable()
+        report, candidate, dependency = self._copy_plan(source_path, **options)
+        check(report["can_save"], "有重名冲突或无新增项，请检查复制计划")
+        check(plan_sha256 == report["plan_sha256"], "来源或复制计划有变化，请重新 inspect_pro7_copy")
+        return self._publish(name, candidate, report, dependency=dependency)
+
+    def variable_plan(self, **items):
+        from .variable_edits import plan
+
+        check(not self.dirty, "请先保存或撤销草稿，再修改声明")
+        project = self.current
+        self._unchanged()
+        return plan(project, self.libs, **items)
+
+    def save_variables(self, name, plan_sha256, **items):
+        self._writable()
+        report, candidate = self.variable_plan(**items)
+        check(report["can_save"], "未发现变量差异")
+        check(plan_sha256 == report["plan_sha256"], "变量修改计划有变化，请重新 inspect_pro7_variables")
+        return self._publish(name, candidate, report)
+
+    def pmx_channels_plan(self, changes, interpolation=None):
+        from .pmx import channels_plan
+
+        check(not self.dirty, "请先保存或撤销草稿")
+        p = self.current
+        self._unchanged()
+        return channels_plan(p, self.libs, changes, interpolation)
+
+    def save_pmx_channels(self, name, plan_sha256, changes, interpolation=None):
+        self._writable()
+        report, candidate = self.pmx_channels_plan(changes, interpolation)
+        check(plan_sha256 == report["plan_sha256"], "通道计划已变化，请重新 inspect_pmx_channels")
+        return self._publish(name, candidate, report)
+
+    def refactor_plan(self, changes):
+        from .refactor import plan
+
+        check(not self.dirty, "请先保存或撤销草稿")
+        p = self.current
+        self._unchanged()
+        return plan(p, self.libs, changes)
+
+    def save_refactor(self, name, plan_sha256, changes):
+        self._writable()
+        report, candidate = self.refactor_plan(changes)
+        check(report["can_save"], "存在阻止重构的引用，请先处理 blockers")
+        check(plan_sha256 == report["plan_sha256"], "重构计划已变化，请重新 inspect_pro7_refactor")
+        return self._publish(name, candidate, report)
+
+    def sfc_plan(self, chart, changes):
+        from .sfc_edit import plan
+
+        check(not self.dirty, "请先保存或撤销草稿")
+        p = self.current
+        self._unchanged()
+        return plan(p, self.libs, chart, changes)
+
+    def save_sfc(self, name, plan_sha256, chart, changes):
+        self._writable()
+        report, candidate = self.sfc_plan(chart, changes)
+        check(plan_sha256 == report["plan_sha256"], "图形修改计划有变化，请重新 inspect_pro7_sfc")
         return self._publish(name, candidate, report)
 
     def downgrade_plan(self):
@@ -953,13 +1086,19 @@ class Workspace:
             converted,
         )
 
-    def _publish(self, name, p, result, converted=None):
+    def _publish(self, name, p, result, converted=None, *, dependency=None, exported=None):
         self._writable()
         check(
             re.fullmatch(r"[\w-]{1,64}", name) and not DEVICE.fullmatch(name),
             "副本名仅允许 1 至 64 个汉字、字母、数字、下划线或短横线，无扩展名",
         )
-        self._unchanged()
+        fresh = result.get("operation") == "create_pro7_project"
+        if fresh:
+            check(
+                self.path is None and not self.libs and not p.libraries, "新建工程不得继承源文件和外部库"
+            )
+        else:
+            self._unchanged()
         check(self.output.resolve() == self.output, "输出目录已变化")
         self.output.mkdir(parents=True, exist_ok=True)
         dest = self.output / name
@@ -980,13 +1119,31 @@ class Workspace:
                     target.write_bytes(read_file(lib))
                     shutil.copystat(lib, target)
                 check(digest(read_file(target)) == expected, "配套库复制校验失败")
+            if exported is not None:
+                check(
+                    result.get("operation") == "export" and result.get("export_file") == "program.asc",
+                    "无效的导出清单",
+                )
+                asc = root / "program.asc"
+                asc.write_bytes(exported)
+                check(digest(read_file(asc)) == result["export_sha256"], "工程导出文件复核失败")
             out = root / filename
             out.write_bytes(p.binary)
             reread = read_file(out)
             check(reread == p.binary, "磁盘回读不一致")
             native = isinstance(p, Gr7File) and self.dirty
-            if result.get("operation") in {"downgrade_pro7", "pro7_additions"}:
-                check(snapshot(Project(reread)) == snapshot(p), "原生副本复核失败")
+            if result.get("operation") in {
+                "create_pro7_project",
+                "pro7_hardware",
+                "export",
+                "downgrade_pro7",
+                "pro7_additions",
+                "pro7_copy",
+                "pro7_variables",
+                "pro7_sfc",
+                "pro7_model",
+            }:
+                check(snapshot(read_project(reread)) == snapshot(p), "原生副本复核失败")
             elif isinstance(p, SulLibrary):
                 check(SulLibrary(reread).text == p.text, "用户库副本回读不一致")
             elif native:
@@ -1002,6 +1159,13 @@ class Workspace:
                 "manifest_version": 3 if isinstance(p, Gr7File) else 2,
                 "snapshot": snapshot(p),
             }
+            if fresh:
+                manifest["settings"] = sorted(result["settings"])
+            elif result.get("operation") == "pro7_hardware":
+                manifest["changes"] = [entry["id"] for entry in result["changes"]]
+                manifest["removed_fields"] = [entry["id"] for entry in result["removed_fields"]]
+            elif result.get("operation") == "pro7_model":
+                manifest["affected_fields"] = [entry["id"] for entry in result["affected_fields"]]
             if native:
                 manifest.update(
                     manifest_version=4,
@@ -1011,7 +1175,10 @@ class Workspace:
             (root / "review.json").write_text(
                 json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
             )
-            self._unchanged()
+            if not fresh:
+                self._unchanged()
+            if dependency:
+                self._check_files(*dependency)
             check(not dest.exists(), "目标已存在")
             root.rename(dest)
         return result
@@ -1147,6 +1314,13 @@ class Workspace:
             same_meta = same_meta and saved["sul"] == actual["sul"]
             sul_result["same_library_content"] = (
                 saved["sul"]["format_code"] == disk.format_code and saved["objects"] == actual["objects"]
+            )
+        if info.get("operation") == "export":
+            asc = path.with_name("program.asc")
+            sul_result["same_export"] = bool(
+                asc.is_file()
+                and asc.resolve() == asc
+                and digest(read_file(asc)) == info.get("export_sha256")
             )
         same_libs = self._libraries(disk, path) == info["libraries"]
         previous, now = saved.get("configuration"), actual.get("configuration")

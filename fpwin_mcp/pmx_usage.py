@@ -7,14 +7,14 @@ from bisect import bisect_right
 
 from .analysis import word_count
 from .asc import clean
-from .pmx import AXIS, TABLE
+from .pmx import AXIS, CHANNELS, TABLE
 from .project import LADDERS, sections
 
-INSTRUCTION = r"(?:E_)?F385_(?:Positioning_WriteData|POS_WRITE_DATA)"
+INSTRUCTION = r"(?P<instruction>(?:E_)?F385_(?:Positioning_WriteData(?:_Backup)?|POS_WRITE_DATA))"
 CALL = re.compile(r"(?<![\w.])" + INSTRUCTION + r"\s*\(", re.I)
 BLOCK = re.compile(r"^\s*B\(B_F(?:B)?,@?" + INSTRUCTION + r"(?:-\d+)?!?,", re.I | re.M)
 AREAS = ("COMMON_DATA", "AXIS_INFORMATION", "AXIS_SETTING", "TABLE_DATA")
-PORTS = ("s1_channel", "s2_start", "n_number", "s1_area", "d_offset")
+PORTS = ("s1_channel", "s2_start", "n_number", "s1_area", "d_offset", "s1_writetopersistentmemory")
 SCOPE = "扫描独立及内嵌 ST、LD、FBD、LD_GR 指令。ST 按 FP-XH PMX 和声明估算数据区和字段。动态通道、表号和执行条件需另行核对。"
 VARIABLE = r"\(\s*(\w+(?:\s*\.\s*\w+)*)\s*\)"
 SIZE = re.compile(r"size_of_var\s*" + VARIABLE, re.I)
@@ -76,7 +76,7 @@ def words(expr, obj, duts):
 def layout(obj, duts, src, area_id, start, count):
     """Only label members that match a complete PMX field in both offset and width."""
     addr = ADDRESS.fullmatch(src)
-    if not addr or not count or area_id not in (2, 3):
+    if not addr or not count or area_id not in (0, 2, 3):
         return {}
     typ = variable_type(addr[1], obj, duts)
     if not duts.get(typ):
@@ -88,8 +88,16 @@ def layout(obj, duts, src, area_id, start, count):
         offset = 0
     if offset is None:
         return info
-    schema = AXIS if area_id == 2 else TABLE
-    by_word = {(spec.word, spec.words): key for key, spec in schema.items()}
+    if area_id == 0:
+        by_word = {(0, 1): "channel_mask"}
+        by_word.update({(ch + 1, 1): f"CH{ch}.axis.repeat_count" for ch in CHANNELS})
+    else:
+        schema = AXIS if area_id == 2 else TABLE
+        by_word = {
+            (spec.word, spec.words): key
+            for key, spec in schema.items()
+            if spec.bit is None and not spec.common
+        }
     members = []
     word = 0
     for var in duts[typ]:
@@ -110,8 +118,14 @@ def layout(obj, duts, src, area_id, start, count):
     return info | dict(source_fields=members)
 
 
-def site(obj, args, duts, **where):
-    channel, src, n, area, start = (args.get(port, "") for port in PORTS)
+def site(obj, args, duts, instruction, **where):
+    channel, src, n, area, start, persistence = (args.get(port, "") for port in PORTS)
+    if instruction.lower().endswith("_backup"):
+        # Pro7 t-0000034693. The sixth operand affects persistence, not the write itself.
+        where["backup_expression"] = persistence
+        where["backup_requested"] = {"TRUE": True, "FALSE": False, "1": True, "0": False}.get(
+            persistence.upper()
+        )
     name = area.upper().removeprefix("SYS_POSITIONING_AREA_")
     area_id = (
         AREAS.index(name)
@@ -124,6 +138,7 @@ def site(obj, args, duts, **where):
         pou=obj["name"],
         object_id=obj["id"],
         language=obj["language"],
+        instruction=instruction,
         **where,
         area=AREAS[area_id] if area_id is not None and area_id < len(AREAS) else None,
         area_expression=area,
@@ -152,8 +167,8 @@ def runtime_writes(project):
         obj = project.entries[k]
         for kind, part, where in sections(obj["language"], text):
             if kind in LADDERS:
-                for _ in BLOCK.finditer(part):
-                    result.append(site(obj, {}, duts, **where))
+                for match in BLOCK.finditer(part):
+                    result.append(site(obj, {}, duts, match["instruction"], **where))
             elif kind == "ST":
                 code = clean(part, True)
                 lines = [i.start() for i in re.finditer("\n", code)]
@@ -163,6 +178,7 @@ def runtime_writes(project):
                             obj,
                             arguments(code, call.end()),
                             duts,
+                            call["instruction"],
                             **where,
                             line=1 + bisect_right(lines, call.start()),
                         )
@@ -175,7 +191,7 @@ def overlaps(call, region):
     if (
         call["possible_override"] is False
         or call["area"] not in (None, area)
-        or call["channel"] not in (None, channel)
+        or (channel is not None and call["channel"] not in (None, channel))
     ):
         return False
     offset = call["offset"]
@@ -192,10 +208,21 @@ def runtime_impact(project, settings):
     for call in runtime_writes(project):
         affected = [key for key, region in regions.items() if overlaps(call, region)]
         if affected:
+            targets = set()
+            offset = call["offset"]
+            for key in affected:
+                _, spec = project.config.pmx.offsets[key[4:]]
+                if spec.common:
+                    name = key[4:]
+                else:
+                    name = "control_code" if spec.bit is not None else key.rsplit(".", 1)[1]
+                # The same field can occur in several tables within one F385 write.
+                # A dynamic table expression only identifies a field within a row.
+                targets.add((name, regions[key][2] - offset if offset is not None else None))
             members = [
                 m
                 for m in call.get("source_fields", [])
-                if any(k.endswith("." + m["pmx_field"]) for k in affected)
+                if (m["pmx_field"], m["source_word"] if offset is not None else None) in targets
             ]
             hits.append(call | dict(fields=affected, source_fields=members))
     return dict(possible_overrides=hits[:20], total=len(hits), note=SCOPE)

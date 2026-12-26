@@ -21,6 +21,7 @@ from .project import (
     records,
     sections,
     st_code,
+    string,
     uint,
 )
 from .sul import SulLibrary
@@ -179,6 +180,49 @@ def inspect_sources(project, report, origin):
     return changes
 
 
+def _inspect_charts(project, report):
+    """Retain the known SFC layout only if every ST child and link is reviewable."""
+    from . import sfc
+    from .sfc_edit import _check_action_reuse, _check_graph
+
+    for key in project.charts:
+        e = project.entries[key]
+        where = dict(file="project", object=e["name"], id=key)
+        try:
+            body = e["body_id"]
+            nodes, step_dir = sfc.decode(project.content(body))
+            check(not e["library"] and step_dir is not None, "仅支持带步目录的本地 SFC")
+            _check_graph(nodes)
+            _check_action_reuse(project, body, nodes)
+            view = sfc.read_chart(project, e, limit=500)
+            check(
+                view["next_offset"] is None and not view["unresolved_conditions"],
+                "SFC 超过 500 个元素或含未解析的转移条件",
+            )
+            check(
+                all(a["body_id"] is not None for n in view["items"] for a in n.get("actions", [])),
+                "SFC 动作引用无法解析",
+            )
+            check(
+                all(n.get("body_language", "ST") == "ST" for n in nodes.values()), "仅支持 ST 转移正文"
+            )
+            children = sfc._sections(project, body, 9) | sfc._sections(project, body, 10)
+            for child, name in children.items():
+                check(project.objects[child][2] == 26, f"{name} 需要手动转换为 ST")
+                raw = project.content(child)
+                text, end = string(raw)
+                check(raw[end:] in (b"", b"\0", b"\1") and "\0" not in text, "未知 SFC ST 布局")
+                for code, detail in incompatible(text):
+                    report["blockers"].append(where | dict(child=name, code=code, detail=detail))
+            report["sfc_charts"].append(
+                where | dict(transitions=view["transitions"], st_bodies=len(children))
+            )
+        except ValueError as exc:
+            report["blockers"].append(where | dict(code="sfc_layout", detail=str(exc)))
+    if any(e.get("language") == "IL" for e in project.entries.values()):
+        report["blockers"].append(dict(code="il_body", detail="需人工检查 IL 与目标版本兼容性"))
+
+
 def _native(project, changes):
     out = bytearray(project.binary)
     for marker in (b"SC!VERS\0\0\0", b"Pro!Vers:\0"):
@@ -212,13 +256,16 @@ def _native(project, changes):
             entries[key] = obj | dict(networks=len(networks(src)))
         sources[key] = src
         project.write_body(out, obj, raw)
-    other = Project(bytes(out))
+    from .sfc_edit import read_project
+
+    other = read_project(bytes(out))
     project.config.verify(other.config, {})
     check(
         other.version == VERSION
         and not other.ladder_suffixes
         and other.sources == sources
         and other.entries == entries
+        and getattr(other, "charts", {}) == getattr(project, "charts", {})
         and other.objects == objects
         and other.tasks == project.tasks
         and other.libraries == project.libraries
@@ -241,12 +288,15 @@ def plan(project, libs, read_library):
         blockers=[],
         conversions=[],
         converted_libraries=[],
+        sfc_charts=[],
         normalized_graphic_records=len(project.ladder_suffixes),
         requires_full_compile=True,
         verified_in_target_ide=False,
         note="离线兼容副本沿用旧的编译缓存。E_MOVE 只保留赋值和标题，可能增加程序步数，原 ST 注释保留在源工程。请用 7.7.4 编译全部，核对容量和执行结果。",
     )
     changes = inspect_sources(project, report, "project")
+    if getattr(project, "charts", {}):
+        _inspect_charts(project, report)
     converted = {}
     for ref, sha in libs.items():
         try:

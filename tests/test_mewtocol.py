@@ -10,6 +10,7 @@ from unittest.mock import patch
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from fpwin_mcp import __version__
 from fpwin_mcp.mewtocol import Monitor, Target, _frame, _parse, parse_target
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -184,9 +185,10 @@ class SimulatorTools(unittest.IsolatedAsyncioTestCase):
             config = StdioServerParameters(command=sys.executable, args=args, cwd=ROOT)
             async with stdio_client(config) as io, ClientSession(*io) as client:
                 init = await client.initialize()
+                self.assertEqual(init.serverInfo.version, __version__)
                 self.assertEqual(init.serverInfo.name, "fpwin-mewtocol")
                 names = {t.name for t in (await client.list_tools()).tools}
-                self.assertEqual(len(names), 5 if write else 3)
+                self.assertEqual(len(names), 9 if write else 7)
                 self.assertEqual("apply_mewtocol_write" in names, write)
                 status = (await client.call_tool("get_mewtocol_status", {})).structuredContent
                 self.assertEqual(status["mode"], "simulation")

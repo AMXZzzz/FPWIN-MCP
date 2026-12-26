@@ -1,0 +1,41 @@
+# FPWIN-MCP 0.18.0 Windows x64 免安装包
+
+解压完整目录，在含有 `runtime` 的目录打开 PowerShell。无需单独安装 Python，也不会改动系统 PATH、注册表或 AI 客户端配置。
+
+## 第一次使用
+
+运行 `.\demo-check.cmd`。它检查只读服务，打印握手结果和本机路径的 MCP JSON。只需复制最后的 `mcpServers` 配置到支持 stdio 的 AI 客户端。单独生成 JSON 或 Codex TOML 可用以下命令。
+
+```powershell
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --config json
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --config toml
+```
+
+让 AI 打开 `Mixed.pro`，列出 `Program_1` 的内嵌 ST 网络。只读模式应有 63 个工具。若要编辑副本，请指定自己的工程目录和一个独立输出目录。换位置后重新生成配置。
+
+```powershell
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --output .\copies --config json
+.\runtime\python.exe -I -X utf8 .\examples\native_copy.py --output .\trial
+.\runtime\python.exe -I -X utf8 .\examples\new_project.py --output .\trial-new
+.\runtime\python.exe -I -X utf8 .\examples\verify_v018.py --output .\trial-fp0r
+```
+
+副本模式提供 101 个工程工具。`native_copy.py` 使用随包样本。`new_project.py` 通过真实 MCP 连接[从空目录生成六份工程](new-projects.md)，重复运行请选择新的输出目录。`verify_v018.py` 创建 FP0R 的两个文件版本，回读串口站号与[嵌套 SFC 的条件回跳](sfc-creation.md#条件回跳)。这些示例均不启动 IDE。批处理编译和完整工程导出仍需本机 Pro7。手册索引按需从自己的松下离线帮助生成。安装包不包含松下软件、项目私有资料、授权数据或预制手册索引。
+
+## 联合采样模拟
+
+```powershell
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp.mewtocol --simulate --read-dt 100:1123 --contacts X0 Y10 --read-sd 90000:90015
+```
+
+这是独立的 stdio 服务，直接启动时会等待 MCP 客户端。模拟模式不访问串口或网络。工程服务和模拟服务需分别配置。不要把模拟结果当成现场数据。
+
+## 构建说明
+
+源码仓库根目录的 `portable.py` 需要 [CPython 3.14.11 官方 Windows x64 嵌入式 ZIP](https://www.python.org/downloads/release/python-31411/)、本项目 wheel 和兼容 CPython 3.14 的依赖 wheel 目录。构建机需安装 Python 和 pip。脚本会核对运行时摘要及六份 Demo，调用 pip 离线安装依赖，随后在含中文和空格的新路径解压并实测两种模式、新建工程和原生重构示例。运行时许可在 `runtime/LICENSE.txt`，依赖许可随各包元数据一起保留。
+
+```powershell
+python -m pip wheel --no-deps . -w dist
+python -m pip download --only-binary=:all: --platform win_amd64 --implementation cp --python-version 3.14 --abi cp314 --dest wheels .\dist\fpwin_mcp-0.18.0-py3-none-any.whl
+python portable.py --runtime .\python-3.14.11-embed-amd64.zip --wheel .\dist\fpwin_mcp-0.18.0-py3-none-any.whl --wheels .\wheels
+```

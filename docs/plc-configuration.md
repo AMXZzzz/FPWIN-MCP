@@ -1,6 +1,6 @@
 # PLC 配置操作指南
 
-适用于 FPWIN-MCP 0.14.0 和 FPWIN Pro 7.7.4 / 7.7.5 已识别布局的离线 `.pro` 工程。首次使用建议先用 `--read-only` 检查文件。`.asc` 和导入 ZIP 缺少完整的原生硬件配置，配置工具会拒绝这些输入。
+适用于 FPWIN-MCP 0.18.0 和 FPWIN Pro 7.7.4 / 7.7.5 已识别布局的离线 `.pro` 工程。首次使用建议先用 `--read-only` 检查文件。`.asc` 和导入 ZIP 缺少完整的原生硬件配置，配置工具会拒绝这些输入。
 
 本机已建 Pro7 索引时，用 `get_system_register(field_id="330")` 将工程字段与检索结果一起查阅。用 `check_plc_compatibility(plc="FP-XH C60ET")` 检查程序中的引用和地址变动。详见[知识库指南](offline-manual.md)。
 
@@ -9,25 +9,29 @@
 | 目的 | 读取工具 | 暂存工具 |
 | --- | --- | --- |
 | 更改 Pro7 使用的电脑端串口号、波特率、自动选择开关、连接目标 | `get_communication_parameters(side="connection")` | `set_communication_parameters` |
+| 按名称修改 PLC 侧 IP、系统连接和用户连接 | `get_plc_ethernet` | `set_plc_ethernet` |
 | 更改 PLC 侧串口速率、站号或通信协议 | `get_plc_serial_ports` | `set_plc_serial_port` |
 | 检查 PLC 端口的原始字段、IP 或用户连接 | `get_communication_parameters(side="system")` | `set_system_registers` |
 | 查看保持区、扫描时间、高速计数、脉冲输出等已保存的字段 | `get_system_registers` | 只写返回 `editable=true` 的字段 |
 | 核对 PMX 与 F385 写入，调整单轴定位初值 | `get_pmx_configuration`、`get_pmx_table`、`get_pmx_runtime_writes` | `set_pmx_axis`、`set_pmx_table` |
 | 调整任务内已有程序的调用顺序 | `get_plc_configuration` | `set_task_order` |
-| 将同一应用适配到另一机型 | `inspect_plc_migration` | `stage_plc_migration` |
+| 将同一应用适配到另一机型 | `inspect_plc_migration` | 免模板用 `save_plc_migration`，目标模板用 `stage_plc_migration` |
 
 两端的参数单独存储。更改电脑连接参数不会自动改变 PLC 的串口或以太网配置。所有页面展示工程文件中的值，无法据此判断当前物理连接、设备实际参数或选项是否生效。关于电脑连接参数可参阅[松下 Pro7 入门指南](https://mediap.industry.panasonic.eu/assets/download-files/import/mn_fpwinpro7_guide_pid_en.pdf#page=28)。
 
 ### 支持的记录布局
 
-当前配置写入范围限于以下两种实测类型，并且工程内部的类型记录必须与文件头对应。
+各机型的可写范围不同，并且工程内部的类型记录必须与文件头对应。
 
 | Pro7 目标型号 | 内部机型代码 |
 | --- | ---: |
 | `FP-XH 32k C30T/P,C40T,C60T/P` | 2102（726 字节）或 3092（730 字节） |
 | `FP-XH 32k C40ET,C60ET` | 2100（726 字节）或 3092（730 字节） |
+| `FP0R 16k C10,C14,C16` | 3092（730 字节，能力字 4 和 0） |
 
-730 字节布局在两组机型中都可能读到 3092。工具同时核对文件头、记录内的两处能力标志、尾标记及 EtherNet/IP 区段，任意不符均不开放编辑。
+FP0R 16k 要求 79 个系统字段的编号集合与已核对的布局一致，且没有 FP-XH 的 PMX 和 EtherNet/IP 对象。PLC 侧只开放 TOOL、COM1 的站号，`get_communication_parameters(group="TOOL")` 可以查看 TOOL 的 11 个原始字段。`get_plc_serial_ports` 提供本工程可写范围。站号和波特率需要 JSON 整数。含 SFC 的工程也可暂存配置、预览和另存，保存时复核图和子程序摘要。
+
+三组机型的 730 字节布局都可能读到 3092。另有带 3092 的 726 字节旧布局，需核对其版本标志。726 字节记录中的 2100 和 2102 随 ET/T 换型联动，3092 保持原值。工具同时核对文件头、记录内的两处能力标志、尾标记及 EtherNet/IP 区段，任意不符均不开放编辑。
 
 `get_plc_configuration` 返回 `known_layout`、`problems`、`config_sha256`、任务、保持区和原生记录摘要。遇到未核实的型号或异常布局时不开放配置编辑。已识别的定位块会返回 `pmx` 摘要。若 `pmx_issue` 有值，请查阅 [PMX 操作与复核](pmx.md)。EtherNet/IP 专有数据仅做摘要比较。
 
@@ -112,15 +116,67 @@
 | 分组 | 本版开放的内容 |
 | --- | --- |
 | `COM0`、`COM1`、`COM2`、`COM3` | 站号、八档速率和上述两种协议。其他未核对的枚举值只读 |
-| `ethernet` | 工程中已有的 IPv4 地址、连续子网掩码、网关和 DNS 地址 |
-| `ethernet.system1`、`ethernet.user1` 等 | 已识别的源端口、目标端口、目标 IPv4。连接是否启用、自动获取地址及配置保留策略需另外核对 |
+| `ethernet` | IPv4、掩码、网关、DNS、自动获取与保持选项、SNTP 服务器、同步开关和时刻 |
+| `ethernet.system1`、`ethernet.user1` 等 | 源端口、目标端口、目标 IPv4。用户连接另支持部分启用、模式、打开方式、自动打开和接收缓冲区字段 |
 | `memory` | `106` 为内部继电器保持起始字，`107` 为数据寄存器保持起始地址。仅处理已经确认容量代码且存在一致镜像的记录 |
 
 `rule` 是本工具允许的输入范围，仍需核对具体 CPU、端口、协议和硬件限制。修改速率或协议时，工具按 Pro7 保存对照组将对应记录标记更新为 8。站号等其他字段沿用原标记。工具不会自动改变未选中的关联开关。
 
 **保持区变更**会同步更新系统字段和 PLC 类型记录中的对应起点，并在回读时核对两处。`retention_impact` 报告穿过变化边界的已识别固定地址声明。`becomes_hold` 表示进入保持区，`becomes_non_hold` 表示退出保持区。列表不能覆盖全部直接寻址、编译器动态分配、未知长度或外部库运行状态。可结合[松下 FP-XH 产品规格](https://device.panasonic.cn/ac/c/fasys/plc/plc/fp-xh/spec/index.jsp)与 Pro7 的内存分配结果复核。
 
+### PLC 侧以太网
+
+`get_plc_ethernet` 接受 `network`、`system1`、`user1` 至 `user9` 的 `group`。检查返回的 `settings`、`editable`、`rule` 和 `warnings`。向 `set_plc_ethernet` 传入同组的字段名及字符串值即可暂存。
+
+```json
+{
+  "group":"network",
+  "expected_sha256":"<本次 config_sha256>",
+  "changes":{"address":"192.168.1.19","netmask":"255.255.255.0","gateway":"192.168.1.1"}
+}
+```
+
+自动获取 IP、DNS 和保留地址的开关分别对应 `554`、`568`、`633`。这些值使用 IDE 原始枚举，请在 Pro7 核对选项和启用状态。`542`、`543`、`545`、`548` 任一同步开关置为 `#1` 时，需指定 `572` 的服务器地址或主机名。时刻按 `HH:mm` 输入，月同步日开放 1 到 28。启用时间同步不会向任何服务器发送报文。
+
+`set_system_registers` 也接受字段 `113`、`126`、`139` 的已知两值枚举，分别涉及 SFC 步保持、电池异常警告、上升下降沿检测。只有经过布局校验且当前值在已知范围内的字段可写。网络设置不会自动改变电脑侧连接配置。
+
+#### 用户连接与接收缓冲区
+
+`get_plc_ethernet(group="network")` 的 `user_connections` 列出各组是否位于已配置的连接数量之内、接收区起止 DT 和字数、匹配的全局变量 ID 以及检查结果。可按 `group="user1"` 至 `"user9"` 单独查看。网络组还可读出每周同步日、时区、同步重试和 TCP 定时器等保存值。未核对范围的定时器只读。
+
+| 组 | 可暂存字段 | 已核对的输入 |
+| --- | --- | --- |
+| `network` | `user_connection_count` | 工程字段 596，仅开放 `"5"`、`"9"` 两个样本值。缩小数量之前先处理超出的已启用连接 |
+| `user1` 至 `user9` | `enabled`、`auto_open` | `"#0"` 或 `"#1"` |
+| 同上 | `mode` | `"#0"`、`"#2"`、`"#4"`。本次实测的程序控制接收区使用 `"#2"` |
+| 同上 | `open_method` | `"#0"` 要求非零源端口。使用 `"#2"` 时要有目标 IPv4 和非零目标端口 |
+| 同上 | `buffer_start`、`buffer_capacity` | 只填写十进制数字字符串，单位为字。DT 容量字段 539 为 `"#1"` 时，起点为 0 至 32764，容量为 0 至 2048。末字不能超过 DT32764 |
+
+这些枚举是工程中的原值。切换前在 Pro7 核对其含义和配置的通信类型。`transport`、`idle_timeout` 以及系统连接的启用与模式仍然只读。用户连接数、目标参数和接收区按同一批次的最终值检查。可通过 `set_system_registers` 一次修改多组。工具检查已启用且模式为 `#2` 的非空接收区之间是否重叠，不检查设备端口当前能否连接。
+
+示例将第一组用户连接的接收区设为 DT100 至 DT299。使用 `set_plc_ethernet` 传入以下参数。
+
+```json
+{
+  "group": "user1",
+  "expected_sha256": "<本次 config_sha256>",
+  "changes": {
+    "enabled": "#1", "mode": "#2", "open_method": "#2", "auto_open": "#1",
+    "source_port": "0", "destination": "192.168.1.45", "destination_port": "12005",
+    "buffer_start": "100", "buffer_capacity": "200"
+  }
+}
+```
+
+接收缓冲区应有地址、长度匹配的 GVL 变量。例如在新工程的 `global_variables` 中加入 `{"name":"G_Rx1","type":"ARRAY [0..199] OF WORD","address":"%MW5.100"}`。固定地址数组支持一维 WORD、非负有序下标和 `%MW5` 字地址，新增时同时检查末字和地址重叠。接收缓冲区的第一个字保存接收字节数。
+
+读取时请同时看 `warnings` 和 `advisories`。前者列出静态网络与用户连接配置冲突。后者提示未找到对应的固定地址 GVL 声明。移植 `ethernet` 组时根据**目标工程**的 GVL 重新核对，不自动添加变量。`compiler_reservation_checked=false` 表示尚未核对编译器保留区。即使 GVL 正确，也需在 Pro7 的“编译选项 → 地址范围”中确认保持型和非保持型 DT 分配，并执行全编译。
+
+可用本机帮助 `get_manual_topic` 复核 `t-0000017939` 的 C40ET/C60ET 程序控制通信参数、`t-0000035203` 的缓冲区布局示例和 `t-0000014542` 的编译器地址分配。帮助中的指令参数与工程内枚举分开核对。
+
 ### 任务顺序
+
+跨任务移动、解绑、启用预置任务和补建缺失任务请用 [`inspect_pro7_refactor`](native-edits.md#重构和任务)。
 
 `set_task_order` 只接受一个既有任务内完整、非重复的程序排列。空行和其他任务保持原样。读取 `get_plc_configuration.tasks` 并沿用真实名称。以下示例假设该任务仅有这两个程序。
 
@@ -133,6 +189,25 @@
 ```
 
 ## 机型迁移
+
+### 分组移植与高速计数
+
+使用 [`inspect_pro7_hardware` 和 `save_pro7_hardware`](new-projects.md#从另一工程移植硬件配置) 从同版本、同布局的常规 FP-XH 工程移植参数，保留目标应用和本机连接配置。来源可以是另一套程序。配置组涵盖输入、运动、串口、以太网、运行参数。跨机型需要显式 `change_model=true`。EtherNet/IP 只支持已核对的无子对象布局整块替换。
+
+`get_plc_configuration.input_assignments` 按 X0 至 X7 列出高速计数、脉冲捕捉、中断、输入时间常数对应的字段 ID 和原值。`complete` 标明四类记录是否齐全。`conflict` 提示已知计数分配 `#1` 与同一输入的非默认捕捉或中断分配并存。此检查同时用于 `inputs` 整组移植。系统字段 `172` 至 `179` 只允许在已识别的原值 `#0` 和 `#1` 之间修改。启动专用计数模式、分配复位输入或复用原点信号时，应另查具体机型的端子分配。此检查没有覆盖所有复用冲突。
+
+### 免模板另存
+
+FP0R 16k 可与下列两组 FP-XH 在已核对的 730 字节布局间[双向换型](new-projects.md#fp-xh-与-fp0r16-跨系列换型)。指定完整机型名。跨系列副本的 PLC 硬件设置、站号与保持区采用目标默认值。查看 `retention_impact_counts`、非默认字段及阻断原因后再决定是否另存。
+
+v0.18.0 支持 `FP-XH 32k C40ET,C60ET` 和 `FP-XH 32k C30T/P,C40T,C60T/P` 之间的双向转换。仅适用于已核对的 726 或 730 字节机型记录、148 个公共系统字段以及已识别的专属字段布局。ET 源工程的 EtherNet/IP 对象必须为空。其他布局可继续检查同一应用的模板。
+
+1. 打开源 `.pro`，结束当前草稿。不传模板，调用 `inspect_plc_migration({})`。也可以传 `target_model` 指定目标机型全名。查看 `from_plc`、`to_plc`、`can_save` 与 `blockers`。
+2. 核对 `affected_fields` 全部 136 个字段，重点看 `non_default_fields` 列出的非默认配置。ET 转 T 移除专属字段和空的 EtherNet/IP 对象。T 转 ET 新建空对象并填入默认值。**原有自定义 IP 等设置不会通过往返转换恢复。** 保留原始 ET 工程。
+3. 确认后调用 `save_plc_migration`，传 `name`、预检返回的 `plan_sha256` 和 `target_model`（取 `to_plc`）。直接生成新副本，不使用模板流程的 `stage_plc_migration`。
+4. 重新打开新副本，核对目标机型、系统字段和 I/O 分配，逐项复核机型相关指令并在 Pro7 全编译。原编译缓存不能证明目标机型可用。
+
+### 使用同一应用的模板
 
 已在 Pro7 为同一应用准备另一机型的原生工程时，工具可以使用该工程作为模板，将当前应用最新的 ST、LD 程序本体移入其中。模板提供 PLC 型号、系统配置、电脑连接、硬件及编译设置。源工程和模板均保持原样。
 
@@ -151,18 +226,22 @@
 5. 核对 `preview_changes`。机型和配置部分列出原应用到目标模板的差异，程序差异以目标模板为基准。暂存后可继续调整目标配置，`compare_plc_configuration` 留空时比较原应用和最终草稿。
 6. 按下节另存。`discard_changes` 放弃整次迁移并回到源工程。保存前后均校验源应用、模板和配套库。清单中 `migration.application_sha256` 和 `migration.template_sha256` 分别记录两个输入，`source_sha256` 指向实际写入所依据的模板。
 
-没有兼容模板时，请在 Pro7 离线模式下完成 PLC 类型转换和编译选项适配。直接替换文件头型号会遗漏机型相关的系统配置。不同整机仅可比较，不能当作彼此的通用迁移模板。
+免模板预检未通过且没有兼容模板时，请在 Pro7 离线模式下完成 PLC 类型转换和编译选项适配。直接替换文件头型号会遗漏机型相关的系统配置。不同整机仅可比较，不能当作彼此的通用迁移模板。
 
 ## 保存与验证
 
 - 先用 `compare_plc_configuration` 核对变更，再运行 `validate_project` 和 `preview_changes`。预览较长时按 `next_offset` 继续阅读。
 - 调用 `save_project` 时传入新副本名及最新的 `diff_sha256`。服务在新目录回读副本、确认程序对象和配置变更，并生成 `review.json`。
-- 串口记录变长时，可在已验证的表 4 空闲索引页中复用现有空间，并更新表 5 的行指针。预览和保存结果的 `moved_system_rows` 列出涉及的字段、行号与前后记录容量。复用空闲槽时文件长度和物理记录边界不变。730 字节布局还可将变长的系统记录移至文件内的预留区，验证前一物理槽、回链和索引指针。无可用空间时尝试紧凑压缩，仍放不下就拒绝整批修改。
+- 系统记录变长时先检查压缩空间。已验证的目录可以迁移记录、更新索引并按需扩容。预览和保存结果的 `moved_system_rows` 列出涉及的字段、行号与前后记录容量。索引不完整时不得依赖扩容。
 - 读取时可查看 `compressed_bytes` 和 `capacity_bytes`。`shared_record=true` 表示这些参数存放在同一条记录中，不能将它们的剩余空间加总。即使文本长度相同，压缩后也可能多占字节。
 - 先对保存路径执行 `verify_saved_project`，再在 Pro7 打开副本，逐项核对连接参数、系统寄存器、保持范围、任务和硬件型号，执行“编译全部”。保存关闭后可再次复核。`changed_settings` 为发生变化的字段键，`changed_blocks` 为原生块编号。块变化可能包含 Pro7 维护的其他元数据。
 - Pro7 清单版本号为 2。旧版清单仍可读取，缺少配置快照时 `same_configuration` 等字段返回 `null`。当 PLC 类型块只有时间字段变化，`type_block_time_only` 为真，严格比对仍报告该块发生了变化。此标志只说明类型块，其他字段和块需单独检查。
 
 ## 本版的验证范围
+
+0.18.0 在 Pro7 7.7.5.0 中验证了 ET 用户连接 1 和 9 的离线配置。未声明对应 GVL 的反例将接收区放在 DT21000 和 DT22000，容量分别为 200 和 30 字。全编译为 73 步、0 错误、4 条警告，分别涉及两处未匹配的全局变量和两处编译器保留区重叠。
+
+第二份样本保留 200 字和 30 字容量，接收区改为 DT100 至 DT299 和 DT300 至 DT329，并在 GVL 声明两个相应长度的 WORD 数组。全编译为 73 步、0 错误、0 警告。复读时两个变量的名称、地址、类型和长度保持一致。两份工程保存后的 284 条系统记录均与各自输入一致。未经联机通信测试。
 
 自动化测试使用合成数据，覆盖配置解析、两端隔离、过期摘要、索引异常、空间不足、保持区镜像、模板迁移、撤销、保存和复核。除合成工程回归外，已在 Pro7 7.7.5.0 中用 `Mixed.pro` 的副本创建 C30T/P、C40T、C60T/P 模板，换型时选择保持当前设置。MCP 将带 ST 改动的 C40ET/C60ET 应用迁入该模板，复编为 35 步、0 错误、3 条原有直接地址警告。复读保留目标的 148 个系统字段和源程序改动。
 

@@ -10,6 +10,8 @@ from .project import address, check, network_title, networks
 BLOCK = re.compile(r"B\((B_\w+),([^,]*),(.*?),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(.*)\);")
 COMMENT = re.compile(r"B\((B_COMMENT),([^,]*),(.*),(-?\d+),(-?\d+),(-?\d+),(-?\d+),([^,]*)\);")
 WIRE = re.compile(r"L\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\);")
+FUNCTION = re.compile(r"@?(?:E_)?(F[0-9]{1,3})(?:_\w+)?(?:-[0-9]+)?", re.I)
+PINS = re.compile(r",?(?:\?[ABCD]\w*)+")
 MODES = {
     "B_CONTACT": {"": "normally_open", "N": "normally_closed", "R": "rising_edge", "F": "falling_edge"},
     "B_COIL": {"": "normal", "S": "set", "E": "reset", "N": "negated"},
@@ -69,8 +71,16 @@ def scan(block):
                     item.update(operand=value, usage=USAGE[typ])
                     if typ in MODES:
                         item["mode"] = MODES[typ].get(flags)
-                else:
+                elif typ in ("B_F", "B_FB"):
                     item.update(instruction=op.removesuffix("!"), instance=value)
+                    if function := FUNCTION.fullmatch(item["instruction"]):
+                        item["mnemonic"] = function[1].upper()
+                    if PINS.fullmatch(flags):
+                        # Expose the converter's tokens in order, including unnamed
+                        # fields. A token alone does not establish a wire connection.
+                        item["pins"] = [dict(code=p[0], name=p[1:]) for p in flags.split("?")[1:]]
+                else:
+                    item.update(instruction=op.removesuffix("!"), instance=value, raw=line)
                 yield item
             else:
                 yield dict(kind="unparsed", raw=line)
@@ -86,6 +96,7 @@ def program(project):
     items = gr_objects(project)
     counts = Counter()
     ops = Counter()
+    functions = Counter()
     names = defaultdict(list)
     for task, programs in project.tasks.items():
         for name in programs:
@@ -113,6 +124,8 @@ def program(project):
             total[row["kind"]] += 1
             if row.get("instruction"):
                 ops[row["instruction"]] += 1
+            if "mnemonic" in row:
+                functions[row["mnemonic"]] += 1
     return dict(
         plc=project.plc,
         sha256=project.sha256,
@@ -123,6 +136,7 @@ def program(project):
         networks_by_role=dict(counts),
         elements_excluding_notes=dict(total),
         instructions=dict(ops),
+        function_counts=dict(functions),
         address_comments=len(getattr(project, "address_comments", [])),
         editable=False,
         note=NOTE,
@@ -175,7 +189,9 @@ def devices(project, query, usage):
             fp = row["operand"]
             group = by_operand.setdefault(fp.casefold(), dict(operand=fp, comments=[], references=[]))
             group["references"].append(
-                dict(name=obj["name"], network=n, usage=row["usage"], flags=row["flags"])
+                dict(
+                    name=obj["name"], network=n, usage=row["usage"], flags=row["flags"], rect=row["rect"]
+                )
             )
     result = []
     needle = query.strip().casefold()

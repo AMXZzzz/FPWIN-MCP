@@ -6,6 +6,7 @@ import collections
 import json
 import re
 
+from . import fp0r
 from .asc import clean
 from .project import LADDERS, address, check, digest, network_type, networks, sections
 
@@ -50,6 +51,8 @@ def inventory(project, sources, kind="", *, library_cache=False):
             "library": obj["library"],
             "sha256": library_fingerprint(project, obj, sources.get(k))
             if library_cache
+            else hash_json([fingerprint(obj, None), project.charts[k]])
+            if k in getattr(project, "charts", {})
             else fingerprint(obj, sources.get(k)),
         }
         for k, obj in project.entries.items()
@@ -118,7 +121,7 @@ def word_count(typ, duts, seen=()):
     typ = re.sub(r"\s+", "", typ.upper())
     if typ in ("INT", "UINT", "WORD"):
         return 1
-    if typ in ("DINT", "UDINT", "DWORD", "REAL"):
+    if typ in ("DINT", "UDINT", "DWORD", "REAL", "TIME"):
         return 2
     if len(seen) > 16:
         return None
@@ -165,10 +168,31 @@ def address_issues(project):
             space = "DT"
         if row["address"].startswith("%MD") and start % 2:
             yield row | {"level": "warning", "code": "odd_double_word"}
+        if space == "DT" and getattr(project, "plc", "") == fp0r.MODEL and end - 1 > fp0r.DT_LAST:
+            yield row | {
+                "level": "error",
+                "code": "dt_out_of_range",
+                "end": end - 1,
+                "maximum": fp0r.DT_LAST,
+            }
         for lo, hi, other in used[space]:
             if lo < end and start < hi:
                 yield row | {"level": "error", "code": "address_overlap", "other": other}
         used[space].append((start, end, row))
+
+
+def check_changed_addresses(project, changed, overlap_message):
+    """Check only new or edited locations, including both sides of each collision."""
+    for issue in address_issues(project):
+        if issue["code"] == "address_overlap":
+            check(
+                issue["variable_id"] not in changed and issue["other"]["variable_id"] not in changed,
+                overlap_message,
+            )
+        elif issue["code"] == "dt_out_of_range" and issue["variable_id"] in changed:
+            raise ValueError(
+                f"{issue['name']} 占用至 DT{issue['end']}，超出 FP0R 16k 范围 DT0..DT{fp0r.DT_LAST}"
+            )
 
 
 def validate(project, sources, library_status):

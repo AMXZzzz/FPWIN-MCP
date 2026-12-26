@@ -37,11 +37,19 @@ async def doctor(config):
 
     async with stdio_client(StdioServerParameters(**config)) as io, ClientSession(*io) as client:
         init = await client.initialize()
+        if init.serverInfo.version != __version__:
+            raise RuntimeError(
+                f"启动器版本 {__version__} 与 MCP 服务版本 {init.serverInfo.version} 不一致。"
+                "请在目标 Python 环境安装同一版本，再执行 --doctor。"
+            )
         tools = await client.list_tools()
         status = await client.call_tool("get_project_status", {})
         knowledge = await client.call_tool("get_manual_status", {})
         native = await client.call_tool("get_gr7_native_status", {})
         sul = await client.call_tool("get_sul_status", {})
+        pro7 = await client.call_tool("get_pro7_status", {})
+        if pro7.isError or not pro7.structuredContent:
+            raise RuntimeError("无法读取本机 Pro7 环境状态")
         if sul.isError or not sul.structuredContent:
             raise RuntimeError("无法读取独立 SUL 编解码器状态")
         if native.isError or not native.structuredContent:
@@ -53,12 +61,13 @@ async def doctor(config):
         return dict(
             server=init.serverInfo.name,
             protocol=init.protocolVersion,
-            version=__version__,
+            version=init.serverInfo.version,
             tools=[item.name for item in tools.tools],
             status=status.structuredContent,
             manual=knowledge.structuredContent,
             gr7_native=native.structuredContent,
             sul_native=sul.structuredContent,
+            pro7=pro7.structuredContent,
         )
 
 

@@ -20,7 +20,7 @@
   <meta name="twitter:title" content="FPWIN-MCP · Panasonic PLC tools for AI assistants">
   <meta name="twitter:description" content="Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.">
   <link rel="icon" href="../assets/readme-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../assets/style.css?v=0.14.0">
+  <link rel="stylesheet" href="../assets/style.css?v=0.18.0">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -31,7 +31,7 @@
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
     "runtimePlatform": "Python 3.11+",
-    "version": "0.14.0",
+    "version": "0.18.0",
     "inLanguage": "en",
     "keywords": [
       "Model Context Protocol",
@@ -59,7 +59,7 @@
       <a class="brand" href="./" aria-label="FPWIN-MCP · Project home">
         <img src="../assets/readme-mark.svg" width="32" height="32" alt="">FPWIN-MCP
       </a>
-      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.14.0" title="Release notes">v0.14.0</a>
+      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.18.0" title="Release notes">v0.18.0</a>
       <nav aria-label="Main navigation">
         <a href="#examples">Prompts</a>
         <a href="#features">Tools</a>
@@ -76,10 +76,10 @@
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
         <h1 id="title">Connect your <span>AI assistant</span> <br>to Panasonic PLC projects</h1>
-        <p>Inspect local FPWIN Pro 7 and GR7 projects with Codex or another MCP client. <br>v0.14.0 includes six test files. <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-demo.zip">Download the demo files separately</a>.</p>
+        <p>Inspect local FPWIN Pro 7 and GR7 projects with Codex or another MCP client. <br>v0.18.0 includes six test files. <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-demo.zip">Download the demo files separately</a>.</p>
         <div class="actions">
           <a class="button primary" href="#start">Connect your AI assistant<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-win-amd64-cpython312-offline.zip" title="Offline kit for Windows x64, requires CPython 3.12"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download for Windows</a>
+          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-x64-portable.zip" title="Windows x64 portable package with Python included"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Windows x64 portable</a>
         </div>
       </section>
 
@@ -162,7 +162,7 @@
       <div class="heading">
         <div>
           <h2 id="tools-title">What can your AI assistant do?</h2>
-          <p>v0.14.0 offers <strong>54</strong> tools in read-only mode or <strong>82</strong> in copy mode. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/native-projects.md">Project structure, native additions and CSV</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/mewtocol.md">Separate MEWTOCOL simulator</a>.</p>
+          <p>v0.18.0 offers <strong>63</strong> tools in read-only mode or <strong>101</strong> in copy mode. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/new-projects.md">Create FP-XH and FP0R projects with nested SFCs</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/mewtocol.md">Separate MEWTOCOL simulator</a>.</p>
         </div>
         <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引" hreflang="zh-Hans">Full tool index<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
@@ -204,23 +204,23 @@
       <div class="wrap setup">
         <div>
           <h2 id="start-title">Connect fpwin to your AI client</h2>
-          <p>Install the local server, then let an MCP client launch it over stdio.</p>
+          <p>The Windows package includes Python. Your AI client launches the local MCP server over stdio.</p>
           <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#connect">Read the setup guide<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
         </div>
         <ol class="steps">
           <li>
-            <h3>Prepare your computer</h3>
-            <p>Install 64-bit CPython 3.12 on Windows x64. Download the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-win-amd64-cpython312-offline.zip">offline kit</a>, verify its <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/SHA256SUMS">SHA-256 checksum</a> and extract it. Open PowerShell in the folder containing <code>install.py</code>. You can also <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#demo">install from source</a>.</p>
+            <h3>Extract the Windows x64 portable package</h3>
+            <p>Download the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-x64-portable.zip">portable package</a>, check its <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/SHA256SUMS">SHA-256 checksum</a> and extract it. Open PowerShell in the folder containing <code>runtime</code>. With Python installed, you can also use the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-amd64-cpython312-offline.zip">CPython 3.12 offline kit</a> or <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#connect">install from source</a>.</p>
           </li>
           <li>
             <h3>Choose what your assistant can do</h3>
-            <p>Both commands use the bundled demo folder and skip manual indexing. Start with read-only mode.</p>
+            <p>Choose a mode and run the command to print your local configuration. Both commands use the bundled demo folder. Start with read-only mode.</p>
             <div class="chooser commands" data-chooser>
               <div class="options" role="tablist" aria-label="Select the access mode" hidden></div>
               <section id="mode-1" data-panel>
                 <h4>Read-only mode</h4>
                 <p>Inspect test files, compare counter logic and trace calls without saving changes.</p>
-                <pre><code data-text>py -3.12 .\install.py --root ".\demo" --read-only --skip-index</code></pre>
+                <pre><code data-text>.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --config toml</code></pre>
                 <div class="panel-foot">
                   <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9 0h7"/></svg> PowerShell</span>
                   <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy command</span></button>
@@ -229,7 +229,7 @@
               <section id="mode-2" data-panel>
                 <h4>Copy mode</h4>
                 <p>Edit the demos and save new copies in work\demo-copies.</p>
-                <pre><code data-text>py -3.12 .\install.py --root ".\demo" --output ".\work\demo-copies" --skip-index</code></pre>
+                <pre><code data-text>.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --output .\work\demo-copies --config toml</code></pre>
                 <div class="panel-foot">
                   <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9 0h7"/></svg> PowerShell</span>
                   <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy command</span></button>
@@ -239,7 +239,7 @@
           </li>
           <li>
             <h3>Load the configuration and verify the connection</h3>
-            <p>For Codex, merge the <code>[mcp_servers.fpwin]</code> section of <code>fpwin.local.toml</code> into your client configuration. For JSON clients, merge the <code>mcpServers.fpwin</code> entry from <code>fpwin.local.json</code>. Reload the service and send the <a href="#examples" data-first>counter comparison prompt</a> in chat.</p>
+            <p>Merge the printed <code>[mcp_servers.fpwin]</code> section into your Codex configuration. For JSON clients, change <code>toml</code> to <code>json</code> in the command and merge the printed <code>mcpServers.fpwin</code> entry. Reload the service and send the <a href="#examples" data-first>counter comparison prompt</a> in chat.</p>
           </li>
         </ol>
       </div>

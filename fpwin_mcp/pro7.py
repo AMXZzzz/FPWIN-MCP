@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 import tempfile
+import time
 from concurrent.futures import Future
 from pathlib import Path, PureWindowsPath
 from threading import Lock, Thread
 from uuid import uuid4
 
+from .analysis import declaration
+from .asc import AscProject
 from .compile_report import BODY, summarize
 from .configuration import changed_keys, only_type_time_changed
 from .gr7_ladder import program, scan
 from .manual_index import installations
 from .project import LADDERS, VERSION, VERSIONS, Project, check, digest, network_type, networks
-from .workspace import Workspace, read_file
+from .workspace import Workspace, read_file, read_project
 
 LOCK = Lock()
 NOTICE = "Pro7 将显示执行确认框。请核对本次 .scb 的完整路径。确认后由 IDE 处理隔离副本，不连接 PLC。"
@@ -29,6 +33,15 @@ TEMPLATES = {
         r"scb_echo {base}\results.txt WARNINGS=@$warnings@",
         "project_save",
     ),
+    "snapshot": (
+        r"project_open {base}\test.pro",
+        r"project_save_as_project {base}\snapshot.pro",
+    ),
+    "export": (
+        r"project_open {base}\test.pro",
+        r"project_export {base}\program.asc",
+        r"project_save_as_project {base}\snapshot.pro",
+    ),
     "import_gr7": (
         r"project_new_from_file {base}\test.fpx",
         r"project_save_as_project {base}\imported.pro",
@@ -36,10 +49,35 @@ TEMPLATES = {
 }
 
 
+def _file_version(path):
+    """Read Windows version resources without calling code in the vendor file."""
+    import pywintypes
+    import win32api
+
+    try:
+        info = win32api.GetFileVersionInfo(str(path), "\\")
+        hi, lo = info["FileVersionMS"], info["FileVersionLS"]
+    except (OSError, pywintypes.error, KeyError):
+        return None
+    return f"{hi >> 16}.{hi & 65535}.{lo >> 16}.{lo & 65535}"
+
+
+def _component_inventory(exe, version):
+    """Report version evidence separately from IDE availability and actual build results."""
+    rows = []
+    for name in ("sc_app.dll", "sc_base.dll", "mew_lib.dll", "fp2asc.dll"):
+        file = Path(exe).with_name(name)
+        state, actual = "missing", None
+        if file.is_file():
+            actual = _file_version(file)
+            state = "unreadable" if not actual else "match" if actual == version else "different"
+        rows.append(dict(file=name, version=actual, state=state))
+    return rows
+
+
 def locate():
     check(os.name == "nt", "需要安装 Windows 版 Control FPWIN Pro 7.7.4 / 7.7.5")
     import pywintypes
-    import win32api
     from win32com.shell import shell, shellcon
 
     # A normal stdio client strips ProgramFiles from the environment.
@@ -49,18 +87,16 @@ def locate():
             roots.append(shell.SHGetFolderPath(0, flag, None, 0))
         except (pywintypes.com_error, pywintypes.error):
             continue
-    for folder in installations(None, "Control FPWIN Pro 7", roots=roots):
+    unsupported = []
+    for folder in installations(None, "Control FPWIN Pro 7", roots=dict.fromkeys(roots)):
         path = folder / "Mak" / "fpwinpro.exe"
         if not path.is_file():
             continue
-        try:
-            info = win32api.GetFileVersionInfo(str(path), "\\")
-        except (OSError, pywintypes.error):
-            continue
-        hi, lo = info["FileVersionMS"], info["FileVersionLS"]
-        version = f"{hi >> 16}.{hi & 65535}.{lo >> 16}.{lo & 65535}"
-        check(version in VERSIONS, f"支持 {', '.join(VERSIONS)}，本机 Pro7 为 {version}")
-        return path.resolve(), version
+        version = _file_version(path)
+        if version in VERSIONS:
+            return path.resolve(), version
+        unsupported.append(version or "版本无法读取")
+    check(not unsupported, f"支持 {', '.join(VERSIONS)}，本机 Pro7 为 {', '.join(unsupported)}")
     raise ValueError("未在松下安装目录找到 FPWIN Pro7")
 
 
@@ -181,7 +217,9 @@ def check_contents(before, after):
     check(
         before.entries == after.entries
         and before.sources == after.sources
+        and getattr(before, "charts", {}) == getattr(after, "charts", {})
         and before.tasks == after.tasks
+        and before.task_details == after.task_details
         and before.address_comments == after.address_comments
         and before.libraries == after.libraries,
         "Pro7 保存后程序、任务、地址注释或配套库发生变化",
@@ -202,7 +240,53 @@ def check_contents(before, after):
     return dict(same_configuration=x.sha256 == y.sha256, type_block_time_only=time_only)
 
 
+def check_export(native, exported):
+    """ASC drops the selected network and adds a line terminator to ST bodies."""
+
+    def data(project):
+        objects = {}
+        for key, e in project.entries.items():
+            if e["library"]:
+                continue
+            identity = (e["kind"], e["name"])
+            check(identity not in objects, "导出对象重名")
+            text = project.sources.get(key, "")
+            if e.get("language") in LADDERS:
+                head, sep, tail = text.partition("END_WORKSPACE")
+                head = re.sub(r"(?m)^[ \t]*ACTIVE_NETWORK\s*:=\s*\d+\s*;[ \t]*\r?\n", "", head)
+                text = head + sep + tail
+            if e.get("language") == "SFC":
+                from .sfc_asc import signature
+
+                text = signature(project, e)
+            else:
+                text = text.rstrip("\r\n")
+            objects[identity] = (
+                e.get("language"),
+                e.get("return_type"),
+                declaration(e),
+                text,
+            )
+        return objects
+
+    # Hidden task slots are not exported. Require all bound tasks and compare every visible record.
+    native_tasks = {t["name"]: (t["single"], t["interval"], t["priority"]) for t in native.task_details}
+    check(
+        native.tasks.keys() <= exported.exported_tasks.keys()
+        and all(native_tasks.get(k) == v for k, v in exported.exported_tasks.items()),
+        "ASC 任务触发条件、周期或优先级不同",
+    )
+    check(
+        exported.full_exports
+        and native.version == exported.version
+        and native.tasks == exported.tasks
+        and data(native) == data(exported),
+        "ASC 导出的对象、任务、声明或正文未通过核对",
+    )
+
+
 def finish(operation, folder, script, source, ide_version=VERSION):
+    check(operation in TEMPLATES, "未知 IDE 操作")
     log = artifact(folder, "run.log")
     history = lines(log)
     plan = script.decode("ascii").splitlines()[1:]
@@ -216,6 +300,31 @@ def finish(operation, folder, script, source, ide_version=VERSION):
     )
     if operation == "compile":
         common.update(source_version=source.version, same_ide_version=source.version == ide_version)
+    if operation in ("snapshot", "export"):
+        check(
+            history == plan and digest(artifact(folder, "test.pro", 128 * 1024 * 1024)) == source.sha256,
+            "导出日志或临时原件不符",
+        )
+        project = read_project(artifact(folder, "snapshot.pro", 128 * 1024 * 1024))
+        same = check_contents(source, project)
+        saved = (
+            common
+            | same
+            | dict(source_version=source.version, compiled_by_mcp=False, requires_full_compile=True)
+        )
+        if operation == "snapshot":
+            return project, saved | dict(state="saved_snapshot")
+        exported = AscProject(artifact(folder, "program.asc", 16 * 1024 * 1024), ".asc")
+        check_export(project, exported)
+        return project, saved | dict(
+            state="exported",
+            export_file="program.asc",
+            export_sha256=exported.sha256,
+            verified_objects=len(exported.entries),
+            verified_tasks=exported.tasks,
+            verified_sfc_charts=len(exported.asc_charts),
+            verified_sfc_bodies=len(exported.asc_bodies),
+        )
     if operation == "import_gr7":
         check(history == plan, "导入记录与任务不符")
         check(
@@ -276,7 +385,7 @@ def finish(operation, folder, script, source, ide_version=VERSION):
     check(listing.is_file() and listing.resolve() == listing, "缺少编译器输出")
     with listing.open("rb") as f:
         check("RebuildProject" in f.read(512).decode("utf-16", errors="ignore"), "未验证完整重建标记")
-    compiled = Project(artifact(folder, "test.pro", 128 * 1024 * 1024))
+    compiled = read_project(artifact(folder, "test.pro", 128 * 1024 * 1024))
     same = check_contents(source, compiled)
     result["steps_source"] = "compiler_log" if result["steps"] is not None else None
     if result["steps"] is None and compiled.cached_steps() is not None:
@@ -322,9 +431,10 @@ def launch(job, exe, folder, base, script):
                     stderr=subprocess.DEVNULL,
                     shell=False,
                 )
-                job["pid"] = proc.pid
+                job.update(pid=proc.pid, batch_locked=True)
                 code = proc.wait()
             finally:
+                job["batch_locked"] = False
                 handle.Close()
         finally:
             win32event.ReleaseMutex(mutex)
@@ -356,8 +466,212 @@ def execute(snapshot, operation, job, exe, folder, base, script):
             sha256=project.sha256,
             output_version=project.version,
         ),
+        exported=artifact(folder, "program.asc", 16 * 1024 * 1024) if operation == "export" else None,
     )
+    if operation == "export":
+        saved["export_path"] = str(Path(saved["path"]).with_name(saved["export_file"]))
     return saved if messages is None else saved | dict(diagnostics=messages)
+
+
+def _log_stage(path):
+    """Only expose known commands, never arbitrary lines or source text."""
+    with path.open("rb") as stream:
+        raw = stream.read(2 * 1024 * 1024)
+    if not raw.startswith(b"\xff\xfe"):
+        return None
+    commands = raw.decode("utf-16le", errors="ignore").lstrip("\ufeff").splitlines()
+    known = {cmd.split()[0] for ops in TEMPLATES.values() for cmd in ops} | {
+        "project_close",
+        "project_quit",
+    }
+    return next((s.split()[0] for s in reversed(commands) if s and s.split(" ", 1)[0] in known), None)
+
+
+def _window_counts(pid):
+    """Inspect only the current job's top-level windows. No window text or UI input."""
+    import win32gui
+    import win32process
+
+    counts = dict(visible=0, dialogs=0, disabled=0, windows=[])
+    dialogs = []
+
+    def visit(hwnd, _):
+        if win32process.GetWindowThreadProcessId(hwnd)[1] == pid and win32gui.IsWindowVisible(hwnd):
+            counts["visible"] += 1
+            dialog = win32gui.GetClassName(hwnd) == "#32770"
+            if dialog:
+                dialogs.append(hwnd)
+            enabled = bool(win32gui.IsWindowEnabled(hwnd))
+            counts["dialogs"] += int(dialog)
+            counts["disabled"] += int(not enabled)
+            if len(counts["windows"]) < 16:
+                counts["windows"].append(dict(kind="dialog" if dialog else "window", enabled=enabled))
+        return True
+
+    win32gui.EnumWindows(visit, None)
+    # Detect a replacement even if the count never drops between samples. Keep IDs private.
+    counts["_dialog_ids"] = tuple(dialogs)
+    return counts
+
+
+def _log_path(info):
+    # batch_path can use an 8.3 alias. The input copy is in the resolved staging directory.
+    return Path(info.get("staged_input_path", info["batch_path"])).with_name("run.log")
+
+
+def _sample_progress(info):
+    """Check only file metadata and window presence while waiting. Do not infer consent."""
+    now = time.time()
+    out = dict(
+        elapsed_seconds=max(0, int(now - info["started_at"])),
+        log_bytes=0,
+        windows=None,
+        waiting_for_operator=False,
+    )
+    try:
+        path = _log_path(info)
+        attrs = path.stat()
+        if stat.S_ISREG(attrs.st_mode) and path.resolve() == path:
+            out["log_bytes"] = attrs.st_size
+            out["log_idle_seconds"] = max(0, int(now - attrs.st_mtime))
+        else:
+            out["log_unavailable"] = True
+    except FileNotFoundError:
+        pass
+    except OSError:
+        out["log_unavailable"] = True
+    if "pid" not in info:
+        out["phase"] = "starting"
+        return out, None
+    if info.get("batch_locked") is False:
+        out["phase"] = "verifying"
+        out["hint"] = "Pro7 已退出，正在核对本次任务结果。"
+        return out, None
+    ids = ()
+    try:
+        out["windows"] = _window_counts(info["pid"]).copy()
+        ids = out["windows"].pop("_dialog_ids", ())
+    except Exception:
+        # Windows may disappear between enumeration and inspection.
+        out["window_state_unavailable"] = True
+    dialogs = (out["windows"] or {}).get("dialogs", 0)
+    if dialogs:
+        if out.get("log_unavailable"):
+            out["phase"] = "dialog_log_unavailable"
+            out["hint"] = "无法判断批处理进度，请单独核对 Pro7 弹窗。"
+        elif out["log_bytes"]:
+            out["phase"] = "dialog_during_batch"
+            out["hint"] = "批处理已有日志，请单独核对本次 Pro7 弹窗，不要沿用启动时的确认。"
+        else:
+            out["phase"] = "dialog_before_log"
+            out["hint"] = "尚无批处理日志。若是执行确认框，请核对完整 batch_path 和 batch_plan。"
+    elif out["log_bytes"]:
+        out["phase"] = "batch_log_started"
+        out["hint"] = "Pro7 已开始写入批处理日志，请等待任务完成。"
+    else:
+        out["phase"] = "waiting_for_log"
+    out["waiting_for_operator"] = bool(dialogs)
+    out["log_stalled"] = bool(out.get("log_idle_seconds", 0) >= 60 and not dialogs)
+    return out, (out["phase"], dialogs, ids) if dialogs else None
+
+
+def _new_dialog(previous, current):
+    """A closed child dialog or a change in enumeration order need not wake the client."""
+    if not previous or not current:
+        return bool(current)
+    old_phase, old_count, old_ids = previous
+    phase, count, ids = current
+    return phase != old_phase or count > old_count or bool(set(ids).difference(old_ids))
+
+
+def progress(info, sample=None):
+    """Read the log at most once per reply, even when waiting for a dialog."""
+    out = sample if sample is not None else _sample_progress(info)[0]
+    if "log_idle_seconds" in out:
+        try:
+            out["last_command"] = _log_stage(_log_path(info))
+        except OSError:
+            out["log_unavailable"] = True
+    return out
+
+
+def build_matrix(ws, ide):
+    """Preflight a saved input. A native full build is a separate explicit operation."""
+    from .analysis import validate
+    from .project import PRO775
+    from .sfc import read_chart
+
+    p = ws.current
+    check(isinstance(p, Project) and not ws.dirty, "请先打开已保存且无草稿的原生 Pro7 工程")
+    ws._unchanged()
+    issues = validate(p, p.sources, ws.libs)
+    if p.config.profile and {556, 557, 558} <= p.config.rows.keys():
+        network = p.config.ethernet()
+        issues.extend(
+            dict(level="error", code="ethernet_network", detail=message)
+            for message in network["warnings"]
+        )
+        issues.extend(
+            dict(level="warning", code="ethernet_buffer", detail=message)
+            for message in network["advisories"]
+        )
+    bound = {name.casefold() for names in p.tasks.values() for name in names}
+    for e in p.entries.values():
+        if e["kind"] == "PRG" and not e["library"] and e["name"].casefold() not in bound:
+            issues.append(dict(code="unbound_program", object=e["name"], level="warning"))
+        if e.get("language") == "SFC":
+            chart = read_chart(p, e, limit=1)
+            if chart["transitions"] != chart["linked_transitions"] or chart["unresolved_conditions"]:
+                issues.append(dict(code="unresolved_sfc", object=e["name"], level="warning"))
+    versions = []
+    for version in (VERSION, PRO775):
+        direct = VERSIONS.index(p.version) <= VERSIONS.index(version)
+        row = dict(
+            version=version,
+            route="direct" if p.version == version else "upgrade_copy" if direct else "blocked",
+            installed=version == ide.get("version"),
+            compiled=False,
+            blockers=[],
+        )
+        if not direct:
+            if p.version == PRO775:
+                report, _, _ = ws.downgrade_plan()
+                if report["can_save"]:
+                    row.update(
+                        route="downgrade_copy",
+                        plan_sha256=report["plan_sha256"],
+                        converted_bodies=len(report["conversions"]),
+                    )
+                else:
+                    row["blockers"] = report["blockers"]
+            else:
+                row["blockers"] = [dict(code="requires_target_format")]
+        versions.append(row)
+    installed = ide.get("version")
+    local_blockers = list(ide.get("blockers", []))
+    if not ide.get("enabled") and not local_blockers:
+        local_blockers.append("ide_unavailable")
+    if installed in VERSIONS and VERSIONS.index(p.version) > VERSIONS.index(installed):
+        local_blockers.append("older_ide")
+    elif installed not in VERSIONS and "ide_unavailable" not in local_blockers:
+        local_blockers.append("ide_unavailable")
+    if any(i["level"] == "error" for i in issues):
+        local_blockers.append("project_errors")
+    return dict(
+        source_sha256=p.sha256,
+        plc=p.plc,
+        source_version=p.version,
+        targets=versions,
+        local_ide_version=installed,
+        ready_for_local_build=not local_blockers,
+        local_blockers=local_blockers,
+        component_warnings=ide.get("component_warnings", []),
+        issues=issues[:100],
+        issue_count=len(issues),
+        cached_steps=p.cached_steps(),
+        compiled_by_mcp=False,
+        note="静态检查与副本路径。历史步数不代表本次编译，须在对应版本 IDE 全编译。",
+    )
 
 
 class Jobs:
@@ -366,31 +680,59 @@ class Jobs:
     def __init__(self, ws):
         self.ws = ws
         self.jobs = {}
+        self._dialogs = {}
 
     def status(self, job_id="", wait_seconds=0, diagnostic_offset=0):
         if not job_id:
+            blockers = ["read_only"] if self.ws.read_only else []
             try:
                 exe, version = locate()
                 available = idle()
+                if not available:
+                    blockers.append("ide_busy")
+                components = _component_inventory(exe, version)
                 return dict(
                     installed=True,
                     exe=str(exe),
                     version=version,
                     supported_versions=list(VERSIONS),
                     idle=available,
-                    enabled=available and not self.ws.read_only,
+                    enabled=not blockers,
+                    blockers=blockers,
+                    components=components,
+                    component_warnings=[row for row in components if row["state"] != "match"],
                     notice=NOTICE,
                 )
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                return dict(enabled=False, reason=str(exc))
+            except (OSError, ImportError, ValueError, subprocess.SubprocessError) as exc:
+                return dict(enabled=False, reason=str(exc), blockers=[*blockers, "ide_unavailable"])
         check(job_id in self.jobs, "本连接中未找到该 Pro7 任务")
         check(0 <= wait_seconds <= 30, "wait_seconds 范围为 0..30")
         check(diagnostic_offset >= 0, "diagnostic_offset 应从零开始")
         info, future = self.jobs[job_id]
-        try:
-            result = info | future.result(timeout=wait_seconds)
-        except TimeoutError:
-            return info | dict(state="running", notice=NOTICE)
+        deadline = time.monotonic() + wait_seconds
+        while not future.done():
+            snapshot = info.copy()
+            sample, dialog = _sample_progress(snapshot)
+            new_dialog = _new_dialog(self._dialogs.get(job_id), dialog)
+            if dialog:
+                self._dialogs[job_id] = dialog
+            elif not sample.get("window_state_unavailable"):
+                self._dialogs.pop(job_id, None)
+            remaining = deadline - time.monotonic()
+            if new_dialog or remaining <= 0:
+                sample["new_dialog"] = new_dialog
+                current = progress(snapshot, sample)
+                if future.done():
+                    break
+                return snapshot | dict(
+                    state="running", notice=current.get("hint", NOTICE), progress=current
+                )
+            try:
+                future.result(timeout=min(0.25, remaining))
+            except TimeoutError:
+                pass
+        self._dialogs.pop(job_id, None)
+        result = info | future.result()
         if "diagnostics" in result:
             messages = result["diagnostics"]
             stop = diagnostic_offset + 40
@@ -407,13 +749,13 @@ class Jobs:
         current = ws.opened
         check(not ws.dirty, "请先保存副本或撤销草稿")
         check(
-            current.format == {"compile": "pro", "import_gr7": "fpx"}[operation],
+            operation in TEMPLATES and current.format == ("fpx" if operation == "import_gr7" else "pro"),
             "请先打开对应类型的工程",
         )
         check(expected_sha256 == current.sha256, "工程摘要已变化，请重新 open_project")
         ws._unchanged()
         exe, version = locate()
-        if operation == "compile":
+        if operation in ("compile", "snapshot", "export"):
             check(
                 VERSIONS.index(current.version) <= VERSIONS.index(version),
                 f"工程 {current.version} 高于本机 Pro7 {version}，请先生成兼容副本",
@@ -443,10 +785,15 @@ class Jobs:
                 key = uuid4().hex[:16]
                 info = dict(
                     job_id=key,
+                    started_at=time.time(),
                     operation=operation,
                     pro7_version=version,
                     source_sha256=expected_sha256,
+                    staged_input_path=str(src),
                     batch_path=base + r"\test.scb",
+                    batch_sha256=digest(script),
+                    batch_plan=script.decode("ascii").splitlines(),
+                    batch_locked=False,
                 )
                 future = Future()
                 self.jobs[key] = (info, future)

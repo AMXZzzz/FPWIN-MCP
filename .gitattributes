@@ -11,6 +11,7 @@ docs/index.html export-ignore
 docs/en export-ignore
 docs/assets/* export-ignore
 docs/assets/readme-mark.svg -export-ignore
+docs/assets/readme-header.svg -export-ignore
 docs/assets/readme-checks.svg -export-ignore
 docs/assets/readme-runtime.svg -export-ignore
 docs/sitemap.xml export-ignore

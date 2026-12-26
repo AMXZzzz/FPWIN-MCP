@@ -76,6 +76,12 @@ def _tree(p):
 
 
 def _source(p, name):
+    if (
+        name.startswith("#")
+        and name[1:].isdecimal()
+        and (key := int(name[1:])) in getattr(p, "asc_bodies", {})
+    ):
+        return p.asc_bodies[key]
     if name.startswith("#") and name[1:].isdecimal() and p.format == "pro":
         key = int(name[1:])
         check(key in p.objects, "未知的正文编号")

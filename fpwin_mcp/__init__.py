@@ -1,3 +1,12 @@
 """Panasonic FPWIN Pro offline MCP server."""
 
-__version__ = "0.14.0"
+__version__ = "0.18.0"
+
+
+def versioned_server(*args, **kwargs):
+    # FastMCP 1.x defaults to reporting the SDK's version during initialize.
+    from mcp.server.fastmcp import FastMCP
+
+    app = FastMCP(*args, **kwargs)
+    app._mcp_server.version = __version__
+    return app

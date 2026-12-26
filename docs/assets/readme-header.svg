@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="88" viewBox="0 0 560 88" fill="none">
+  <title>FPWIN-MCP</title>
+  <defs>
+    <linearGradient id="module" x1="245" y1="8" x2="316" y2="80" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#388bfd"/>
+      <stop offset="1" stop-color="#1353bf"/>
+    </linearGradient>
+    <linearGradient id="trace" x1="12" y1="44" x2="244" y2="44" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#388bfd" stop-opacity="0"/>
+      <stop offset=".62" stop-color="#388bfd" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#388bfd"/>
+    </linearGradient>
+    <g id="bus" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 44h235M46 22h55l7 7h55l12-12h33l11 11h25M46 66h55l7-7h55l12 12h33l11-11h25" stroke="url(#trace)" stroke-width="1.8"/>
+      <g fill="#388bfd">
+        <circle cx="130" cy="44" r="3"/>
+        <circle cx="202" cy="17" r="3"/>
+        <circle cx="202" cy="71" r="3"/>
+      </g>
+      <path d="M185 44h13m8 0h5" stroke="#388bfd" stroke-width="4"/>
+      <path d="M76 44h8m-17 0h1" stroke="#388bfd" stroke-opacity=".45" stroke-width="3"/>
+    </g>
+  </defs>
+  <use href="#bus"/>
+  <use href="#bus" transform="translate(560) scale(-1 1)"/>
+  <rect x="244" y="8" width="72" height="72" rx="18" fill="url(#module)"/>
+  <rect x="244.6" y="8.6" width="70.8" height="70.8" rx="17.4" stroke="white" stroke-opacity=".26" stroke-width="1.2"/>
+  <g stroke="white" stroke-width="5.2" stroke-linecap="round">
+    <path d="M260.5 26.5h31M260.5 44h17M260.5 61.5h31"/>
+    <circle cx="297" cy="26.5" r="5.1"/>
+    <circle cx="283" cy="44" r="5.1"/>
+    <circle cx="297" cy="61.5" r="5.1"/>
+  </g>
+</svg>

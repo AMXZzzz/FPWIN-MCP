@@ -1,34 +1,109 @@
-# FPWIN-MCP · Panasonic PLC tools for AI assistants
+<p align="center">
+  <img src="docs/assets/readme-header.svg" width="520" alt="">
+</p>
 
-[**简体中文**](README.md) · [Project site](https://amxzzzz.github.io/FPWIN-MCP/en/) · [Releases](https://github.com/AMXZzzz/FPWIN-MCP/releases/latest) · [Report an issue](CONTRIBUTING.md)
+<h1 align="center">FPWIN-MCP</h1>
 
-**FPWIN-MCP** is a local Model Context Protocol (MCP) server for Panasonic FPWIN Pro 7 and FPWIN GR7. Connect an AI client such as Codex over stdio to inspect projects, trace function block calls, edit user libraries and run offline Pro7 builds on copies.
+<p align="center">
+  <strong>Panasonic PLC projects for AI assistants</strong><br>
+  A local MCP server for FPWIN Pro 7 and GR7, built for Codex and other AI clients.
+</p>
 
-**v0.14.0 · Python 3.11+ · MCP stdio · 54 tools in read-only mode · 82 in copy mode**
+<p align="center">
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.18.0"><img src="docs/assets/readme-checks.svg" alt="v0.18.0 · 365 local tests passed"></a>
+  <a href="#connect"><img src="docs/assets/readme-runtime.svg" alt="Python 3.11+ · MCP stdio"></a>
+</p>
 
-[Download the v0.14.0 Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-win-amd64-cpython312-offline.zip) · [Download just the demo files](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/FPWIN-MCP-0.14.0-demo.zip) · [Checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.14.0/SHA256SUMS) · [Connect your client](#connect)
-
-**New in v0.14.0** · Inspect the project tree, nested DUT fields, task bindings and SFC transitions. Create ST programs and global variables in a native copy, import CSV declarations and append bindings to existing tasks. See [parameters and offline build results](docs/native-projects.md).
-
-For a standard-library-only query from the repository root, run `python -S -m fpwin_mcp.structure demo/Mixed.pro --view tasks --limit 2`. The MCP server still needs the dependencies installed below.
-
-**Demo kit [v0.14.0](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.14.0)** · The source and offline packages include [six offline test files](demo/README.md). Try the prompts below without supplying a project. The standalone demo ZIP contains only the test files and instructions.
+<p align="center">
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-x64-portable.zip"><strong>Download ZIP</strong></a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-demo.zip">Demo</a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.18.0">Release</a> ·
+  <a href="https://amxzzzz.github.io/FPWIN-MCP/en/">Site</a> ·
+  <a href="README.md">中文</a>
+</p>
 
 ## Demo
+
+Start with the [six synthetic test files](demo/README.md) in the Windows x64 portable package. It includes a Python runtime. You can try the first prompt without Panasonic software, a PLC or your own project.
+
+1. **Extract** the [portable package](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-x64-portable.zip) and open PowerShell in the folder containing `runtime`.
+2. **Connect** by running the command below. Merge the printed `[mcp_servers.fpwin]` section into your Codex configuration and reload the service. Other clients can use [JSON](#connect).
+3. **Ask** your assistant to inspect the demo and check its answer.
+
+```powershell
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --config toml
+```
+
+> Use fpwin to open `Mixed.pro`. Find the inline ST network in `Program_1`. What value is assigned to DT100 and how is DT101 calculated? Keep this read-only.
+
+**Expected result**　Network **2** sets `DT100` to `1234`. The statement `DT101 := DT100 + 2` gives `1236`.
+
+[Connect](#connect) · [Example prompts](#example-prompts) · [Native editing](#native-additions-and-monitoring) · [Formats](#formats) · [Manuals](#manuals) · [Saving a copy](#saving-a-copy)
+
+## What you can ask your AI assistant to do
+
+| Task | What you can check | Guide |
+| --- | --- | --- |
+| Explore projects | Tasks, FB calls, nested DUT fields and SFC transitions | [Project structure](docs/native-projects.md) |
+| Create projects | FP-XH 32k ET/T and FP0R 16k projects, nested branches and conditional jumps | [New projects](docs/new-projects.md) · [SFCs](docs/sfc-creation.md) |
+| Edit code | Copy POUs with dependencies, change ST, LD or inline ST, prepare a 7.7.4 copy | [Editing](docs/native-edits.md) · [Compatibility](docs/pro7-775.md) |
+| Manage libraries | Read and write unprotected `.sul` files and check for duplicate installations | [User libraries](docs/sul.md) |
+| Review configuration | Serial ports, retention, positioning tables and the impact of changing PLC models | [PLC settings](docs/plc-configuration.md) · [PMX](docs/pmx.md) |
+| Inspect GR7 | Program blocks, instructions and parallel branches in `.fpx` files | [GR7](docs/gr7-native.md) |
+| Search local manuals | Instructions, supported models and original help pages | [Offline reference](docs/offline-manual.md) |
+| Build offline | Errors, warnings and step counts for a project copy using an installed Pro7 IDE | [Build and export](docs/pro7-automation.md) |
+
+**Read-only mode · 63 tools** for inspection and review. **Copy mode · 101 tools** for planning, editing and verifying new files. The project server has no PLC connection. [MEWTOCOL](docs/mewtocol.md) runs as a separate service.
+
+> [!IMPORTANT]
+> Check the plan before saving. Switching PLC families resets the hardware configuration, serial station and retention settings to the target defaults. Rebuild copies in the target Pro7 version. Check what project code and paths your AI client may share with a cloud model.
+
+## Connect
+
+| Download v0.18.0 | Choose this if you want to… |
+| --- | --- |
+| **[Windows x64 portable](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-x64-portable.zip)** | Use the bundled Python runtime and [start with the demo](#demo) |
+| [Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-amd64-cpython312-offline.zip) | Install offline with 64-bit CPython 3.12 |
+| [Source ZIP](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-source.zip) | Develop with Python 3.11+ and install dependencies from your package index |
+| [Python wheel](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/fpwin_mcp-0.18.0-py3-none-any.whl) | Use an existing environment and supply dependencies separately |
+| [Demo only](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-demo.zip) | Point an existing fpwin service at the six test files |
+
+[SHA-256 checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/SHA256SUMS) · [Release notes](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.18.0) · [Portable guide](docs/portable.md)
+
+In the portable folder, run `.\demo-check.cmd` to check the connection and print a read-only JSON configuration. To generate just the configuration, choose `--config toml` for Codex or `--config json` for clients using `mcpServers`.
+
+```powershell
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --config json
+```
+
+Merge the `fpwin` entry into your existing settings. Reload the service and try `get_project_status` and `list_projects`. Regenerate the configuration after moving the folder or changing computers.
+
+<details>
+<summary><strong>Install from source or the CPython 3.12 offline kit</strong></summary>
 
 On Windows x64, install 64-bit CPython 3.12. Extract the offline kit and open PowerShell in the folder containing `install.py`. To use Git instead, get the tagged source with the commands below. The source installer uses the configured package index.
 
 ```powershell
-git clone --branch v0.14.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
+git clone --branch v0.18.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
 Set-Location FPWIN-MCP
 ```
 
-Run these commands from either folder. The demo runs locally without FPWIN, a PLC, a model account or a customer project.
-
 ```powershell
 py -3.12 .\install.py --root ".\demo" --read-only --skip-index
-& .\.venv\Scripts\python.exe -I -m fpwin_mcp --demo
+$python = ".\.venv\Scripts\python.exe"
+& $python -I -X utf8 -m fpwin_mcp --root ".\demo" --read-only --doctor
 ```
+
+Copy the generated `[mcp_servers.fpwin]` section from `fpwin.local.toml` into your Codex configuration, or merge `mcpServers.fpwin` from `fpwin.local.json` into a compatible JSON client. The installer never edits a client's global settings. Reload the service. Try `get_project_status`, `list_projects` and `open_project`. Both configuration files contain absolute local paths. Generate new ones on each machine.
+
+For a standard-library-only query from the repository root, run `python -S -m fpwin_mcp.structure demo/Mixed.pro --view tasks --limit 2`. The MCP server still needs the dependencies installed by `install.py`.
+
+</details>
+
+<details>
+<summary><strong>Run an offline comparison without an AI client</strong></summary>
+
+From the portable folder run `.\runtime\python.exe -I -X utf8 -m fpwin_mcp --demo`. For a Python installation, use `.\.venv\Scripts\python.exe` instead.
 
 The demo generates two ASC files in a temporary directory and starts a read-only MCP session. It compares the libraries, reads the diff and follows the call graph to the `counter` instance in `Main`, network 1.
 
@@ -39,23 +114,18 @@ The demo generates two ASC files in a temporary directory and starts a read-only
 
 The command removes its temporary files on exit. The six files in `demo/` stay available for your AI client. You should see `"different": 1` and `"function_block": "FB_Count"`. The command does not open a project from your workstation.
 
-## Connect
+</details>
 
-1. On Windows x64 with 64-bit CPython 3.12, extract the offline kit and open PowerShell in the folder containing `install.py`. Use the command below to allow access to the bundled `demo` folder. If you ran the source installation above, continue with step 2.
-2. Copy the generated `[mcp_servers.fpwin]` section from `fpwin.local.toml` into your Codex configuration, or merge `mcpServers.fpwin` from `fpwin.local.json` into a compatible JSON client. The installer never edits a client's global settings.
-3. Reload the service. Try `get_project_status`, `list_projects` and `open_project`. Both configuration files contain absolute local paths. Generate new ones on each machine.
-
-```powershell
-py -3.12 .\install.py --root ".\demo" --read-only --skip-index
-$python = ".\.venv\Scripts\python.exe"
-& $python -I -X utf8 -m fpwin_mcp --root ".\demo" --read-only --doctor
-```
+## Example prompts
 
 Try these read-only prompts with the supplied files.
 
 > Use fpwin to compare FB_Count in Line_B.asc with Reference.asc. Show the changed ST line and the caller, network number and instance. Keep this read-only.
 
 Expect the increment to change from 1 to 2 in `FB_Count`. The call is in `Main`, network 1, instance `counter`.
+
+<details>
+<summary><strong>More prompts for the six demo files and a new FP0R project</strong></summary>
 
 - “Compare FB_Count in Reference.asc and Line_B.asc against Demo.sul. Which one differs?”
 - “Open Mixed.pro. Show each network type in Program_1 and explain how ST network 2 calculates DT101.”
@@ -65,25 +135,64 @@ Expect the increment to change from 1 to 2 in `FB_Count`. The call is in `Main`,
 
 In [copy mode](#saving-a-copy), try “In Mixed.pro, change the DT100 assignment in Program_1 ST network 2 to 2345. Show the diff before saving a copy.” You can also edit `F_Add` in `Demo.sul`. Keep all examples offline. Never download these files to a PLC.
 
+With **v0.18.0** in copy mode, try a project from scratch.
+
+> Create an FP0R16 project named StationDemo in Pro7 7.7.5.0 format. Set COM1 to station 12. Have MainCycle assign 7 to a global INT named G_Count. Bind MainCycle to Programs. Show the plan, save a new copy, reopen it and check the station and task. Do not start the IDE or connect to a PLC.
+
+The assistant can call `inspect_new_pro7_project` in either mode. In copy mode, pass the same `spec`, the returned `plan_sha256` and a new `name` to `create_pro7_project`. Run `verify_saved_project` on the returned `path`, then `open_project` and `inspect_pro7_build` to check build prerequisites.
+
+</details>
+
 Each stdio process has its own project snapshot. The service opens local files and sends selected results to the client. Check your client's data policies before sharing PLC code with an external model.
 
 ## Native additions and monitoring
 
+With **v0.18.0**, ask your assistant to [create a native Pro7 project](docs/new-projects.md) for an FP0R 16k C10/C14/C16 or FP-XH 32k ET/T, define variables, bind tasks and build [sequential function charts (SFCs)](docs/sfc-creation.md) with nested branches and conditional jumps. Project creation and file verification run locally without a template, an IDE or a PLC.
+
+<details>
+<summary><strong>Create a sample FP0R project and verify a 7.7.4 copy</strong></summary>
+
+Try [verify_v018.py](examples/verify_v018.py) from the repository root after installing the source package. Use a fresh output directory.
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 .\examples\verify_v018.py --output .\trial-v018
+```
+
+The script creates an FP0R project in 7.7.5.0 format and saves a 7.7.4.0 compatibility copy. It reopens both files and checks the COM1 station, task binding, all seven transitions and the jump back to `InspectPart`. Expect `verified=true` and `compiled=false`. See [offline build results](#native-additions-and-monitoring) for the separate IDE checks.
+
+</details>
+
 After installing the offline kit or source package, run `.\.venv\Scripts\python.exe -X utf8 examples/native_program.py --output .\work\Named`. The [example](examples/native_program.py) imports three variables, appends external declarations to an existing program, adds a second program to the task and edits inline ST. It verifies copies without starting the IDE. A separate Pro7 7.7.5.0 build of the final copy produced 42 steps, zero errors and zero warnings.
 
-Use `find_plc_templates` to check existing files before a model migration. A compatible target project is still required. SFC inspection now resolves both linked bodies and local Boolean transitions and handles older charts retained in upgraded projects. No SFC editing is available.
+The [native editing guide](docs/native-edits.md) covers copying POUs and their dependencies, renaming variables, updating declarations from CSV and creating LD, FB, FUN and DUT objects. For six FP-XH examples including a hardware configuration transfer, run [new_project.py](examples/new_project.py) with `--output trial-new`.
 
-The engineering service stays offline. A [separate MEWTOCOL-COM service](docs/mewtocol.md) supports bounded DT reads, sampling and opt-in writes. Use `python -m fpwin_mcp.mewtocol --simulate` for the in-memory, read-only mode. Tests cover simulated and TCP loopback peers. No hardware was connected.
+- **Inspect an SFC** with `get_sfc_chart` on a native project or a full ASC export. Check each transition's source steps, destination steps and condition. For supported 7.x layouts, use `inspect_pro7_sfc` and `save_pro7_sfc` to edit a copy. Renaming a label updates the jumps that refer to it. Version 6.00.00 charts remain read-only.
+- **Change the PLC model** with [template-free migration](docs/new-projects.md). Call `inspect_plc_migration` with the full `target_model`, such as `FP0R 16k C10,C14,C16`. Review `blockers`, `affected_fields` and `non_default_fields` before `save_plc_migration`. Switching between FP-XH and FP0R **resets PLC settings and memory retention boundaries to the target defaults**. It preserves program bodies, declarations, charts, tasks, library references and PC connection settings. Custom PMX or EtherNet/IP blocks prevent this conversion. Within FP-XH, ET to T removes ET-specific settings and the reverse conversion adds defaults. Use `find_plc_templates` for template-based migration.
+- **Check serial ports** with `get_plc_serial_ports` before calling `set_plc_serial_port`. For FP0R16, only TOOL and COM1 station numbers are writable. Use `{"port":"COM1","station":12,"expected_sha256":"<config_sha256>"}`. For supported FP-XH layouts, check COM0 through COM3 for writable station numbers, baud rates and protocols. PC connection settings are separate.
+- **Check addresses and buffers** before building. FP0R16 fixed DT declarations must fit within DT0–DT12314, including the last word of an array. For FP-XH ET, use `get_plc_ethernet` to check configured user connections, receive buffer overlap and matching global declarations. Review [PLC configuration](docs/plc-configuration.md) and the compiler's reserved DT ranges.
+
+**Offline builds in Pro7 7.7.5.0** produced zero errors and zero warnings on the following test copies.
+
+| Test copy | Compiled steps |
+| --- | ---: |
+| Migration between FP0R 16k and FP-XH ET | 73 in each direction |
+| `Combined`, five SFCs with 57 transitions, three labels and four jumps | 1,286 before editing and 1,286 after editing |
+| FP0R SFC example after changing the COM1 station | 187 |
+| FP0R 7.7.4.0 compatibility copy upgraded to 7.7.5.0 by the IDE | 187 |
+
+These checks cover the listed copies. The 7.7.4.0 files still need a full build in the **7.7.4 IDE**. No PLC was connected. See [verification scope](docs/status.md).
+
+The engineering service stays offline. A [separate MEWTOCOL-COM service](docs/mewtocol.md) can list local ports, probe one configured station, read bounded DT ranges and sample CPU status, R/X/Y contacts and special DT registers. UDP and serial sessions are read-only. DT writes are opt-in on TCP and the simulator. Use `python -m fpwin_mcp.mewtocol --simulate` for the in-memory, read-only mode. Tests cover the simulator, TCP/UDP loopback and a mock serial port.
 
 ## Formats
 
 | Input | Inspection | Changes saved to a new copy |
 | --- | --- | --- |
-| FPWIN Pro 7 `.pro` | Recognized 7.7.4 and 7.7.5 layouts, objects, declarations, tasks, PLC model, project configuration and cached library objects | ST bodies, individual LD/FBD networks, inline ST, compatibility copies, new ST programs, GVL additions, task bindings and selected settings on four FP-XH record layouts |
+| FPWIN Pro 7 `.pro` | Recognized 7.7.4 and 7.7.5 layouts, objects, declarations, tasks, SFCs, PLC model, configuration and cached library objects | New FP-XH and FP0R16 projects, model changes, ST bodies, individual LD/FBD networks, inline ST, SFC edits, compatibility copies, declarations, task bindings and selected settings |
 | `.asc` and ZIP exports | PRG, FB, FUN, DUT and GVL, declarations and code | ST bodies and LD/FBD networks including inline ST and supported fixed GVL addresses |
 | Standalone Pro7 `.sul` | Read FB, FUN, struct DUT and GVL definitions, fields and bodies | Create a library, add, replace or remove objects, edit ST or LD and save a copy. The GVL can be replaced |
 | `lib/*.sul` referenced from a project | Inspect cached definitions and compare file digests | Normal saves preserve companion files. Downgrades list any library conversions |
-| GR7 `.fpx` | Inspect headers, native PBs, ladder cells, program words, and three sets of I/O comments | Rebuild nested parallel paths and grouped outputs, copy verified networks and edit eligible operands, addresses and primary I/O comments in a new .fpx. Converted LD_GR remains read-only |
+| GR7 `.fpx` | Inspect headers, native PBs, ladder cells, program words, output conditions and three sets of I/O comments | Rebuild supported branches with comparisons, coils, timers and selected F instructions. Copy verified networks and edit eligible operands, addresses and primary I/O comments. Converted LD_GR remains read-only |
 
 Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014347.html) into its GR/GR7 editor. Read the [conversion restrictions](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000036458.html) before migrating.
 
@@ -91,7 +200,7 @@ Pro7 can [import GR7 files](https://infohub.industry.panasonic.eu/data/fpwin/en/
 
 Use `list_ladder_networks` to find ST networks in LD or FBD. Read `st_code` with `get_ladder_network`. Pass the complete replacement body and that network's hash to `set_st_network`. To insert a new network, call `insert_st_network` with the **POU** hash from `get_pou_code` and `after_network` (0 inserts first). Preview and save a copy. A normal save retains the original version. Use `version="7.7.5.0"` when creating a new user library with inline ST.
 
-For a saved 7.7.5.0 `.pro`, run `inspect_pro7_downgrade` and review the diff and blockers. Pass the returned `plan_sha256` to `save_pro7_downgrade` to create a separate 7.7.4.0 folder. ST with empty graphical networks becomes a standalone ST body. With real LD logic, only simple assignments can be lowered to E_MOVE. Check the resulting step count. Complex mixed logic, unsupported instructions and ambiguous string encodings block conversion. All 215 local tests passed on Windows x64 with CPython 3.12. The previous parser read both sample copies, and Pro7 7.7.5.0 compiled them. One conversion to E_MOVE increased the step count from 47 to 52. A full rebuild in **7.7.4** is still required. See [test results and limitations](docs/pro7-775.md).
+For a saved 7.7.5.0 `.pro`, run `inspect_pro7_downgrade` and review the diff and blockers. Pass the returned `plan_sha256` to `save_pro7_downgrade` to create a separate 7.7.4.0 folder. ST with empty graphical networks becomes a standalone ST body. With real LD logic, only simple assignments can be lowered to E_MOVE. Check the resulting step count. One conversion to E_MOVE increased it from 47 to 52. Complex mixed logic, unsupported instructions and ambiguous string encodings block conversion. For SFCs, review `sfc_charts` and check the links, actions and transition bodies in the saved copy. A full rebuild in **7.7.4** is still required. See [test results and limitations](docs/pro7-775.md).
 
 ### Native Pro7 user libraries
 
@@ -105,12 +214,13 @@ Run `python examples/sul.py --output work/sul-demo --name McpCheck` with the ins
 
 ### Local import and offline build
 
-Install Control FPWIN Pro 7.7.4 or 7.7.5 on an interactive Windows desktop. Save and close any active Pro7 session first. Copy mode exposes two explicit IDE actions. Each requires a native confirmation. Untested versions and incompatible output are rejected. The local integration was tested with the Chinese IDE.
+Install Control FPWIN Pro 7.7.4 or 7.7.5 on an interactive Windows desktop. Save and close any active Pro7 session first. Import, export and full builds run on isolated copies and require confirmation in Pro7. The local integration was tested with the Chinese IDE.
 
-1. Check `get_pro7_status` for `enabled`. Use `open_project` and pass the returned `sha256` as `expected_sha256` to `import_gr7_project` for a saved `.fpx`, or `compile_project` for a saved `.pro`.
-2. Check the Pro7 prompt against the exact `batch_path`. Poll `get_pro7_status` with the same session's `job_id` and `wait_seconds` up to 30. Keep the session open until the IDE exits.
+1. Check `get_pro7_status` for `enabled`. Use `open_project` and pass the returned `sha256` as `expected_sha256` to `import_gr7_project` for a saved `.fpx`, or to `compile_project` or `export_pro7_project` for a saved `.pro`.
+2. Poll `get_pro7_status` with the same session's `job_id` and `wait_seconds` up to 30. A new dialog can return control early. Review the actual Pro7 prompt and check the exact `batch_path` before approving it. Keep the session open until the IDE exits.
 3. For `converted`, open the returned `path` and inspect `get_gr7_program`, `get_gr7_network` and `search_gr7_devices`. Check the conversion notes in `GR_1_README` before requesting a separate build. These views also work on existing imported projects in read-only mode.
 4. For `compiled` with `passed=true`, review warnings and call `verify_saved_project` on the new copy. For `compile_errors`, inspect `diagnostics` and pass `next_diagnostic_offset` as `diagnostic_offset` for the next page. The `failed` state covers unverified results. Neither error state publishes a build.
+5. For `exported`, call `verify_saved_project` on `path` and check `same_export`. Use `export_path` to inspect the full ASC separately. To save only a native snapshot, pass `include_asc=false` and check for `saved_snapshot`.
 
 The [standalone example](examples/pro7.py) uses an installed server. Run `python examples/pro7.py demo/Parallel.fpx` to inspect the test file. With Pro7 7.7.5 installed, `python examples/pro7.py demo/Mixed.pro --action compile --output work/build` runs an offline build on a copy. See the [detailed guide in Chinese](docs/pro7-automation.md).
 
@@ -135,26 +245,34 @@ The reference Pro7 7.7.4.0 help installation contains 1,188 instructions, 2,180 
 
 ## Saving a copy
 
-For write access install with `--root ".\demo" --output ".\work\demo-copies" --skip-index` and reload the new client settings. Read the current object and digest, stage the change, inspect `preview_changes`, call `save_project` with its `diff_sha256`, then use `verify_saved_project`. Keep the original. Review .fpx copies in GR7 and request a separate full build for .pro copies in Pro7. The server has no PLC download or runtime control tools.
+In the portable folder, generate a new configuration with a separate output directory.
+
+```powershell
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --output .\copies --config toml
+```
+
+If you use `install.py`, run it with `--root ".\demo" --output ".\work\demo-copies" --skip-index` then reload the new client settings. Read the current object and digest, stage the change, inspect `preview_changes`, call `save_project` with its `diff_sha256`, then use `verify_saved_project`. Keep the original. Review .fpx copies in GR7 and request a separate full build for .pro copies in Pro7. The server has no PLC download or runtime control tools.
 
 ### Native GR7 projects
 
 Call `get_gr7_native_status` or run `--doctor`. The default outer codec uses the verified local `mew_lib.dll` and x86 C# compiler on Windows. To work without Panasonic DLLs on a second machine, prepare an authorized private `.fpxprofile` on the reference machine and pass it via `--fpx-profile`. This profile contains plaintext project data. It supports only the recorded blocks and combinations of them. Unknown blocks stop the operation. A new, unprepared .fpx generally still requires the reference machine. No Panasonic binaries or private files are bundled.
 
-Use `open_project`, `get_gr7_program`, then `get_gr7_network` and `get_gr7_steps` with a PB name or `#1` and a one-based network number. For a confirmed empty row, stage `set_gr7_rung` with `contacts=["R1","/R2"]` and `coil="R3"`. Each edit requires the latest whole-file `sha256`. Use `set_gr7_device` only for identified single-word X/Y/R fields of the same class, and `set_gr7_io_comment` for the primary label. Use the copy workflow above. Verification compares PBs, words and grids separately from the three sets of address labels. GR7 may reorder labels when saving.
+Use `open_project`, `get_gr7_program`, then `get_gr7_network` and `get_gr7_steps` with a PB name or `#1` and a one-based network number. For a confirmed empty row, stage `set_gr7_rung` with `contacts=["R1","/R2"]` and `coil="R3"`. Each edit requires the latest whole-file `sha256`. Use `set_gr7_device` for same-class addresses on X/Y/R/L/T contacts or R/Y/L coils marked `editable=true`. A change in instruction length requires a fully reconstructible network. Use `set_gr7_io_comment` for the primary label and save a copy. Verification compares PBs, words and grids separately from the three sets of address labels. GR7 may reorder labels when saving.
 
-Use `get_gr7_instructions` with `include_flow=true` to see the conditions feeding each output. For supported layouts, `set_gr7_parallel` builds nested branches and grouped coils, `copy_gr7_network` duplicates a verified network into an empty one in the same PB and `set_gr7_operand` replaces an eligible operand of the same type and width. [Runnable two-network example](examples/gr7_parallel.py) · [Profile workflow](docs/gr7-portable.md).
+Use `get_gr7_instructions` with `include_flow=true` to see the conditions feeding each output. For supported layouts, `set_gr7_parallel` builds nested branches with 16- or 32-bit comparisons, grouped coils, timers and selected F instructions. Use `copy_gr7_network` to duplicate a verified network into an empty one in the same PB. Use `set_gr7_operand` for a same-type, same-width replacement at an index listed in `editable_operands`. [Runnable two-network example](examples/gr7_parallel.py) · [Mixed branches and profile workflow](docs/gr7-portable.md).
 
-GR7 2.21 opened and re-saved the 27-step FP0R and FP-XH test copies. On a separate FP-XH ET sample, all 340 networks with program words reassembled byte for byte. This result covers one file. GR7 2.21 rejected both the unchanged and edited ET copies as an unsupported PLC model. [Native workflow and limits in Chinese](docs/gr7-native.md).
-
-For supported FP-XH projects, call `get_plc_serial_ports` to check COM0 through COM3. Use `set_plc_serial_port` with `{"port":"COM1","station":2,"baud_rate":9600,"protocol":"Modbus RTU","expected_sha256":"<config_sha256>"}` and review the draft before saving. The workstation connection is separate. Protocol writes cover MEWTOCOL-COM and Modbus RTU. Model migration requires a matching target template created in Pro7.
+GR7 2.21 opened and re-saved the 27-step FP0R and FP-XH test copies. The new mixed-branch example passed file-level checks and still needs review in GR7. On a separate FP-XH ET sample, all 340 networks with program words reassembled byte for byte. This result covers one file. GR7 2.21 rejected both the unchanged and edited ET copies as an unsupported PLC model. [Native workflow and limits in Chinese](docs/gr7-native.md).
 
 ### FP-XH positioning
 
 Use `get_pmx_configuration` for channels 0–5 and `get_pmx_table` for tables 1–20. Run `get_pmx_runtime_writes` to locate F385 calls in ST or LD. Where declarations and offsets match, the report maps source members to PMX fields. Dynamic values and execution conditions still need review.
 
-On enabled, independent axes, `set_pmx_axis` and `set_pmx_table` accept integer changes to selected speeds, times and positions. Use the latest `config_sha256` as `expected_sha256`. Check `pmx_runtime` in the preview before saving. File-level verification covers four Pro7 7.7.4.0 projects. Inspect the saved copy in Configurator PMX and run a full build in Pro7 before use. See the [PMX guide](docs/pmx.md).
+On enabled, independent axes, `set_pmx_axis` and `set_pmx_table` accept integer changes to named control bits, repeat counts, speeds, times and positions. Use the latest `config_sha256` as `expected_sha256`. Check `pmx_runtime` in the preview for possible overrides by F385 calls before saving.
+
+Use `inspect_pmx_channels` and `save_pmx_channels` to synchronize pulse outputs and interpolation pairs 0+1, 2+3 or 4+5. Channels 4 and 5 require a six-axis CPU. Inspect the saved copy in Configurator PMX and run a full build in Pro7. See the [PMX guide](docs/pmx.md).
 
 [Tool reference in Chinese](README.md#工具索引) · [Configuration details](docs/plc-configuration.md) · [Development and tests](CONTRIBUTING.md)
 
 FPWIN-MCP is an independent community project. It is not affiliated with Panasonic.
+
+[Contributing and reporting issues](CONTRIBUTING.md) · [Validation results](docs/status.md)

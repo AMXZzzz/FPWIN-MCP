@@ -13,13 +13,20 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from examples.sul import DUT, FUN
-from fpwin_mcp import fpx_codec
+from fpwin_mcp import __version__, fpx_codec
 from tests.samples import GR_BODY, ST, archive, asc, gr7, native, plain_fpx, positioning
 from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "save_pro7_hardware",
+    "create_pro7_project",
+    "save_plc_migration",
+    "save_pro7_refactor",
+    "save_pro7_sfc",
     "save_pro7_additions",
+    "save_pro7_copy",
+    "save_pro7_variables",
     "save_pro7_downgrade",
     "insert_st_network",
     "set_st_network",
@@ -32,10 +39,13 @@ EDIT = {
     "set_gr7_device",
     "set_gr7_io_comment",
     "compile_project",
+    "export_pro7_project",
     "import_gr7_project",
     "set_pmx_axis",
     "set_pmx_table",
     "create_review_copy",
+    "set_plc_ethernet",
+    "save_pmx_channels",
     "set_plc_serial_port",
     "stage_plc_migration",
     "set_communication_parameters",
@@ -49,8 +59,15 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "inspect_pro7_build",
+    "inspect_pro7_hardware",
+    "inspect_new_pro7_project",
+    "inspect_pro7_refactor",
+    "inspect_pro7_sfc",
     "find_plc_templates",
     "inspect_pro7_additions",
+    "inspect_pro7_copy",
+    "inspect_pro7_variables",
     "export_variable_csv",
     "inspect_project_structure",
     "get_dut_structure",
@@ -71,6 +88,8 @@ READ = {
     "get_pmx_runtime_writes",
     "get_compile_report",
     "inspect_gr7_project",
+    "get_plc_ethernet",
+    "inspect_pmx_channels",
     "get_plc_serial_ports",
     "get_manual_status",
     "list_plc_types",
@@ -124,6 +143,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         opts = StdioServerParameters(command=sys.executable, args=self.cli + extra, cwd=ROOT)
         async with stdio_client(opts) as io, ClientSession(*io) as session:
             init = await session.initialize()
+            self.assertEqual(init.serverInfo.version, __version__)
             self.assertEqual(init.serverInfo.name, "fpwin")
             tools = (await session.list_tools()).tools
             self.assertEqual({t.name for t in tools}, READ if read_only else READ | EDIT)
@@ -137,6 +157,22 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     return result.structuredContent
 
             yield call
+
+    async def test_fresh_over_stdio(self):
+        spec = dict(model="T", definitions=[dict(name="FirstCycle", kind="PRG", code="(* example *)")])
+        async with self.client(True) as call:
+            plan = await call("inspect_new_pro7_project", spec=spec)
+            self.assertFalse(self.out.exists())
+        async with self.client() as call:
+            args = dict(name="全新工程", plan_sha256=plan["plan_sha256"])
+            await call("create_pro7_project", spec={}, fail=True, **args)
+            result = await call("create_pro7_project", spec=spec, **args)
+            self.assertEqual(result["tasks"], {"Programs": ["FirstCycle"]})
+            self.assertFalse(result["compiled_by_mcp"])
+            self.assertTrue((await call("verify_saved_project", path=result["path"]))["same_binary"])
+            await call("open_project", path=result["path"])
+            self.assertFalse((await call("inspect_pro7_build"))["compiled_by_mcp"])
+            await call("create_pro7_project", spec=spec, fail=True, **args)
 
     async def test_native_additions_over_stdio(self):
         data = (ROOT / "demo" / "Mixed.pro").read_bytes()
@@ -166,6 +202,73 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 (await call("export_variable_csv", name="GVL"))["csv_text"],
             )
             self.assertEqual((self.root / "demo.pro").read_bytes(), data)
+
+    async def test_copy_and_rename_over_stdio(self):
+        from tests.test_native_edit import DEMO, Project, sample
+
+        p = Project((DEMO / "Mixed.pro").read_bytes())
+        (self.root / "from.pro").write_bytes(sample(p).binary)
+        (self.root / "to.pro").write_bytes(p.binary)
+        request = dict(source_path="from.pro", names=["DemoMain"], task="Programs")
+        async with self.client(True) as call:
+            await call("open_project", path="to.pro")
+            plan = await call("inspect_pro7_copy", **request)
+            self.assertTrue(plan["can_save"])
+            self.assertFalse(self.out.exists())
+        async with self.client() as call:
+            await call("open_project", path="to.pro")
+            saved = await call("save_pro7_copy", name="copy", plan_sha256=plan["plan_sha256"], **request)
+            await call("open_project", path=saved["path"])
+            args = dict(owner="GVL", changes=[dict(name="G_Demo", new_name="OutNumber")])
+            diff = await call("inspect_pro7_variables", **args)
+            self.assertEqual(diff["changed_sources"], ["DemoMain"])
+            result = await call(
+                "save_pro7_variables", name="renamed", plan_sha256=diff["plan_sha256"], **args
+            )
+            self.assertEqual(
+                Project(Path(result["path"]).read_bytes()).find("GVL")["variables"][0]["name"],
+                "OutNumber",
+            )
+            items = [dict(op="rename_object", name="DemoMain", new_name="MainRenamed")]
+            preview = await call("inspect_pro7_refactor", changes=items)
+            await call("save_pro7_refactor", changes=items, name="wrong", plan_sha256="bad", fail=True)
+            self.assertFalse((self.out / "wrong").exists())
+            saved = await call(
+                "save_pro7_refactor", changes=items, name="edited", plan_sha256=preview["plan_sha256"]
+            )
+            self.assertIn("MainRenamed", Project(Path(saved["path"]).read_bytes()).tasks["Programs"])
+            self.assertEqual((self.root / "to.pro").read_bytes(), p.binary)
+
+    async def test_graph_and_no_template_over_stdio(self):
+        from fpwin_mcp.model_change import T
+        from tests.test_sfc_edit import project
+
+        data = project().binary
+        (self.root / "chart.pro").write_bytes(data)
+        (self.root / "et.pro").write_bytes((ROOT / "demo/Mixed.pro").read_bytes())
+        args = dict(
+            chart="Program_1", changes=[dict(op="insert_pair", id=6, name="CheckGo", condition="TRUE")]
+        )
+        async with self.client(True) as call:
+            await call("open_project", path="chart.pro")
+            plan = await call("inspect_pro7_sfc", **args)
+            self.assertEqual(plan["linked_transitions"], 3)
+            await call("open_project", path="et.pro")
+            model = await call("inspect_plc_migration")
+            self.assertEqual(model["to_plc"], T)
+            self.assertFalse(self.out.exists())
+        async with self.client() as call:
+            await call("open_project", path="chart.pro")
+            out = await call("save_pro7_sfc", name="ChartEdit", plan_sha256=plan["plan_sha256"], **args)
+            result = await call("get_sfc_chart", name="Program_1", path=out["path"])
+            self.assertEqual(result["linked_transitions"], 3)
+            self.assertEqual((self.root / "chart.pro").read_bytes(), data)
+            await call("open_project", path="et.pro")
+            out = await call(
+                "save_plc_migration", name="ModelT", target_model=T, plan_sha256=model["plan_sha256"]
+            )
+            loaded = await call("open_project", path=out["path"])
+            self.assertEqual(loaded["plc"], T)
 
     async def test_structural_queries(self):
         from tests.test_structure import DUTS, fixture
@@ -561,6 +664,44 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (await call("verify_saved_project", path=result["path"]))["changed_pmx_fields"], []
             )
+
+    async def test_channel_and_ethernet_stdio(self):
+        (self.root / "app.pro").write_bytes((ROOT / "demo" / "Mixed.pro").read_bytes())
+        async with self.client() as call:
+            await call("open_project", path="app.pro")
+            changes = {"0": True}
+            plan = await call("inspect_pmx_channels", changes=changes)
+            await call("save_pmx_channels", name="axis", changes=changes, plan_sha256="bad", fail=True)
+            saved = await call(
+                "save_pmx_channels", name="axis", changes=changes, plan_sha256=plan["plan_sha256"]
+            )
+            await call("open_project", path=saved["path"])
+            settings = await call("get_pmx_configuration", channel=0)
+            self.assertTrue(settings["channels"][0]["enabled"])
+            self.assertEqual(settings["pulse_system_fields"][1]["value"], "#1")
+            network = await call("get_plc_ethernet")
+            current = network["config_sha256"]
+            await call(
+                "set_plc_ethernet", changes={"sync_daily": "#1"}, expected_sha256=current, fail=True
+            )
+            updated = await call(
+                "set_plc_ethernet",
+                changes={
+                    "address": "192.168.1.19",
+                    "sync_daily": "#1",
+                    "daily_time": "12:00",
+                    "sntp_server": "192.168.1.11",
+                },
+                expected_sha256=current,
+            )
+            self.assertEqual(updated["settings"]["address"]["value"], "192.168.1.19")
+            result = await call(
+                "set_plc_ethernet",
+                group="user1",
+                changes={"destination_port": "12345"},
+                expected_sha256=updated["config_sha256"],
+            )
+            self.assertEqual(result["settings"]["destination_port"]["value"], "12345")
 
     async def test_serial_ports_stdio(self):
         (self.root / "app.pro").write_bytes(native(hardware={"full_serial": True}))

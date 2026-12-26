@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Panasonic FPWIN MCP server for Pro7 .pro projects, .sul user libraries, GR7 .fpx ladders, offline builds and local manuals"
 keywords = ["panasonic", "fpwin", "plc", "mcp", "ladder logic", "structured text", "industrial automation"]
 requires-python = ">=3.11"
-dependencies = ["mcp>=1.26,<2", "pydantic>=2.11,<3", "zopfli>=0.2.3,<1", "pypdf>=6.21.4,<7", "fonttools>=4.60,<5", "cryptography>=43", "pywin32>=310; sys_platform == 'win32'"]
+dependencies = ["mcp>=1.26,<2", "pydantic>=2.11,<3", "zopfli>=0.2.3,<1", "pypdf>=6.21.4,<7", "fonttools>=4.60,<5", "cryptography>=43", "pyserial>=3.5,<4", "pywin32>=310; sys_platform == 'win32'"]
 readme = "README.md"
 
 [project.urls]

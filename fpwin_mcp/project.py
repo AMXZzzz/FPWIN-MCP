@@ -12,6 +12,7 @@ VERSION = "7.7.4.0"
 PRO775 = "7.7.5.0"
 VERSIONS = (VERSION, "7.7.4.1", PRO775)
 MAX_DATA = 16 * 1024 * 1024
+CONTENT_PAGE = 32000
 KINDS = {15: "PRG", 16: "FB", 17: "FUN", 12: "DUT", 13: "GVL"}
 LADDERS = ("LD", "LD_GR", "FBD")
 GRAPHICS = {6: "LD", 7: "FBD", 107: "LD_GR"}
@@ -79,6 +80,7 @@ class Record:
     offset: int
     capacity: int
     data: bytes
+    parts: tuple[Record, ...] = ()
 
     def unpack(self, start):
         expected = uint(self.data, start - 4)
@@ -104,6 +106,26 @@ def records(data):
         if prev and data[prev : prev + 2] not in (b"\xfa\xfa", b"\xfc\xfc"):
             continue
         yield table, Record(pos, size, data[pos + 18 : pos + 18 + used])
+
+
+def join_content(rows):
+    """Reassemble the continuous zlib stream. Only the first row stores its lengths."""
+    first = rows.get(0)
+    check(first and len(first.data) >= 18, "正文缺少第零片")
+    length = 12 - struct.unpack_from("<i", first.data, 8)[0]
+    check(CONTENT_PAGE < length <= MAX_DATA + 65536, "分片正文长度无效")
+    count = (length - 8 + CONTENT_PAGE - 9) // (CONTENT_PAGE - 8)
+    check(set(rows) == set(range(count)), "正文分片编号不连续")
+    chunks = tuple(rows[i] for i in range(count))
+    check(
+        all(len(r.data) == CONTENT_PAGE for r in chunks[:-1])
+        and len(chunks[-1].data) == length - (count - 1) * (CONTENT_PAGE - 8),
+        "正文分片边界不一致",
+    )
+    payload = first.data[:8] + b"".join(r.data[8:] for r in chunks)
+    rec = Record(first.offset, sum(r.capacity for r in chunks), payload, chunks)
+    rec.unpack(16)
+    return rec
 
 
 def networks(source):
@@ -204,6 +226,7 @@ class ProjectIndex:
         self.objects, self.contents, self.decls = {}, {}, {}
         self.libraries = {}
         self.sysrows = {}
+        fragments = {}
         for table, rec in records(binary):
             raw = rec.data
             key = uint(raw)
@@ -221,6 +244,18 @@ class ProjectIndex:
                 self.decls[key] = rec
             elif (
                 table == 6
+                and len(raw) >= 8
+                and (
+                    uint(raw, 4)
+                    or (len(raw) == CONTENT_PAGE and struct.unpack_from("<i", raw, 8)[0] < 12 - len(raw))
+                )
+            ):
+                parts = fragments.setdefault(key, {})
+                number = uint(raw, 4)
+                check(number not in parts, f"正文分片编号重复 {key}/{number}")
+                parts[number] = rec
+            elif (
+                table == 6
                 and len(raw) >= 18
                 and not uint(raw, 4)
                 and struct.unpack_from("<i", raw, 8)[0] == 12 - len(raw)
@@ -228,6 +263,9 @@ class ProjectIndex:
             ):
                 check(key not in self.contents, f"正文编号重复 {key}")
                 self.contents[key] = rec
+        for key, parts in fragments.items():
+            check(key not in self.contents, "完整正文后出现多余分片")
+            self.contents[key] = join_content(parts)
         roots = [k for k, (_, parent, kind) in self.objects.items() if not parent and kind == 0]
         check(len(roots) == 1, "无法确定工程根目录")
         self.root = roots[0]
@@ -254,6 +292,10 @@ class ProjectIndex:
     def content(self, key):
         check(key in self.contents, f"找不到正文 {key}")
         return self.contents[key].unpack(16)
+
+
+class GraphicProjectRequired(ValueError):
+    """An ordinary editable project cannot represent the SFC body."""
 
 
 class ProgramIndex(ProjectIndex, ProjectView):
@@ -375,7 +417,9 @@ class ProgramIndex(ProjectIndex, ProjectView):
             )
             body_type = self.objects[body][2]
             if body_type in (5, 8) and not self.inspection:
-                raise ValueError("IL / SFC 请用 inspect_project_structure(path=工程路径) 只读检查")
+                raise GraphicProjectRequired(
+                    "IL / SFC 请用 inspect_project_structure(path=工程路径) 检查"
+                )
             raw = self.content(body)
             if body_type == 8:
                 lang = "SFC"
@@ -427,8 +471,8 @@ class Project(ProgramIndex):
         self.config = Configuration(self, self.root, self.sysrows)
 
     def cached_steps(self):
-        """Observed FP-XH single ROM_Download segment, never proof of a build."""
-        if not self.plc.startswith("FP-XH "):
+        """Observed single ROM_Download segment, never proof of a build."""
+        if not self.plc.startswith("FP-XH ") and not self.config.fp0r:
             return None
         blocks = [
             self.content(k)
@@ -443,7 +487,7 @@ class Project(ProgramIndex):
         return None
 
     def body_order(self, keys):
-        # A relocated body can increase its predecessor's capacity. Process that predecessor first.
+        # Reproducible allocation even if the client staged edits in a different order.
         check(all(k in self.sources for k in keys), "请选择已有的程序本体")
         return sorted(keys, key=lambda k: self.contents[self.entries[k]["body_id"]].offset)
 
@@ -475,31 +519,39 @@ class Project(ProgramIndex):
         room = block.capacity - 34
         packed = pack_record(raw, room)
         pos = block.offset
-        if len(packed) > room:
-            from .slots import grow_body
+        if block.parts or len(packed) > room or len(packed) + 16 > CONTENT_PAGE:
+            from .catalog import Catalog
 
-            check(
-                self.version == PRO775,
-                f"{item['name']} 压缩后需 {len(packed)} 字节，原记录仅容纳 {room} 字节。请使用 Pro7 对象导入。",
-            )
-            pos = grow_body(output, block, len(packed) + 34)
+            # Allocate through both indexes, including when another body or a
+            # setting has already consumed the tail. Never append a second part.
+            try:
+                db = Catalog(output)
+                payload = block.data[:8] + struct.pack("<iI", -4 - len(packed), len(raw)) + packed
+                db.write(6, payload, block)
+                output[:] = db.finish()
+            except ValueError as exc:
+                raise ValueError(
+                    f"{item['name']} 压缩后需 {len(packed)} 字节，无法更新正文索引。{exc}"
+                ) from exc
+            return
         struct.pack_into("<I", output, pos + 6, 16 + len(packed))
         struct.pack_into("<iI", output, pos + 26, -4 - len(packed), len(raw))
         output[pos + 34 : pos + 34 + len(packed)] = packed
 
     def verify(self, binary, changes, locations=None, settings=None):
         check(not locations, "二进制工程声明只读")
-        other = Project(binary)
+        other = type(self)(binary)
         self.config.verify(other.config, settings or {})
         check(
             binary == self.render(changes, settings=settings)
-            and len(binary) == len(self.binary)
+            and len(binary) >= len(self.binary)
             and other.version == self.version
             and other.entries == expected_entries(self, changes)
             and other.address_comments == self.address_comments
             and other.objects == self.objects
             and other.tasks == {k: (settings or {}).get("task:" + k, v) for k, v in self.tasks.items()}
             and other.sources == self.sources | changes
+            and getattr(other, "charts", {}) == getattr(self, "charts", {})
             and other.libraries == self.libraries
             and other.plc == self.plc,
             "保存后复读结果与预期不一致",

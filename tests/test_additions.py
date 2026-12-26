@@ -133,9 +133,20 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan(Project(bytes(data)), {}, **REQUEST)
 
-    def test_index_limit_no_silent_split(self):
-        with self.assertRaisesRegex(ValueError, "拆分索引页"):
-            plan(self.p, {}, global_variables=[dict(name=f"Value{i}", type="INT") for i in range(93)])
+    def test_declaration_index_split_reopens_and_preserves_order(self):
+        p = self.p
+        for n in range(3):
+            _, p = plan(
+                p,
+                {},
+                global_variables=[dict(name=f"Value{100 * n + i}", type="INT") for i in range(100)],
+            )
+        self.assertGreater(len(Catalog(p.binary).pages[5]), 2)
+        self.assertEqual(
+            [v["name"] for v in Project(p.binary).find("GVL")["variables"]],
+            [f"Value{i}" for i in range(300)],
+        )
+        self.assertEqual(p.tasks, self.p.tasks)
 
     def test_append_externals_without_changing_existing_code(self):
         args = REQUEST | dict(external_variables={"Program_1": ["G_Demo"]})

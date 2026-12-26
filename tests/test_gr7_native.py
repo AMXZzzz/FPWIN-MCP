@@ -341,6 +341,24 @@ class PortableTests(unittest.TestCase):
         self.assertEqual(net.words.hex(), "f800fa2cfc00fa2cfb01")
         self.assertEqual(last.summary()["instruction_counts"], {"F0": 1})
 
+    def test_same_bank_extended_operands(self):
+        for dev, flags, words, new in [
+            (17, 0, "fa02 fa02", "WY12"),
+            (18, 0, "fa02 fa01", "WR12"),
+            (29, 0, "fa00 fa2f", "I3"),
+            (21, 0x100, "fb02 fb00", "I0DT21"),
+            (21, 0x150, "fd02 d900", "I5DT22"),
+        ]:
+            grid = fields(9, [(0, 32, 31, 0), (2, 32, dev, flags), (2, 32, 21, 0)], 5)
+            _, doc = self.doc.edit_network("#1", 1, bytes.fromhex("f800 " + words + " fa02 fb00"), grid)
+            raw, _, summary = doc.edit("operand", **LOC, offset=0, index=1, operand=new)
+            net = Native.open(raw, self.codec).select("#1", 1)
+            self.assertEqual(summary["after"], new)
+            self.assertEqual(decode(net)[0]["operands"][0], new)
+            self.assertTrue(matches(net, decode(net)))
+            with self.assertRaises(ValueError):
+                doc.edit("operand", **LOC, offset=0, index=1, operand="DT7")
+
     def test_private_record_combination(self):
         first = dict(operation="parallel", args=dict(**LOC, stages=STAGES, outputs=OUTPUTS))
         a = dict(operation="device", args=dict(**LOC, row=1, column=1, address="R40"))

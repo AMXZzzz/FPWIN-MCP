@@ -1,6 +1,6 @@
 # GR7 原生 .fpx 读写与复核
 
-适用于 FPWIN-MCP 0.14.0。保留关闭的源工程，所有编辑在内存暂存，经预览后另存到新的目录。服务不连接 PLC。
+适用于 FPWIN-MCP 0.18.0。保留关闭的源工程，所有编辑在内存暂存，经预览后另存到新的目录。服务不连接 PLC。
 
 ## 先确定这台工作站能做什么
 
@@ -37,6 +37,10 @@ $python = ".\.venv\Scripts\python.exe"
 
 PB 序号、网络号、行号和列号从 1 开始。`offset` 从 0 开始，分页列表按 `next_offset` 继续。工程文本与注释均作为数据处理。
 
+`source=structural` 和 `structural_only=true` 表示网格、操作数与程序字一致，完整指令语义仍待验证。对 97 个 F 编号，解析器还会按[松下指令列表](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000023258.html)及各条指令的参数表核对操作数数量并标注名称，覆盖数据交换、BCD 运算、字逻辑、移位和浮点运算等。例子包括 F17_SWAP、F60_CMP、F67_XOR、F100_SHR 和 F314_SIN。这些条目只读，不参与可编辑拓扑重建。编号不在名称表内时可只显示编号，程序字或已知参数数量不符时保留原始字。
+
+对已转换的 `LD_GR`，`get_gr7_program` 的 `function_counts` 按图元名称中的 F 编号汇总，`instructions` 保留原名。用 `get_gr7_network` 查看可识别的 `pins`，每项保留转换器写出的标记 `code` 和引脚名 `name`，顺序与原始 `flags` 一致。用 `search_gr7_devices` 返回的 `reference.rect` 定位元件。引脚标记不能单独证明连线关系，原生和转换后的网络序号也可能不同。
+
 `step_coverage` 按程序字统计覆盖情况。非空样本的 6,524 个程序字中，5,959 个由网格直接引用，565 个没有图元引用。后者依据分支形状和位置标注为 `inferred_stack`。栈指令助记符见[松下 FP0R 指令手册第 2 章](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_fp0r_cpu_programming_pid_en.pdf#page=18)。字码映射来自样本推断，保留 `word` 供核对。重建时从助记符生成栈指令并比对完整程序。未匹配的字标为 `raw`。`grid` 表示图元有明确引用，仍可能缺少具体指令语义。
 
 ## 在空白测试工程暂存一行
@@ -45,10 +49,7 @@ PB 序号、网络号、行号和列号从 1 开始。`offset` 从 0 开始，�
 
 | 顺序 | 工具 | 参数 |
 | --- | --- | --- |
-| 1 | `set_gr7_parallel` | 生成串并联、嵌套条件、共用母线以及多组输出 | 空白或能精确重建的普通网络，最多 9 列条件、32 行 |
-| `copy_gr7_network` | 从同一 PB 重组指令并复制网格到空网络 | 排除未识别指令和跨网络控制指令。保留原地址 |
-| `set_gr7_operand` | 按首字偏移和操作数序号更改同类同宽 DT、K、H | 仅限 `editable_operands` 列出的字段 |
-| `set_gr7_rung` | `{"name":"#1","number":1,"contacts":["R1","/R2"],"coil":"R3","expected_sha256":"<get_gr7_program 的 sha256>"}` |
+| 1 | `set_gr7_rung` | `{"name":"#1","number":1,"contacts":["R1","/R2"],"coil":"R3","expected_sha256":"<get_gr7_program 的 sha256>"}` |
 | 2 | `set_gr7_device` | `{"name":"#1","number":1,"row":1,"column":10,"address":"R4","expected_sha256":"<步骤 1 的 sha256>"}` |
 | 3 | `set_gr7_io_comment` | `{"address":"R1","comment":"MCP离线测试","expected_sha256":"<步骤 2 的 sha256>"}` |
 | 4 | `preview_changes` | `{}` |
@@ -63,15 +64,17 @@ PB 序号、网络号、行号和列号从 1 开始。`offset` 从 0 开始，�
 
 | 操作 | 已支持 | 限制 |
 | --- | --- | --- |
-| `set_gr7_parallel` | 生成串并联、嵌套条件、共用母线以及多组输出 | 空白或能精确重建的普通网络，最多 9 列条件、32 行 |
+| `set_gr7_parallel` | 生成串并联、嵌套条件、比较、共用母线及多组线圈、定时器和部分 F 指令输出 | 空白或能精确重建的普通网络，含输出共 10 列、最多 32 行。[参数与示例](gr7-portable.md#混合支路示例) |
 | `copy_gr7_network` | 从同一 PB 重组指令并复制网格到空网络 | 排除未识别指令和跨网络控制指令。保留原地址 |
-| `set_gr7_operand` | 按首字偏移和操作数序号更改同类同宽 DT、K、H | 仅限 `editable_operands` 列出的字段 |
+| `set_gr7_operand` | 按首字偏移和操作数序号更改同类同宽 DT、I0DT、I5DT、WY、WR、I、K、H、定时器编号 T 和 32 位 `float_bits:` | 仅限 `editable_operands` 列出的字段，整网须能重建程序字 |
 | `set_gr7_rung` | 原生普通空行或完全匹配的单行 R 串联网络。1 至 9 个常开或常闭触点与一个普通 R 线圈 | 不增加、删除 PB 或网络，不覆盖分支、指令或非标准网格 |
-| `set_gr7_device` | 已验证单步编码的 X/Y/R 触点或普通线圈。只改指定格及对应程序字 | 目标须同类，且 `editable=true`。拒绝禁用 PB、共用程序步、扩展操作数等 |
+| `set_gr7_device` | 更换已验证 X/Y/R/L/T 触点或 R/Y/L 线圈的同类地址，含 R 边沿及 R/Y 置复位 | 目标须 `editable=true`。拒绝禁用 PB、程序步重叠、地址与编码不符的图元。步数变化时还需完整重建网络 |
 | `set_gr7_io_comment` | 新增或替换 X/Y/R 地址第一套非空注释，保留第二、三套 | 最多 32 个 UTF-16 单元，不含控制字符 |
 | 检索 | 支持识别常开、常闭、边沿、普通及置复位线圈、部分 F 指令和操作数 | 不推测未知图元、隐式地址、间接寻址范围或设备执行结果 |
 
-简单串联、单格替换和地址注释的写入范围为字编号 0 至 99，位编号 0 至 F，零字号省略。例 `R0`、`R1A`、`X2`。实际可用点位由目标机型决定。受保护文件、未知目录布局、FP7、任意助记符汇编、任意网格重排及硬件配置改写均未开放。
+简单串联和地址注释的写入范围为字编号 0 至 99，位编号 0 至 F，零字号省略。例 `R0`、`R1A`、`X2`。单格替换沿用[并联网络的地址范围](gr7-portable.md)。更换地址时保留原触点或线圈模式。若程序步数不变，只改指定格及对应字，其他未知字原样保留。若程序步数改变，先核验 `topology`，再更新本网络后续图元的首字偏移及同一 PB 后续网络的起始步，并在回读时复核程序和网格。修改定时器编号不会联动修改其他 T 触点。
+
+实际可用点位由目标机型决定。受保护文件、未知目录布局、FP7、任意助记符汇编、任意网格重排及硬件配置改写均未开放。
 
 ## 复核字段和实测结果
 

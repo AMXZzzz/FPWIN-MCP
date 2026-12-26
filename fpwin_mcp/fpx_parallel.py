@@ -1,4 +1,4 @@
-"""Build nested series and parallel contact groups and a common output bus.
+"""Build nested series and parallel conditions and a common output bus.
 
 Grid links describe the junction on the right of a cell. Adjacent parallel
 groups can share a vertical bus, including its intermediate connections.
@@ -9,8 +9,16 @@ from __future__ import annotations
 import re
 import struct
 
-from .fpx import BASES, CELL, STACK_HINTS
-from .fpx_instructions import basic, decode, matches
+from .fpx import CELL, STACK_HINTS, device_address
+from .fpx_instructions import (
+    COMPARE,
+    FUNCTIONS,
+    TIMERS,
+    decode,
+    instruction_cells,
+    matches,
+    writable_basic,
+)
 from .project import check
 
 EMPTY = (0, 0, 0, 0, 0, 0, 0, 65535, 65535)
@@ -18,19 +26,60 @@ WIRE = (0, 4, 0, 0, 1, 0, 0x1111, 65535, 65535)
 STACK = {m: int(k, 16) for k, m in STACK_HINTS.items()}
 LIMIT = 32
 CONTACTS = {verb + s for verb in ("ST", "AN", "OR") for s in ("", "/", "↑", "↓")}
+TIMER_CODES = {label: device for device, (label, _) in TIMERS.items()}
+# Only measured instructions with one DT destination and homogeneous inputs.
+WRITE_BITS = {0: 16, 1: 32, 20: 16, 22: 16, 23: 32, 25: 16, 27: 16, 28: 32, 35: 16, 36: 32}
 
 
-def _address(text):
-    check(isinstance(text, str), "地址应为字符串")
-    upper = text.upper()
-    if re.fullmatch(r"T(?:0|[1-9][0-9]{0,3})", upper) and int(upper[1:]) < 1024:
-        return 4, int(upper[1:])
-    m = re.fullmatch(r"([XYRL])([1-9][0-9]{0,2})?([0-9A-F])", upper)
-    check(m, "地址格式错误")
-    dev = "XYRL".index(m[1])
-    v = int(m[2] or 0) * 16 + int(m[3], 16)
-    check(dev == 2 or v < 1600, "X、Y、L 仅支持字编号 0 至 99")
-    return dev, v
+def _argument(text, mode, bits, allowed=("DT", "K", "H")):
+    check(isinstance(text, str), "指令操作数需要字符串")
+    token = re.fullmatch(r"(DT|K|H)([0-9A-F]{1,10})", text.upper())
+    check(token and token[1] in allowed, "操作数类型仅支持 " + "、".join(allowed))
+    prefix = token[1]
+    check(prefix == "H" or token[2].isdecimal(), "DT 和 K 使用十进制")
+    number = int(token[2], 16 if prefix == "H" else 10)
+    if prefix == "DT":
+        check(number <= 65535, "DT 地址超出范围")
+        return number, mode, 21, 0
+    check(number < 1 << bits, f"常量超出 {bits} 位范围")
+    return number, mode, 40 if prefix == "K" else 42, 0x2000 if bits == 16 else 0x4000
+
+
+def _comparison(stage):
+    check(
+        set(stage) == {"compare", "bits", "left", "right"}, "比较条件需要 compare、bits、left 和 right"
+    )
+    bits = stage["bits"]
+    operator = stage["compare"]
+    check(type(bits) is int and bits in (16, 32) and operator in COMPARE, "比较位宽或运算符错误")
+    return [
+        _argument(stage["left"], 0, bits),
+        (0, 16 if bits == 16 else 20, COMPARE.index(operator), 0),
+        _argument(stage["right"], 0, bits),
+    ]
+
+
+def _output_fields(branch):
+    keys = branch.keys() - {"contacts"}
+    if "timer" in branch:
+        check(keys == {"timer", "mode", "preset"}, "定时器需要 timer、mode 和 preset")
+        device, number = device_address(branch["timer"])
+        mode = branch["mode"]
+        check(
+            device == 4 and isinstance(mode, str) and mode in TIMER_CODES,
+            "定时器需要 T 地址和 TMX、TMY 或 TMR 模式",
+        )
+        return 11, [(number, 0, TIMER_CODES[mode], 3), _argument(branch["preset"], 0, 16, ("DT", "K"))]
+    check(keys == {"function", "operands"}, "F 指令需要 function 和 operands")
+    name, args = branch["function"], branch["operands"]
+    check(isinstance(name, str) and re.fullmatch(r"F(?:0|[1-9][0-9]?)", name), "F 指令编号错误")
+    code = int(name[1:])
+    check(code in WRITE_BITS, "该 F 指令尚不支持新建")
+    check(isinstance(args, list) and len(args) == FUNCTIONS[code][1], "F 指令操作数数量错误")
+    parts = [(code, 32, 31, 0)]
+    parts.extend(_argument(text, 32, WRITE_BITS[code]) for text in args[:-1])
+    parts.append(_argument(args[-1], 32, WRITE_BITS[code], ("DT",)))
+    return 9, parts
 
 
 def compile_parallel(stages, outputs):
@@ -50,6 +99,7 @@ def compile_parallel(stages, outputs):
         # after drawing all paths, including any vertical pass-through cells.
         for y, x in vertical | {(r + 1, c) for r, c in vertical}:
             cell = grid[y][x]
+            check((cell[6] >> 12) == ((cell[6] >> 8) & 15), "支路不能穿过多格指令")
             left = bool(cell[1])
             right = bool(grid[y][x + 1][1])
             if (y - 1, x) not in vertical:
@@ -67,17 +117,9 @@ def compile_parallel(stages, outputs):
     def contact(y, x, text, op):
         check(isinstance(text, str) and x < 9, "触点格式错误或超过 9 列")
         mode = {"/": 1, "↑": 2, "↓": 3}.get(text[:1], 0)
-        dev, v = _address(text[1:] if mode else text)
-        if dev == 4:
-            check(not mode or mode == 1 and op == "AN", "T 触点仅支持常开和串联常闭")
-        elif dev == 3:
-            check(op == "ST" and not mode, "L 触点仅支持起始常开")
-        elif dev != 2:
-            check((1, mode, dev) in BASES, "触点类型未验证")
-        block = basic((v, 1, mode, dev), op)
-        check(block, "触点编码超出范围")
-        if dev in (0, 1):
-            check(block[-1] - v in BASES[1, mode, dev], "该触点组合的编码尚未验证")
+        dev, v = device_address(text[1:] if mode else text)
+        block = writable_basic((v, 1, mode, dev), op)
+        check(block, "该触点组合的编码尚未验证")
         grid[y][x] = (v, 1, mode, dev, 1, 0, 0x1111, len(block), len(words))
         words.extend(block)
 
@@ -85,16 +127,24 @@ def compile_parallel(stages, outputs):
         check(y < LIMIT and level <= 9, "并联网络超过 32 行或 9 层")
         height = 1
         for i, stage in enumerate(seq):
+            op = first if not i else "AN"
             if isinstance(stage, str):
-                contact(y, x, stage, first if not i else "AN")
+                contact(y, x, stage, op)
                 x += 1
+                continue
+            if isinstance(stage, dict):
+                group, block = instruction_cells(12, _comparison(stage), len(words), op)
+                check(x + len(group) <= 9, "比较条件超过 9 列")
+                grid[y][x : x + len(group)] = group
+                words.extend(block)
+                x += len(group)
                 continue
             check(isinstance(stage, list) and 2 <= len(stage) <= LIMIT, "并联组需要 2 至 32 条支路")
             paths = []
             row = y
             for j, path in enumerate(stage):
                 check(isinstance(path, list) and 1 <= len(path) <= 9, "支路需要 1 至 9 段")
-                check(len(path) > 1 or isinstance(path[0], str), "单独的并联组应合并到上级")
+                check(len(path) > 1 or isinstance(path[0], (str, dict)), "单独的并联组应合并到上级")
                 direct = j and len(path) == 1
                 end, depth = series(path, row, x, "OR" if direct else "ST", level + 1)
                 if j and not direct:
@@ -121,16 +171,25 @@ def compile_parallel(stages, outputs):
             x = right
         return x, height
 
-    def coil(b, y, x):
+    def output(b, y, x):
+        if "timer" in b or "function" in b:
+            kind, parts = _output_fields(b)
+            group, block = instruction_cells(kind, parts, len(words))
+            left = 10 - len(group)
+            check(x <= left, "输出指令和条件超过 10 列")
+            grid[y][x:left] = [WIRE] * (left - x)
+            grid[y][left:] = group
+            words.extend(block)
+            return
         check(set(b) <= {"coil", "contacts", "mode"}, "线圈参数错误")
-        dev, v = _address(b.get("coil"))
+        dev, v = device_address(b.get("coil"))
         mode = b.get("mode", "OT")
         check(mode in ("OT", "SET", "RST"), "输出模式仅支持 OT、SET 和 RST")
         check(dev in (1, 2) or (dev == 3 and mode == "OT"), "输出仅支持 R、Y 及普通 L 线圈")
         check(dev != 2 or v < 8192, "输出 R 字编号范围为 0 至 511")
         kind = 3 if mode == "OT" else 2
         code = 4 if mode == "RST" else 0
-        block = basic((v, kind, code, dev), mode)
+        block = writable_basic((v, kind, code, dev), mode)
         check(block, "线圈编码超出范围")
         for col in range(x, 9):
             grid[y][col] = WIRE
@@ -162,7 +221,7 @@ def compile_parallel(stages, outputs):
                 )
                 depth = max(depth, outputs_at(b["branches"], row, end))
             else:
-                coil(b, row, end)
+                output(b, row, end)
             last = row
             row += depth
         bus(x - 1, top, last)
@@ -194,7 +253,7 @@ def _tree(ops):
         previous = []
         while pos < len(ops):
             item = ops[pos]
-            op = item["mnemonic"]
+            op = item.get("logic", item["mnemonic"])
             if op in ("ANS", "ORS"):
                 if previous:
                     left = previous.pop()
@@ -202,7 +261,11 @@ def _tree(ops):
                 else:
                     check(depth and op == "ANS", "缺少父条件")
             elif op in CONTACTS:
-                operand = op[2:] + item["operands"][0]
+                if item["mnemonic"] == "CMP":
+                    left, right = item["operands"]
+                    operand = dict(compare=item["operator"], bits=item["bits"], left=left, right=right)
+                else:
+                    operand = op[2:] + item["operands"][0]
                 if op.startswith("ST") and curr:
                     previous.append(curr)
                     curr = []
@@ -226,10 +289,18 @@ def _tree(ops):
                 if delimiter == "POPS":
                     break
         else:
-            while pos < len(ops) and ops[pos]["mnemonic"] in ("OT", "SET", "RST"):
-                branches.append(
-                    dict(coil=ops[pos]["operands"][0], mode=ops[pos]["mnemonic"], contacts=[])
-                )
+            while pos < len(ops):
+                item = ops[pos]
+                mode, args = item["mnemonic"], item["operands"]
+                if mode in ("OT", "SET", "RST"):
+                    branch = dict(coil=args[0], mode=mode)
+                elif mode in TIMER_CODES:
+                    branch = dict(timer=args[0], mode=mode, preset=args[1])
+                elif "function" in item:
+                    branch = dict(function=mode, operands=args)
+                else:
+                    break
+                branches.append(dict(branch, contacts=[]))
                 pos += 1
         check(branches, "未知输出形式")
         return curr, branches

@@ -1,4 +1,4 @@
-"""Read-only SFC charts. Resolve topology, never infer runtime transition conditions."""
+"""SFC chart decoder. Resolve topology, never infer runtime transition conditions."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ KINDS = {
     3: "end",
     6: "step",
     8: "transition",
-    9: "jump",
+    9: "label",
+    10: "jump",
     11: "split",
     12: "merge",
     13: "branch_entry",
@@ -32,7 +33,7 @@ def _text(data, at):
     return value.removesuffix("\0"), stop
 
 
-def _elements(data, count, legacy):
+def _elements(data, count, legacy, spans=None):
     pos = 60 + 20 * count
     if data[pos : pos + 4] == bytes(4):
         pos += 4
@@ -42,6 +43,7 @@ def _elements(data, count, legacy):
     nodes = {}
     while pos < len(data):
         check(data.startswith(prefix, pos), "SFC 元素记录头无效")
+        start = pos
         pos += len(prefix)
         if legacy and len(data) - pos == 8 and uint(data, pos) == 0:
             return nodes, uint(data, pos + 4)
@@ -76,21 +78,43 @@ def _elements(data, count, legacy):
                 if line.strip():
                     name, *fields = line.split("\t")
                     obj["actions"].append(dict(name=name.strip(), fields=fields))
+        if spans is not None:
+            spans[seq] = (start, pos)
         nodes[seq] = obj
     check(not legacy, "缺少 SFC 结束记录")
     return nodes, None
 
 
-def _wiring(nodes):
+def _wiring(nodes, *, dense=False):
     """Join the horizontal bus, preserving branches. Never walk through another transition."""
     by_name = defaultdict(list)
+    labels = defaultdict(list)
+    # Pre-0.18 synthetic dense rows had a terminal step reference, with
+    # neither a final step nor a label/jump pair. Never infer it for Pro7's
+    # directory-backed records, including a dangling CONNECT (type 9).
+    direct = dense and not any(n["type_code"] in (3, 10) for n in nodes.values())
     for i, n in nodes.items():
         if n["type_code"] in (2, 6) and n["name"]:
             by_name[n["name"].casefold()].append(i)
-    for n in nodes.values():
         if n["type_code"] == 9:
+            if direct and not n["next"]:
+                n["kind"] = "step_reference"
+                continue
+            labels[n["name"].casefold()].append(i)
+            target = nodes.get(n["next"])
+            n["target"] = n["next"] if target and target["type_code"] == 6 else None
+            n["jump_ids"] = []
+    for n in nodes.values():
+        if n["kind"] == "step_reference":
             target = by_name[n["name"].casefold()]
             n["target"] = target[0] if len(target) == 1 else None
+        elif n["type_code"] == 10:
+            found = labels[n["name"].casefold()]
+            n["label_id"] = found[0] if n["name"] and len(found) == 1 else None
+            label = nodes.get(n["label_id"])
+            n["target"] = label["target"] if label else None
+            if label:
+                label["jump_ids"].append(n["id"])
 
     remaining = 2_000_000
 
@@ -118,7 +142,7 @@ def _wiring(nodes):
                 for key in ("left", "right", direction):
                     if node[key]:
                         stack.append(node[key])
-            elif t == 9 and direction == "next" and node["target"] is not None:
+            elif t in (9, 10) and direction == "next" and node["target"] is not None:
                 stack.append(node["target"])
             else:
                 unresolved.add(k)
@@ -139,7 +163,7 @@ def decode(data, legacy=False):
     check(0 < count <= MAX_ROWS and 60 + 20 * count < len(data), "SFC 连接表长度无效")
     nodes, steps = _elements(data, count, legacy)
     check(nodes, "SFC 图为空")
-    _wiring(nodes)
+    _wiring(nodes, dense=steps is None)
     return nodes, steps
 
 
@@ -180,17 +204,25 @@ def _condition(node, variables):
 def read_chart(project, obj, offset=0, limit=100, transitions_only=False):
     check(obj.get("language") == "SFC", "请选择 SFC 程序")
     check(0 <= offset and 1 <= limit <= 500, "offset 从 0 开始，limit 为 1..500")
-    body = obj["body_id"]
-    nodes, steps = decode(project.content(body), project.legacy)
-    if steps is not None:
-        check(project.objects.get(steps, ("", 0, 0))[1:] == (body, 33), "SFC 结束记录的步目录不匹配")
-    transitions = _sections(project, body, 10)
+    actions = defaultdict(list)
+    if obj["id"] in getattr(project, "asc_charts", {}):
+        from copy import deepcopy
+
+        nodes, by_name = deepcopy(project.asc_charts[obj["id"]])
+        transitions = {n["body_id"] for n in nodes.values() if "body_id" in n}
+        for name, key in by_name.items():
+            actions[name.casefold()].append(key)
+    else:
+        body = obj["body_id"]
+        nodes, steps = decode(project.content(body), project.legacy)
+        if steps is not None:
+            check(project.objects.get(steps, ("", 0, 0))[1:] == (body, 33), "SFC 结束记录的步目录不匹配")
+        transitions = _sections(project, body, 10)
+        for key, name in _sections(project, body, 9).items():
+            actions[name.casefold()].append(key)
     variables = defaultdict(list)
     for var in obj["variables"]:
         variables[var["name"].casefold()].append(var)
-    actions = defaultdict(list)
-    for key, name in _sections(project, body, 9).items():
-        actions[name.casefold()].append(key)
     links = 0
     total = 0
     unresolved = []
