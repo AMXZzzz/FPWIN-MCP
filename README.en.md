@@ -22,6 +22,29 @@
   <a href="README.md">中文</a>
 </p>
 
+## Ask your AI assistant to install FPWIN-MCP
+
+Copy the entire prompt into an AI assistant that can download files, run local commands and configure MCP. It starts with read-only access to the bundled demos. You can also [set up the demo manually](#demo).
+
+```text
+Install and verify FPWIN-MCP for the current AI client. Name the stdio service fpwin.
+Allow read-only access to the bundled demo folder only. Do not connect to a PLC.
+
+Get the latest stable release from https://github.com/AMXZzzz/FPWIN-MCP/releases/latest
+On Windows x64, verify *-win-x64-portable.zip against the matching SHA256SUMS.
+Extract it into my user directory. From the folder containing runtime, run this check.
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --doctor
+On other platforms, check the release README for compatibility. If supported, install
+in an isolated Python environment and run the equivalent read-only check.
+
+If it passes, replace --doctor with --config toml (Codex) or --config json (mcpServers).
+Back up the client settings and merge only fpwin. Reuse a matching entry.
+Ask before replacing a conflicting entry. Reload the service and call get_project_status
+and list_projects through fpwin. Confirm read-only mode and check for Mixed.pro.
+Report the version, install path and results. If I need to grant access or restart
+the client, tell me what remains unverified.
+```
+
 ## Demo
 
 Start with the [six synthetic test files](demo/README.md) in the Windows x64 portable package. It includes a Python runtime. You can try the first prompt without Panasonic software, a PLC or your own project.

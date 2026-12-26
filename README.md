@@ -22,6 +22,26 @@
   <a href="README.en.md">English</a>
 </p>
 
+## 让 AI 自主安装
+
+把下面整段复制给能在本机下载文件、运行命令和配置 MCP 的 AI 助手。首次接入只读随包 Demo，也可以[手动安装](#先用-demo-试一次)。
+
+```text
+请在本机为当前 AI 客户端安装并配置 FPWIN-MCP，使用 stdio，服务名为 fpwin。
+只读访问随包 demo，不连接 PLC。请直接执行并验证。
+
+从 https://github.com/AMXZzzz/FPWIN-MCP/releases/latest 获取最新稳定版。
+Windows x64 下载 *-win-x64-portable.zip 和 SHA256SUMS，校验通过后解压到用户目录。
+在含 runtime 的目录运行下方自检命令。
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --doctor
+其他平台按该版 README 检查兼容性，支持时用独立 Python 环境安装并做同样的只读自检。
+
+自检通过后，将 --doctor 换成 --config toml（Codex）或 --config json（mcpServers）。
+先备份客户端配置，只合并 fpwin。相同配置直接复用，同名配置不一致时先问我。
+重新加载后，通过 fpwin 调用 get_project_status 和 list_projects，确认只读且能看到 Mixed.pro。
+报告版本、安装路径和验证结果。如需我授权或重启客户端，请说明待完成的步骤。
+```
+
 ## 先用 Demo 试一次
 
 Windows x64 免安装包内含 [6 份合成样本](demo/README.md)和 Python 运行环境。用支持 MCP 的 AI 客户端即可试读，无需安装松下软件或连接 PLC。
