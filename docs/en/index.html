@@ -20,7 +20,7 @@
   <meta name="twitter:title" content="FPWIN-MCP · Panasonic PLC tools for AI assistants">
   <meta name="twitter:description" content="Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.">
   <link rel="icon" href="../assets/readme-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../assets/style.css?v=0.18.0">
+  <link rel="stylesheet" href="../assets/style.css?v=0.18.0-setup">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -50,7 +50,7 @@
     ]
   }
   </script>
-  <script src="../assets/site.js" defer></script>
+  <script src="../assets/site.js?v=0.18.0-setup" defer></script>
 </head>
 <body data-copied="Copied" data-manual="Selected — copy manually">
   <a class="skip" href="#main">Skip to content</a>
@@ -76,11 +76,39 @@
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
         <h1 id="title">Connect your <span>AI assistant</span> <br>to Panasonic PLC projects</h1>
-        <p>Inspect local FPWIN Pro 7 and GR7 projects with Codex or another MCP client. <br>v0.18.0 includes six test files. <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-demo.zip">Download the demo files separately</a>.</p>
+        <p>Explore and edit local FPWIN Pro 7 and GR7 projects in Codex or another MCP client. <br>Send your AI assistant the setup prompt to try the six demos in v0.18.0 in read-only mode.</p>
         <div class="actions">
-          <a class="button primary" href="#start">Connect your AI assistant<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+          <button class="button primary" type="button" data-copy="install-prompt" data-copied="Copied! Paste into chat" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy AI setup prompt</span></button>
           <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-x64-portable.zip" title="Windows x64 portable package with Python included"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Windows x64 portable</a>
         </div>
+        <div class="install-links">
+          <button type="button" aria-controls="install-prompt" aria-expanded="false" hidden>Preview prompt<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+          <a href="#start">Manual setup</a>
+          <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-demo.zip">Demo ZIP</a>
+        </div>
+        <section id="install-prompt" class="install-prompt" aria-labelledby="install-title" data-panel>
+          <div class="panel-foot">
+            <h2 id="install-title">Ask your AI assistant to install FPWIN-MCP</h2>
+            <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
+          </div>
+          <p>Paste this into an AI assistant that can download files, run commands and configure MCP on this computer.</p>
+          <pre data-text>Install and verify FPWIN-MCP for the current AI client. Name the stdio service fpwin.
+Allow read-only access to the bundled demo folder only. Do not connect to a PLC.
+
+Get the latest stable release from https://github.com/AMXZzzz/FPWIN-MCP/releases/latest
+On Windows x64, verify *-win-x64-portable.zip against the matching SHA256SUMS.
+Extract it into my user directory. From the folder containing runtime, run this check.
+.\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --doctor
+On other platforms, check the release README for compatibility. If supported, install
+in an isolated Python environment and run the equivalent read-only check.
+
+If it passes, replace --doctor with --config toml (Codex) or --config json (mcpServers).
+Back up the client settings and merge only fpwin. Reuse a matching entry.
+Ask before replacing a conflicting entry. Reload the service and call get_project_status
+and list_projects through fpwin. Confirm read-only mode and check for Mixed.pro.
+Report the version, install path and results. If I need to grant access or restart
+the client, tell me what remains unverified.</pre>
+        </section>
       </section>
 
       <section class="examples wrap" id="examples" aria-labelledby="examples-title">
@@ -203,7 +231,7 @@
     <section class="start" id="start" aria-labelledby="start-title">
       <div class="wrap setup">
         <div>
-          <h2 id="start-title">Connect fpwin to your AI client</h2>
+          <h2 id="start-title">Set up your AI client manually</h2>
           <p>The Windows package includes Python. Your AI client launches the local MCP server over stdio.</p>
           <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#connect">Read the setup guide<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
         </div>

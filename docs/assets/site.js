@@ -45,8 +45,32 @@ function enableChooser(group) {
   bar.hidden = false;
 }
 
+const preview = document.getElementById("install-prompt");
+const toggle = document.querySelector('[aria-controls="install-prompt"]');
+
+function showPrompt(show) {
+  preview.hidden = !show;
+  toggle.setAttribute("aria-expanded", String(show));
+}
+
+// Previously cached pages also load this script but have no setup prompt.
+if (preview && toggle) {
+  showPrompt(location.hash === "#install-prompt");
+  toggle.hidden = false;
+  toggle.addEventListener("click", () => showPrompt(preview.hidden));
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#install-prompt") {
+      showPrompt(true);
+      preview.scrollIntoView();
+    }
+  });
+}
+
 function enableCopy(button) {
-  const source = button.closest("[data-panel]").querySelector("[data-text]");
+  const panel = button.dataset.copy
+    ? document.getElementById(button.dataset.copy)
+    : button.closest("[data-panel]");
+  const source = panel.querySelector("[data-text]");
   const label = button.querySelector("span");
   const initial = label.textContent;
   let timer;
@@ -55,8 +79,12 @@ function enableCopy(button) {
     clearTimeout(timer);
     try {
       await navigator.clipboard.writeText(source.textContent.trim());
-      label.textContent = document.body.dataset.copied;
+      label.textContent = button.dataset.copied || document.body.dataset.copied;
     } catch {
+      if (panel === preview) {
+        showPrompt(true);
+        source.scrollIntoView({ block: "nearest" });
+      }
       window.getSelection()?.selectAllChildren(source);
       label.textContent = document.body.dataset.manual;
     }
