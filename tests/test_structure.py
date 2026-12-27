@@ -12,7 +12,7 @@ from struct import pack
 from fpwin_mcp.asc import AscProject
 from fpwin_mcp.project import Project
 from fpwin_mcp.sfc import decode, read_chart
-from fpwin_mcp.structure import StructureProject, dut, inspect
+from fpwin_mcp.structure import LISTED_75, StructureProject, dut, inspect
 from fpwin_mcp.workspace import Workspace
 from tests.samples import asc
 
@@ -98,7 +98,55 @@ def fixture(legacy=True, old_body=False):
     )
 
 
+def sc_fixture(version="7.5.1.0"):
+    def tag(key, nxt, prev):
+        return (
+            pack("<H5IHHI", 0xFEFE, 50, 28, 0, nxt, prev, key, 1, 1)
+            + b"SC!VERS\0\x30\x84"
+            + version.encode("ascii")
+            + b"\0\xa2\x0f"
+        )
+
+    body = fixture().removeprefix(b"SC!VERS\0ab6.00.00\0")
+    return bytes(32) + tag(4, 82, 0) + tag(5, 0, 32) + body
+
+
 class StructureTests(unittest.TestCase):
+    def test_old_directory_all_75_labels_and_controls(self):
+        for version in (*LISTED_75, "7.2.3.0", "7.6.0.0"):
+            with self.subTest(version=version):
+                raw = sc_fixture(version)
+                p = StructureProject(raw)
+                meta = inspect(p)
+                self.assertEqual(meta["version_source"], "SC!VERS")
+                self.assertEqual(meta["version"], version)
+                self.assertIsNone(meta["plc"])
+                self.assertTrue(meta["inspection_only"])
+                self.assertEqual(meta.get("listed_release", False), version in LISTED_75)
+                self.assertTrue(
+                    read_chart(p, p.find("Chart"), transitions_only=True)["items"][0]["linked"]
+                )
+                self.assertEqual(inspect(p, "source", "#9")["items"][0], "BODY\r\n")
+                self.assertFalse(hasattr(p, "render"))
+                with self.assertRaises(ValueError):
+                    Project(raw)
+
+    def test_reject_incomplete_or_inconsistent_old_directory(self):
+        raw = sc_fixture()
+        for invalid in (
+            raw.replace(b"7.5.1.0", b"7.5.0.1", 1),
+            raw.replace(b"7.5.1.0", b"6.00.00", 1),
+            raw.replace(b"7.5.1.0", b"7.7.5.0"),
+            raw.replace(b"SC!VERS", b"missing", 1),
+            raw[:46] + pack("<I", 81) + raw[50:],
+            raw[:100] + pack("<I", 33) + raw[104:],
+            raw[:82] + raw[132:],
+            raw + raw[32:82],
+            b"SC!VERS\0ab7.5.1.0\0" + raw[132:],
+        ):
+            with self.assertRaises(ValueError):
+                StructureProject(invalid)
+
     def test_upgraded_sfc_can_keep_legacy_body(self):
         p = StructureProject(fixture(False, old_body=True))
         self.assertEqual(p.version, "7.7.5.0")

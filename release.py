@@ -26,11 +26,14 @@ README_ASSETS = {
 # Keep the exception to the no-project-files policy exact. Replacing an example
 # with another project of the same name must fail the release build.
 DEMO_SHA256 = {
+    "Branch20.fpx": "0a42720f6f276d517755c25fb6a760ae248eac0ca551ef468d121c2583678b16",
     "Demo.sul": "0e195efdb43400b25fa624f256f47f650266a5f7031e6d2b7ad601974bbd1e89",
     "Legacy.pro": "0847467d32211f99d33fa3f86a54c8fbd34180c282348f885c9656e416f401d9",
     "Line_B.asc": "7447021f9a7693074c477a376b25758c9faef516be7e0274d865df1243a9565b",
     "Mixed.pro": "caa92750b83dcaca470529fee2d0a64364e81c5b534fb9a192164e7e3affac97",
     "Parallel.fpx": "a9d932833b95246299b0d244a2cf8a5d4d84924cd865e4df7f28deb51de0fcda",
+    "Process.fpx": "c9eb1cc401161db0deb817d2246ba9c049642ee1d115696990fc2185cabdb33f",
+    "Sequence.pro": "7c7981597beeb97f3e8c6d8d6f2e69e468860af94456b8026fa160dbe2ee001f",
     "Reference.asc": "05a9c947568a5518897b9cabba636aa30580ba470b86d5e575ae04e541ba86fa",
 }
 
@@ -91,6 +94,11 @@ def main():
                 if Path(f).suffix.lower() not in (".py", ".md", ".toml") and f not in (
                     PREFIX + ".gitattributes",
                     PREFIX + "fpwin_mcp/ProjectFileCodec.cs",
+                    PREFIX + "fpwin_mcp/ComponentProbe.cs",
+                    PREFIX + "examples/process.json",
+                    PREFIX + "examples/ethernet.json",
+                    PREFIX + "examples/sequence.json",
+                    PREFIX + "examples/serial.json",
                 ):
                     raise SystemExit(f"Unexpected tracked file {f}")
                 if ".local." in f or any(t in Path(f).parts for t in ("work", "projects", ".venv")):

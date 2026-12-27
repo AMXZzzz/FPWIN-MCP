@@ -26,7 +26,7 @@ py -3.12 -X utf8 -S -m fpwin_mcp.structure demo/Reference.asc --view source --na
 
 一份旧版 SFC 副本在 Pro7 7.7.5.0 升级保存后仍保留旧版正文格式，复核了全部 52 个元素与 16 条转移。新版正文格式仅有合成样本回归。上述示例未随项目分发。
 
-v0.18.0 支持[原生 LD、FB、FUN、DUT 新增，跨工程复制及声明更新](native-edits.md)。下文的 `programs` 和 `variables_csv` 旧参数仍然有效。
+v0.20.0 支持[原生 LD、FB、FUN、DUT 新增，跨工程复制及声明更新](native-edits.md)。下文的 `programs` 和 `variables_csv` 旧参数仍然有效。
 
 ## 预检新增计划
 

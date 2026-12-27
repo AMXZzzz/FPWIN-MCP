@@ -1,0 +1,80 @@
+[
+  {
+    "stages": [
+      "R0",
+      [
+        [
+          {
+            "compare": ">=",
+            "bits": 16,
+            "left": "DT17",
+            "right": "DT34"
+          }
+        ],
+        [
+          "R1",
+          "/R2"
+        ],
+        [
+          {
+            "compare": "<",
+            "bits": 32,
+            "left": "DT2",
+            "right": "K65537"
+          }
+        ]
+      ]
+    ],
+    "outputs": [
+      {
+        "mode": "TMX",
+        "timer": "T3",
+        "preset": "K31",
+        "contacts": [
+          [
+            [
+              "R3"
+            ],
+            [
+              "R4"
+            ]
+          ]
+        ]
+      },
+      {
+        "contacts": [
+          "R5"
+        ],
+        "branches": [
+          {
+            "function": "F0",
+            "operands": [
+              "K10",
+              "DT2"
+            ]
+          },
+          {
+            "function": "F22",
+            "operands": [
+              "DT10",
+              "K2",
+              "DT12"
+            ]
+          }
+        ]
+      },
+      {
+        "coil": "R31",
+        "mode": "SET"
+      }
+    ]
+  },
+  {
+    "contacts": [
+      "R31",
+      "/R30"
+    ],
+    "coil": "R32"
+  },
+  {}
+]

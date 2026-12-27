@@ -97,6 +97,19 @@ class DialogTests(unittest.TestCase):
         self.assertTrue(self.status()["progress"]["new_dialog"])
         self.assertEqual(self.future.now, 0.5)
 
+    def test_confirmation_hashes_checked_only_once_per_reply(self):
+        self.info.update(ide_exe="fpwinpro.exe", operation="compile")
+        self.windows.return_value = dict(dialogs=1, _dialog_ids=(12345,))
+        with (
+            patch("fpwin_mcp.pro7.commands", return_value=b"checked"),
+            patch("fpwin_mcp.pro7_dialog.classify", return_value=dict(matched=True)) as classify,
+        ):
+            self.assertTrue(self.status()["progress"]["dialog"]["matched"])
+            classify.reset_mock()
+            self.assertFalse(self.status(3)["progress"]["new_dialog"])
+            classify.assert_called_once()
+            self.assertEqual(self.future.now, 3)
+
     def test_unreadable_log_does_not_suggest_start_confirmation(self):
         self.windows.return_value = {"dialogs": 1}
         (self.root / "run.log").mkdir()

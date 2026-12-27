@@ -8,7 +8,7 @@ import uuid
 import zlib
 from collections import defaultdict
 
-from . import variable_csv
+from . import fp0h, variable_csv
 from .analysis import assert_valid_location, check_changed_addresses, hash_json
 from .catalog import Catalog
 from .project import PRO775, Project, check, digest, ids, ladder_count, records, string, uint
@@ -173,7 +173,7 @@ class _Builder:
             ),
             None,
         )
-        if source is None and (self.p.config.profile or self.p.config.fp0r):
+        if source is None and self.p.config.known_layout:
             # New directories and those with only FBs or SFCs lack a PROGRAM prototype.
             # Fixed attributes and column widths from the public FP-XH 7.7.x demos.
             fields = {
@@ -390,6 +390,8 @@ class _Builder:
             tasks = [t for t in self.p.task_details if t["name"].casefold() == item["task"].casefold()]
             check(len(tasks) == 1, "任务不存在或重名")
             task = tasks[0]
+            if self.p.config.fp0h:
+                check(task["name"] in fp0h.TASKS, "此 FP0H 任务槽不可用")
             key = task["id"]
             raw = self.p.content(key)
             pos = 4

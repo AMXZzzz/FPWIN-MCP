@@ -59,7 +59,10 @@ class FP0RSerialTests(unittest.IsolatedAsyncioTestCase):
             registers = await call("get_system_registers", group="TOOL")
             self.assertEqual(group["items"], registers["items"])
             self.assertEqual({int(r["id"]) for r in group["items"]}, set(range(310, 321)))
-            self.assertEqual([r["id"] for r in group["items"] if r["editable"]], ["310"])
+            self.assertEqual(
+                {r["id"] for r in group["items"] if r["editable"]},
+                {"310", "311", "313", "314", "315", "318"},
+            )
             self.assertEqual(group["config_sha256"], serial["config_sha256"])
             for invalid in (True, "42", 3.0, 0, 100):
                 with self.subTest(station=invalid):
@@ -70,7 +73,14 @@ class FP0RSerialTests(unittest.IsolatedAsyncioTestCase):
                         expected_sha256=serial["config_sha256"],
                         fail=True,
                     )
-            for invalid in (dict(baud_rate=9600), dict(protocol="Modbus RTU")):
+            for invalid in (
+                dict(baud_rate=230400),
+                dict(protocol="PLC_link"),
+                dict(data_bits=7.0),
+                dict(stop_bits=True),
+                dict(parity="mark"),
+                dict(protocol="Modbus RTU", data_bits=7),
+            ):
                 await call(
                     "set_plc_serial_port",
                     port="COM1",
@@ -82,7 +92,6 @@ class FP0RSerialTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await call("get_plc_serial_ports"), serial)
 
     async def test_xh_baud_rate_requires_a_json_integer(self):
-        # FP0R rejects all baud changes, so use a writable XH port to isolate type validation.
         async with self.project({"model": "ET"}) as (call, opened):
             params = dict(port="COM1", expected_sha256=opened["config_sha256"])
             for invalid in ("9600", 9600.0):
@@ -90,6 +99,42 @@ class FP0RSerialTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await call("get_project_status"), opened)
             change = await call("set_plc_serial_port", baud_rate=9600, **params)
             self.assertEqual(change["settings"]["baud_rate"]["value"], 9600)
+
+    async def test_serial_format_change_reopen_and_readable_diff(self):
+        async with self.project({"model": "FP0H_ET"}) as (call, opened):
+            fields = dict(baud_rate=230400, protocol="Modbus RTU", parity="even", stop_bits=2)
+            changed = await call(
+                "set_plc_serial_port", port="com1", expected_sha256=opened["config_sha256"], **fields
+            )
+            for field, expected in fields.items():
+                self.assertEqual(changed["settings"][field]["value"], expected)
+            await call(
+                "set_plc_serial_port",
+                port="COM1",
+                expected_sha256=changed["config_sha256"],
+                data_bits=7,
+                fail=True,
+            )
+            delta = await call("compare_plc_configuration")
+            self.assertEqual(
+                {x["key"]: x["after_decoded"] for x in delta["items"]},
+                {
+                    "system:331": "Modbus RTU",
+                    "system:338": 230400,
+                    "system:334": "even",
+                    "system:335": 2,
+                },
+            )
+            self.assertTrue(all(x["after_flags"] == 8 for x in delta["items"]))
+            preview = await call("preview_changes")
+            saved = await call("save_project", name="Serial", diff_sha256=preview["diff_sha256"])
+            self.assertTrue(
+                (await call("verify_saved_project", path=saved["path"]))["same_configuration"]
+            )
+            await call("open_project", path=saved["path"])
+            ports = (await call("get_plc_serial_ports"))["ports"]
+            self.assertEqual(ports["COM1"], changed["settings"])
+            self.assertEqual(ports["COM2"]["baud_rate"]["value"], 115200)
 
     async def test_sfc_station_revert_discard_and_save_as(self):
         async with self.project(SPEC) as (call, opened):

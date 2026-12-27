@@ -1,10 +1,10 @@
-"""Build an FP-XH or FP0R application without an input project, compiled code or IDE."""
+"""Build an FP-XH, FP0R or FP0H application without an input project or IDE."""
 
 import base64
 import struct
 import zlib
 
-from . import additions, fp0r
+from . import additions, fp0h, fp0r
 from . import fpxh_defaults as defaults
 from .analysis import hash_json
 from .catalog import Catalog
@@ -42,20 +42,23 @@ def _directory(version):
 def blank(version=PRO775, model=ET):
     """Build the GVL, empty navigator and 27 preset tasks before adding any POU."""
     check(version in (VERSION, PRO775), "工程版本应为 7.7.4.0 或 7.7.5.0")
-    check(model in MODELS, "新建只支持已核对的 FP-XH 32k ET/T 或 FP0R 16k")
+    check(model in MODELS, "新建只支持已核对的 FP-XH 32k ET/T、FP0R 16k/32k 或 FP0H 32k")
     db = _directory(version)
-    compact = model == fp0r.MODEL
-    if compact:
+    compact = model in fp0r.MODELS
+    high = model in fp0h.MODELS
+    if compact or high:
         _model_header(db, ET, model)
-    for key, parent, kind, name, flag, attr in defaults.OBJECTS:
+    objects = fp0h.objects(defaults.OBJECTS, model) if high else defaults.OBJECTS
+    for key, parent, kind, name, flag, attr in objects:
         if compact and kind in (25, 31):
             continue
         db.write(2, struct.pack("<III9xBB", key, parent, kind, flag, attr) + additions._text(name))
-    rows = (
-        fp0r.system(defaults.SYSTEM)
-        if compact
-        else (*defaults.SYSTEM, *((k, n, v, 0) for k, (n, v) in DEFAULTS.items()))
-    )
+    if compact:
+        rows = fp0r.system(defaults.SYSTEM, model)
+    elif high:
+        rows = fp0h.system(model)
+    else:
+        rows = (*defaults.SYSTEM, *((k, n, v, 0) for k, (n, v) in DEFAULTS.items()))
     for row, (code, name, value, flags) in enumerate(rows, 3):
         raw = (
             additions._text(name)
@@ -101,9 +104,11 @@ def blank(version=PRO775, model=ET):
     blocks[50] = b"\xff" * 4
     blocks[54] = defaults.CONNECTION.encode("utf-16le")
     if compact:
-        blocks[37] = fp0r.memory(blocks[37])
-        blocks[42] = fp0r.allocation()
+        blocks[37] = fp0r.memory(blocks[37], model)
+        blocks[42] = fp0r.allocation(model)
         del blocks[55]
+    elif high:
+        fp0h.configure(blocks, model, EMPTY_NETWORK)
     else:
         blocks[56] = EMPTY_NETWORK
     for key, raw in sorted(blocks.items()):
@@ -116,7 +121,7 @@ def blank(version=PRO775, model=ET):
     check(
         p.plc == model
         and p.version == version
-        and (p.config.fp0r if compact else p.config.profile)
+        and p.config.known_layout
         and not p.config.problems
         and not p.tasks
         and not p.sources
@@ -141,18 +146,20 @@ def plan(spec):
         "bindings",
         "settings",
         "serial",
+        "ethernet",
         "channels",
         "interpolation",
         "charts",
     }
     check(not (spec.keys() - supported), "不支持的新工程参数 " + str(sorted(spec.keys() - supported)))
     model = spec.get("model", "ET")
-    check(isinstance(model, str), "model 应为 ET、T 或 FP0R16")
-    p = blank(spec.get("version", PRO775), {"ET": ET, "T": T, "FP0R16": fp0r.MODEL}.get(model, model))
+    aliases = {"ET": ET, "T": T, **fp0r.ALIASES, **fp0h.ALIASES}
+    check(isinstance(model, str), "model 应为 " + "、".join(aliases))
+    p = blank(spec.get("version", PRO775), aliases.get(model, model))
     if "channels" in spec or "interpolation" in spec:
         from .pmx import channels_plan
 
-        check(p.plc != fp0r.MODEL, "FP0R 16k 不支持在此设置 FP-XH 的 PMX 通道或插补")
+        check(p.config.profile, "只有 FP-XH 支持在此设置 PMX 通道或插补")
         _, p = channels_plan(p, {}, spec.get("channels", {}), spec.get("interpolation"), creating=True)
     settings = spec.get("settings", {})
     ports = spec.get("serial", {})
@@ -165,10 +172,13 @@ def plan(spec):
     )
     check(isinstance(ports, dict), "serial 应为串口名到参数对象的映射")
     settings = settings.copy()
+    for key, value in p.config.ethernet_changes(spec.get("ethernet", {})).items():
+        check(key not in settings, "重复设置 " + key)
+        settings[key] = value
     for port, fields in ports.items():
         check(
-            isinstance(fields, dict) and fields.keys() <= {"baud_rate", "protocol", "station"},
-            "未知串口字段",
+            isinstance(fields, dict) and fields.keys() <= p.config.port_fields.get(port, {}).keys(),
+            "未知串口或串口字段",
         )
         for code, value in p.config.serial_changes(port, **fields).items():
             key = "system:" + code
@@ -178,7 +188,7 @@ def plan(spec):
         binary = p.render({}, settings=settings)
         p.verify(binary, {}, settings=settings)
         p = Project(binary)
-        if p.plc == ET:
+        if p.plc in (ET, fp0h.ET):
             warnings = p.config.ethernet()["warnings"]
             check(not warnings, "；".join(warnings))
     definitions = spec.get("definitions", [])
@@ -224,6 +234,7 @@ def plan(spec):
             for e in p.entries.values()
         ],
         unbound_new_programs=unbound,
+        interrupt_warnings=p.config.interrupt_warnings(),
         requires_full_compile=True,
         compiled_by_mcp=False,
         blank=not definitions and not variables,

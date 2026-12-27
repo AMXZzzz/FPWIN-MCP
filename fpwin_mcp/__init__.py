@@ -1,6 +1,6 @@
 """Panasonic FPWIN Pro offline MCP server."""
 
-__version__ = "0.18.0"
+__version__ = "0.20.0"
 
 
 def versioned_server(*args, **kwargs):

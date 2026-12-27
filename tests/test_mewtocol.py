@@ -188,7 +188,8 @@ class SimulatorTools(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(init.serverInfo.version, __version__)
                 self.assertEqual(init.serverInfo.name, "fpwin-mewtocol")
                 names = {t.name for t in (await client.list_tools()).tools}
-                self.assertEqual(len(names), 9 if write else 7)
+                self.assertEqual(len(names), 10 if write else 8)
+                self.assertIn("identify_panasonic_protocol", names)
                 self.assertEqual("apply_mewtocol_write" in names, write)
                 status = (await client.call_tool("get_mewtocol_status", {})).structuredContent
                 self.assertEqual(status["mode"], "simulation")

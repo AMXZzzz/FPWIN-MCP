@@ -10,7 +10,7 @@ from collections import Counter
 from dataclasses import dataclass
 from functools import cached_property
 
-from . import fp0r
+from . import fp0h, fp0r
 from .analysis import footprints, hash_json, word_count
 from .pmx import Pmx, require_pmx
 from .project import CONTENT_PAGE, check, digest, pack_record, string, uint
@@ -33,25 +33,49 @@ TYPE_FLAGS = {
     "FP-XH 32k C30T/P,C40T,C60T/P": (0x800000, 0),
 }
 MIRRORS = {106: ("WR", 82, 597, 511), 107: ("DT", 118, 539, 32764)}
-# Pro7 7.7.4.0 FP-XH project field IDs, not numbers printed in the register editor.
+# Pro7 7.7.4/5 project field IDs, not numbers printed in the register editor.
 # COM4's protocol is fixed in the shared COM3/COM4 editor.
 PORT_FIELDS = {
-    "COM0": {"station": 521, "protocol": 522, "baud_rate": 532},
-    "COM1": {"station": 330, "protocol": 331, "baud_rate": 338},
-    "COM2": {"station": 350, "protocol": 351, "baud_rate": 359},
-    "COM3": {"station": 603, "protocol": 604, "baud_rate": 611},
+    "COM0": dict(station=521, protocol=522, baud_rate=532, data_bits=524, parity=525, stop_bits=528),
+    "COM1": fp0r.PORTS["COM1"],
+    "COM2": dict(station=350, protocol=351, baud_rate=359, data_bits=354, parity=355, stop_bits=356),
+    "COM3": dict(station=603, protocol=604, baud_rate=611, data_bits=606, parity=607, stop_bits=608),
 }
+FP0H_PORTS = {k: v for k, v in PORT_FIELDS.items() if k != "COM3"}
 STATIONS = {fields["station"] for fields in PORT_FIELDS.values()}
 PLC_BAUD = (230400, 115200, 57600, 38400, 19200, 9600, 4800, 2400)
 PROTOCOLS = ("MEWTOCOL-COM", "general_purpose", "PLC_link", "Modbus RTU")
-PORT_ENUMS = {}
-for _port, _fields in PORT_FIELDS.items():
-    _modes = (
-        PROTOCOLS if _port in {"COM0", "COM1"} else ("MEWTOCOL-COM", "general_purpose", "Modbus RTU")
-    )
-    PORT_ENUMS[_fields["protocol"]] = {f"#{i}": v for i, v in enumerate(_modes)}
-    PORT_ENUMS[_fields["baud_rate"]] = {f"#{i}": v for i, v in enumerate(PLC_BAUD)}
-SERIAL_WRITES = STATIONS | PORT_ENUMS.keys()
+
+
+def _port_enums(ports, rates):
+    result = {}
+    for port, fields in ports.items():
+        modes = PROTOCOLS
+        if port == "TOOL":
+            modes = PROTOCOLS[:2]
+        elif port in ("COM2", "COM3"):
+            modes = ("MEWTOCOL-COM", "general_purpose", "Modbus RTU")
+        for name, choices in (
+            ("protocol", modes),
+            ("baud_rate", rates),
+            ("data_bits", (8, 7)),
+            ("parity", ("none", "odd", "even")),
+            ("stop_bits", (1, 2)),
+        ):
+            result[fields[name]] = {f"#{i}": value for i, value in enumerate(choices)}
+    return result
+
+
+def _serial_rule(enum):
+    # General-purpose communication and PLC link need additional buffer/link settings.
+    return tuple(k for k, v in enum.items() if v not in ("general_purpose", "PLC_link"))
+
+
+PORT_ENUMS = _port_enums(PORT_FIELDS, PLC_BAUD)
+# FP0R uses the same COM1 ID but stores 115200 as #0 (FP-XH and FP0H use #1).
+FP0R_ENUMS = _port_enums(fp0r.PORTS, PLC_BAUD[1:])
+SERIAL_ENUM_IDS = PORT_ENUMS.keys() | FP0R_ENUMS.keys()
+SERIAL_WRITES = STATIONS | {310} | SERIAL_ENUM_IDS
 SERIAL = {
     "COM0": {521, 522, 523, 524, 525, 528, 529, 530, 531, 532, 598, 599},
     "COM1": {*range(330, 341), 535},
@@ -69,6 +93,7 @@ DT_LAST = MIRRORS[107][3]
 USER_RULES = {
     1400: ("#0", "#1"),
     1560: ("#0", "#2", "#4"),
+    1528: ("#0", "#1"),
     1464: ("#0", "#2"),
     1496: ("#0", "#1"),
     3776: (0, DT_LAST),
@@ -77,6 +102,10 @@ USER_RULES = {
 USER_COUNTS = ("5", "9")
 INPUTS = range(8)
 COUNTERS = {172 + i for i in INPUTS}
+INPUT_SWITCHES = {base + i for base in (210, 240) for i in INPUTS}
+ET_CLOCK = {*range(542, 551), 572, 573, 635, 636, 637}
+ET_WRITES = fp0h.ADDRESS | ET_CLOCK | {596, *SYSTEM_SOCKET, *USER_FIELDS}
+IDLE_FIELDS = {1160, *(1720 + i for i in USER_INDEX)}
 IP_FIELDS = {556, 558, 569, 570}
 SENSITIVE = re.compile(r"password|passwd|secret|token|private.?key|credential|密码|口令|密钥", re.I)
 HOST_BAUD = ("1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200")
@@ -134,6 +163,20 @@ TIME_FIELDS = {544, 547, 550}
 
 
 def system_rule(code):
+    if code in INPUT_SWITCHES:
+        return ("#0", "#1")
+    if code == 546:
+        return tuple(f"#{i}" for i in range(7))
+    if code == 573:
+        return "utc_offset"
+    if code == 635:
+        return "sntp_timeout_seconds"
+    if code == 636:
+        return (0, 3)
+    if code == 637:
+        return "sntp_retry_seconds"
+    if code in IDLE_FIELDS:
+        return (0, 65535)
     if code == 596:
         return USER_COUNTS
     if code in USER_FIELDS and USER_FIELDS[code][0] in USER_RULES:
@@ -154,9 +197,6 @@ def system_rule(code):
         return "netmask"
     if code in (1096, 1112) or 1592 <= code <= 1600 or 1624 <= code <= 1632:
         return (0, 65535)
-    if code in PORT_ENUMS:
-        # General-purpose communication and PLC link need additional buffer/link settings.
-        return tuple(k for k, v in PORT_ENUMS[code].items() if v not in ("general_purpose", "PLC_link"))
     return None
 
 
@@ -175,6 +215,21 @@ def validate_value(rule, value):
             )
     elif rule == "hh:mm":
         check(re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value), "时间请用 00:00..23:59")
+    elif rule == "utc_offset":
+        check(re.fullmatch(r"[+-][0-9]{2}:[0-5][0-9]", value), "时区请用 ±HH:MM")
+        minutes = int(value[1:3]) * 60 + int(value[-2:])
+        check(
+            minutes <= (720 if value[0] == "-" else 840) and minutes % 15 == 0,
+            "时区支持 -12:00 至 +14:00，按 15 分钟递增",
+        )
+    elif rule == "sntp_timeout_seconds":
+        check(
+            re.fullmatch(r"[1-9][0-9]?\.[0-9]", value) and 30 <= int(value.replace(".", "")) <= 300,
+            "SNTP 超时请用 3.0 至 30.0 秒，保留一位小数",
+        )
+    elif rule == "sntp_retry_seconds":
+        validate_value((0, 86400), value)
+        check(int(value) % 10 == 0, "SNTP 重试间隔必须为 10 秒的倍数")
     elif rule in ("ipv4", "netmask"):
         try:
             ip = ipaddress.IPv4Address(value)
@@ -197,7 +252,12 @@ def rule_info(rule):
     if rule is None:
         return None
     if isinstance(rule, str):
-        return {"format": rule}
+        units = {
+            "utc_offset": dict(example="+08:00", minimum="-12:00", maximum="+14:00", step_minutes=15),
+            "sntp_timeout_seconds": dict(example="6.0", minimum=3, maximum=30, step=0.1),
+            "sntp_retry_seconds": dict(example="600", minimum=0, maximum=86400, step=10),
+        }
+        return {"format": rule, **units.get(rule, {})}
     if isinstance(rule[0], int):
         return {"minimum": rule[0], "maximum": rule[1]}
     return {"choices": list(rule)}
@@ -232,8 +292,8 @@ class Row:
         return cls(key, name, value, uint(raw, j), uint(raw, j + 8), raw, i + 4, j)
 
     def flags_for(self, value):
-        # Pro7 set bit 3 on every observed baud-rate and protocol edit, even back to the default.
-        return 8 if self.code in PORT_ENUMS and value != self.value else self.flags
+        # Pro7 sets bit 3 when a serial enum changes, including framing and baud rate.
+        return 8 if self.code in SERIAL_ENUM_IDS and value != self.value else self.flags
 
     def patch(self, value):
         encoded = value.encode("utf-16le")
@@ -338,8 +398,10 @@ class Configuration:
         self.model_code = None
         self.profile = False
         self.fp0r = False
+        self.fp0h = False
         self.record_sizes = {}
         self._serial_fit = {}
+        self._serial_tail_bytes = {}
         self._binary = p.binary
         self._sysrows = sysrows
         self._entries = p.entries
@@ -350,6 +412,8 @@ class Configuration:
             if owner not in parents and not (owner == 0 and kind == 31):
                 continue
             if k not in p.contents:
+                if p.plc == fp0h.ET and kind == 32 and owner == 36 and not name:
+                    continue
                 self.problems.append(f"PLC 子记录 #{k} 缺少内容")
                 continue
             raw = p.content(k)
@@ -387,12 +451,11 @@ class Configuration:
                             and flags == TYPE_FLAGS.get(p.plc)
                             and ethernet == bool(flags[1])
                         )
-                    self.fp0r = (
-                        p.plc == fp0r.MODEL
-                        and fp0r.matches(raw)
-                        and not any(t in (25, 31) for _, _, t in p.objects.values())
+                    self.fp0r = fp0r.matches(raw, p.plc) and not any(
+                        t in (25, 31) for _, _, t in p.objects.values()
                     )
-                    if (self.profile or self.fp0r) and valid_end:
+                    self.fp0h = fp0h.matches(raw, p.plc, p.objects)
+                    if self.known_layout and valid_end:
                         self.type_record = dict(
                             key=str(k),
                             time_word=uint(raw, len(raw) - 8),
@@ -410,9 +473,14 @@ class Configuration:
                 self.rows[row.code] = row
             except ValueError as exc:
                 self.problems.append(f"系统记录 #{key} {exc}")
-        if self.fp0r and self.rows.keys() != fp0r.CODES:
+        if self.fp0r and self.rows.keys() != set(fp0r.codes(p.plc)):
             self.fp0r = False
             self.problems.append("FP0R 系统字段与目标机型不一致")
+        if self.fp0h and self.rows.keys() != {r[0] for r in fp0h.system(p.plc)}:
+            self.fp0h = False
+            self.problems.append("FP0H 系统字段与目标机型不一致")
+        self.port_fields = fp0r.PORTS if self.fp0r else FP0H_PORTS if self.fp0h else PORT_FIELDS
+        self.port_enums = FP0R_ENUMS if self.fp0r else PORT_ENUMS
         for code, row in sorted(self.rows.items()):
             record = sysrows[row.key]
             self.record_sizes[f"system:{code}"] = (len(record.data) - 18, record.capacity - 36)
@@ -426,12 +494,23 @@ class Configuration:
             if not self.profile or row.flags not in (0, 8):
                 rule = None
             if (
-                self.fp0r
-                and code in (310, 330)
+                ((self.fp0r and code in (310, 330)) or (self.fp0h and code in (521, 330, 350)))
                 and row.flags == 0
                 and row.name in ("站号", "Station number")
             ):
                 rule = (1, 99)
+            if self.fp0h and self.plc == fp0h.ET and code in ET_WRITES and row.flags == 0:
+                rule = system_rule(code)
+            if code in INPUT_SWITCHES:
+                rule = None
+                if self.known_layout and not row.flags and row.value in ("#0", "#1"):
+                    rule = system_rule(code)
+            if code == 546 and row.value not in system_rule(code):
+                rule = None
+            # Restrict new writes to the presets round-tripped in Pro7. Preserve
+            # other stored timeout values for inspection and whole-group import.
+            if code in IDLE_FIELDS and rule:
+                rule = ("30", "60", "120")
             if code in SWITCH_FIELDS and row.value not in ("#0", "#1"):
                 rule = None
             if code == 596 and row.value not in USER_COUNTS:
@@ -445,8 +524,11 @@ class Configuration:
                         rule = None
                 elif row.value not in USER_RULES[base]:
                     rule = None
-            if code in PORT_ENUMS and row.value not in PORT_ENUMS[code]:
+            if code in SERIAL_ENUM_IDS:
+                enum = self.port_enums.get(code, {})
                 rule = None
+                if self.known_layout and row.flags in (0, 8) and row.value in enum:
+                    rule = _serial_rule(enum)
             if code in SERIAL_WRITES and len(row.raw) > 256:
                 rule = None
             self.add(
@@ -486,7 +568,9 @@ class Configuration:
 
     def add(self, scope, ident, group, name, value, rule, **extra):
         key = f"{scope}:{ident}"
-        sensitive = bool(SENSITIVE.search(name))
+        sensitive = bool(SENSITIVE.search(name)) or (
+            self.plc == fp0h.ET and scope == "system" and ident in ("577", "578")
+        )
         self.fields[key] = dict(
             key=key,
             scope=scope,
@@ -516,10 +600,10 @@ class Configuration:
             plc=self.plc,
             model_code=self.model_code,
             type_record_bytes=self.blocks.get(str(self.memory_key), {}).get("size"),
-            known_layout=self.profile or self.fp0r,
+            known_layout=self.known_layout,
             pmx=self.pmx.info() if self.pmx else None,
             pmx_issue=self.pmx_issue,
-            input_assignments=self.input_assignments() if self.profile else [],
+            input_assignments=self.input_assignments() if self.known_layout else [],
             config_sha256=self.sha256,
             system_fields=len(self.rows),
             connection_fields=len(self.host),
@@ -538,8 +622,8 @@ class Configuration:
     def public(self, key, read_only=False):
         item = self.fields[key]
         budget = {}
-        if self.profile and item["scope"] == "system" and not item["sensitive"]:
-            enum = PORT_ENUMS.get(int(item["id"]))
+        if self.known_layout and item["scope"] == "system" and not item["sensitive"]:
+            enum = self.port_enums.get(int(item["id"]))
             if enum:
                 budget.update(decoded=enum.get(item["value"]), value_map=enum.copy())
         if key in self.record_sizes:
@@ -568,14 +652,26 @@ class Configuration:
             _, capacity = self.record_sizes[f"system:{code}"]
             row = self.rows[code]
             raw = row.patch(value)
-            needed = len(zlib.compress(raw))
-            self._serial_fit[key] = (
+            # Match rewrite(): a growable catalog uses level 9 then a tail append.
+            # The older fixed layout tries a free slot at the default compression level.
+            needed = len(zlib.compress(raw, 9 if self.growable else -1))
+            limit = max(capacity, self._serial_tail_bytes.get(code, 0))
+            fits = (
                 value == row.value
-                or needed <= capacity
-                or self.space.candidate(row.key, needed + 36, self.space.free) is not None
-                or len(pack_record(raw, capacity)) <= capacity
-                or self._fits_tail(row, raw)
+                or needed <= limit
+                or (
+                    not self.growable
+                    and self.space.candidate(row.key, needed + 36, self.space.free) is not None
+                )
             )
+            if not fits:
+                size = len(pack_record(raw, capacity))
+                fits = size <= limit or self._fits_tail(row, raw)
+                # Only remember the verified payload length. Growing the file
+                # can also allocate index pages, which cannot store row bytes.
+                if fits and size > limit:
+                    self._serial_tail_bytes[code] = size
+            self._serial_fit[key] = fits
         return self._serial_fit[key]
 
     def _fits_tail(self, row, raw):
@@ -591,11 +687,15 @@ class Configuration:
         except ValueError:
             return False
 
+    @property
+    def known_layout(self):
+        return self.profile or self.fp0r or self.fp0h
+
     @cached_property
     def growable(self):
         from .catalog import Catalog
 
-        if not (self.profile or self.fp0r):
+        if not self.known_layout:
             return False
         try:
             Catalog(self._binary)
@@ -604,10 +704,10 @@ class Configuration:
         return True
 
     def serial_ports(self, read_only=False):
-        """Decode device-side values only for measured FP-XH layouts."""
-        check(self.profile or self.fp0r, "未核对的配置请用 get_system_registers 读取原始值")
+        """Decode only the ports and enums belonging to this CPU layout."""
+        check(self.known_layout, "未核对的配置请用 get_system_registers 读取原始值")
         ports = {}
-        for port, fields in (fp0r.PORTS if self.fp0r else PORT_FIELDS).items():
+        for port, fields in self.port_fields.items():
             detail = {}
             for name, code in fields.items():
                 key = f"system:{code}"
@@ -634,7 +734,7 @@ class Configuration:
                     limits["choices"] = [
                         row["value_map"][s]
                         for s in (row["rule"] or {}).get("choices", [])
-                        if self._fits(code, s)
+                        if row["editable"] and self._fits(code, s)
                     ]
                 detail[name] = dict(
                     id=code,
@@ -651,10 +751,31 @@ class Configuration:
             config_sha256=self.sha256,
             ports=ports,
             problems=self.problems,
-            note="FP0R 仅开放站号。通信速度和协议保留原始编码，实际接口取决于 CPU。"
-            if self.fp0r
-            else "PLC 侧离线配置。COM3 对应 COM3/COM4 页面，COM4 通信模式固定。实际生效取决于 CPU 和通信插件。",
+            note="PLC 侧离线配置。Modbus RTU 使用 8 数据位。接口取决于 CPU 和通信插件。"
+            + ("TOOL 不提供 Modbus RTU。" if self.fp0r else "")
+            + ("COM3 对应 COM3/COM4 页面，COM4 通信模式固定。" if self.profile else ""),
         )
+
+    def interrupt_warnings(self):
+        """Binding a PRG does not enable its hardware trigger."""
+        if not self.known_layout:
+            return []
+        result = []
+        for i in INPUTS:
+            task = f"Interrupt {i}"
+            code = 240 + i
+            if self.task_order.get(task) and code in self.rows and self.rows[code].value == "#0":
+                result.append(
+                    dict(
+                        level="warning",
+                        code="interrupt_input_disabled",
+                        task=task,
+                        system_id=code,
+                        input=f"X{i}",
+                        detail=f"{task} 已绑定程序，但 X{i} 中断输入未启用，请核对系统设置。",
+                    )
+                )
+        return result
 
     def input_assignments(self):
         """Summarize saved counter, pulse catch, interrupt and filter codes together."""
@@ -673,8 +794,10 @@ class Configuration:
                     channel=i,
                     system_ids=codes,
                     raw=values,
-                    conflict=values["counter"] == "#1"
-                    and any(values[k] not in (None, "#0") for k in ("pulse_catch", "interrupt")),
+                    conflict=sum(
+                        values[k] not in (None, "#0") for k in ("counter", "pulse_catch", "interrupt")
+                    )
+                    > 1,
                     complete=all(v is not None for v in values.values()),
                 )
             )
@@ -785,7 +908,7 @@ class Configuration:
         return entries
 
     def ethernet(self, group="network", read_only=False):
-        check(self.profile and 556 in self.rows, "未检测到已核对的 PLC 以太网配置")
+        check((self.profile or self.fp0h) and 556 in self.rows, "未检测到已核对的 PLC 以太网配置")
         fields = {
             "address": 556,
             "netmask": 557,
@@ -903,24 +1026,44 @@ class Configuration:
             note="PLC 工程存储值。自动获取、保持设置和连接启用状态可能影响实际生效值。# 枚举按 Pro7 原值显示。",
         )
 
-    def serial_changes(self, port, *, station=None, baud_rate=None, protocol=None):
-        fields = (fp0r.PORTS if self.fp0r else PORT_FIELDS).get(port)
-        check((self.profile or self.fp0r) and fields, "请使用当前机型已核对的串口")
-        check(not self.fp0r or (baud_rate is None and protocol is None), "FP0R 仅开放站号")
+    def ethernet_changes(self, groups):
+        """Resolve names before checking the final state of all connections as a unit."""
+        check(isinstance(groups, dict), "ethernet 应为分组参数对象")
+        changes = {}
+        for group, values in groups.items():
+            check(
+                isinstance(group, str) and isinstance(values, dict) and values,
+                "每组需要名称和待修改的参数",
+            )
+            fields = self.ethernet(group)["settings"]
+            check(values.keys() <= fields.keys(), "未知的以太网字段，请先读取该组")
+            for key, value in values.items():
+                ident = "system:" + fields[key]["id"]
+                self.validate(ident, value)
+                changes[ident] = value
+        return changes
+
+    def serial_changes(self, port, **changes):
+        fields = self.port_fields.get(port)
+        check(
+            self.known_layout and fields and fields["station"] in self.rows, "请使用当前机型已核对的串口"
+        )
+        check(changes.keys() <= fields.keys(), "未知串口字段")
         result = {}
-        for name, value in (("station", station), ("baud_rate", baud_rate), ("protocol", protocol)):
+        for name, value in changes.items():
             if value is None:
                 continue
             code = fields[name]
+            if name in ("station", "baud_rate", "data_bits", "stop_bits"):
+                check(type(value) is int, f"{name} 应为整数")
             if name == "station":
-                check(type(value) is int, "站号应为整数")
                 raw = str(value)
             else:
-                raw = next((k for k, v in PORT_ENUMS[code].items() if v == value), None)
+                raw = next((k for k, v in self.port_enums[code].items() if v == value), None)
                 check(raw is not None, f"{port} 不支持该 {name}，请查 get_plc_serial_ports")
             self.validate(f"system:{code}", raw)
             result[str(code)] = raw
-        check(result, "请指定 station、baud_rate、protocol 中至少一项")
+        check(result, "请至少指定一项串口参数")
         return result
 
     def validate(self, key, value):
@@ -951,12 +1094,36 @@ class Configuration:
     def write(self, p, buffer, updates):
         for key, value in updates.items():
             self.validate(key, value)
+
+        def effective(code):
+            return updates.get(f"system:{code}", self.rows[code].value if code in self.rows else "")
+
+        # Validate the final pair here so raw system edits and named edits act alike.
+        for port, fields in self.port_fields.items():
+            mode, bits = fields["protocol"], fields["data_bits"]
+            if bits in self.rows and (f"system:{mode}" in updates or f"system:{bits}" in updates):
+                if self.port_enums[mode].get(effective(mode)) == "Modbus RTU":
+                    check(effective(bits) == "#0", f"{port} Modbus RTU 需要 8 数据位")
+
         for i in INPUTS:
-            if updates.get(f"system:{172 + i}") == "#1":
+            counter, pulse, interrupt = 172 + i, 210 + i, 240 + i
+            if not any(updates.get(f"system:{k}") == "#1" for k in (counter, pulse, interrupt)):
+                continue
+            # A compact CPU may map one counter to several inputs. Do not guess
+            # that Xn is available solely from the state of counter n.
+            if self.fp0h or self.fp0r:
+                counters = COUNTERS.intersection(self.rows)
                 check(
-                    all(c in self.rows and self.rows[c].value == "#0" for c in (210 + i, 240 + i)),
-                    f"X{i} 已分配脉冲捕捉或中断，或缺少分配信息",
+                    counters and all(effective(k) == "#0" for k in counters),
+                    f"X{i} 请先在 Pro7 核对高速计数器的输入分配",
                 )
+                codes = (pulse, interrupt)
+            else:
+                codes = (counter, pulse, interrupt)
+            check(
+                sum(effective(k) != "#0" for k in codes) == 1,
+                f"X{i} 高速计数、脉冲捕捉与中断输入冲突或缺少分配信息",
+            )
         affected = {
             f"user{i + 1}" for code, (_, i) in USER_FIELDS.items() if f"system:{code}" in updates
         }
@@ -966,10 +1133,6 @@ class Configuration:
                     check(not entry["warnings"], "，".join(entry["warnings"]))
         time_ids = {542, 543, 545, 548}
         if updates.keys() & {f"system:{k}" for k in time_ids | {572}}:
-
-            def effective(code):
-                return updates.get(f"system:{code}", self.rows[code].value if code in self.rows else "")
-
             if any(effective(code) == "#1" for code in time_ids):
                 check(
                     effective(572) not in ("", "0.0.0.0"),
@@ -1124,7 +1287,9 @@ def config_delta(a, b):
         x = a.fields.get(key)
         y = b.fields.get(key)
         if a.stamp["fields"].get(key) == b.stamp["fields"].get(key):
-            continue
+            # Identical COM1 rate bytes can mean different speeds across CPU families.
+            if key != "system:338" or a.public(key).get("decoded") == b.public(key).get("decoded"):
+                continue
         visible = not ((x and x["sensitive"]) or (y and y["sensitive"]))
         changes.append(
             dict(

@@ -296,6 +296,43 @@ class Network:
         )
 
 
+def read_networks(buf, c, ce, g, ge, spans):
+    """Decode a PB's code and drawing records using the caller's pointer origin."""
+    count = integer(buf, c)
+    check(
+        c + 16 <= ce
+        and not any(buf[c + 2 : c + 16])
+        and buf[g : g + 32] == b"\x0a" + bytes(31)
+        and integer(buf, g + 32) == count,
+        "程序区和梯形图区网络数量不一致",
+    )
+    c += 16
+    nets = []
+    step = 0
+    for start, stop in spans(g + 34, count, ge):
+        size = integer(buf, c, 4)
+        nxt = c + 16 + 2 * size
+        image = buf[start:stop]
+        check(
+            nxt <= ce
+            and not any(buf[c + 4 : c + 16])
+            and len(image) >= 212
+            and len(image) == 12 + 200 * integer(image, 10)
+            and integer(image, 2, 4) == step
+            and integer(image, 6, 4) == size,
+            "原生程序步、网络位置或网格尺寸不一致",
+        )
+        net = Network(c, start, buf[c + 16 : nxt], image)
+        if size:
+            for *_, length, idx in CELL.iter_unpack(image[12:]):
+                check((length == idx == 65535) or idx + length <= size, "元件的程序步引用越界")
+        nets.append(net)
+        c = nxt
+        step += size
+    check(c == ce, "程序步区存在未解析数据")
+    return nets
+
+
 def validate_header(header):
     check(
         len(header) == HEADER and header.startswith(SIGNATURE) and integer(header, 16, 4) == HEADER,
@@ -403,38 +440,8 @@ class Native:
                 and not any(buf[p + 7 : e]),
                 "未支持的 PB 标志或程序块顺序",
             )
-            count = integer(buf, c)
-            check(
-                c + 16 <= ce
-                and not any(buf[c + 2 : c + 16])
-                and buf[g : g + 32] == b"\x0a" + bytes(31)
-                and integer(buf, g + 32) == count,
-                "程序区和梯形图区网络数量不一致",
-            )
-            c += 16
-            nets = []
-            step = 0
-            for start, stop in self.spans(g + 34, count, ge):
-                size = integer(buf, c, 4)
-                nxt = c + 16 + 2 * size
-                image = buf[start:stop]
-                check(
-                    nxt <= ce
-                    and not any(buf[c + 4 : c + 16])
-                    and len(image) >= 212
-                    and len(image) == 12 + 200 * integer(image, 10)
-                    and integer(image, 2, 4) == step
-                    and integer(image, 6, 4) == size,
-                    "原生程序步、网络位置或网格尺寸不一致",
-                )
-                net = Network(c, start, buf[c + 16 : nxt], image)
-                if size:
-                    for *_, length, idx in CELL.iter_unpack(image[12:]):
-                        check((length == idx == 65535) or idx + length <= size, "元件的程序步引用越界")
-                nets.append(net)
-                c = nxt
-                step += size
-            check(c == ce, "程序步区存在未解析数据")
+            nets = read_networks(buf, c, ce, g, ge, self.spans)
+            count, step = len(nets), sum(n.count for n in nets)
             self.programs.append(
                 dict(
                     object_id=i,
@@ -550,7 +557,9 @@ class Native:
         )
 
     def network(self, name, n, include_wires):
+        from .fpx_network_edit import redraw_topology
         from .fpx_parallel import recover
+        from .fpx_project import network_notes
 
         net = self.select(name, n)
         rows = list(net.rows(include_wires))
@@ -582,12 +591,17 @@ class Native:
                     if row["operand"] == addr(device, row["value"])
                     else []
                 )
+        topology = recover(net)
         return net.meta(n) | dict(
             name=name,
             enabled=enabled,
             language="FPX",
             includes_wires=include_wires,
-            topology=recover(net),
+            topology=topology,
+            redraw_topology=redraw_topology(net) if topology is None else None,
+            network_comments=network_notes(self, self.index(name)).get(n)
+            if net.image[:2] == b"\x01\x00"
+            else None,
         ), rows
 
     def devices(self, query, usage):
@@ -696,13 +710,19 @@ class Native:
 
     def edit(self, operation, **args):
         from .fpx_instructions import copy_network, set_operand
+        from .fpx_network_edit import patch_network, splice, transfer
         from .fpx_parallel import replace
+        from .fpx_project import edit_block
 
         methods = {
             "rung": Native.set_rung,
             "device": Native.set_device,
             "comment": Native.set_comment,
             "parallel": replace,
+            "splice": splice,
+            "program": edit_block,
+            "branches": patch_network,
+            "transfer": transfer,
             "operand": set_operand,
             "copy": copy_network,
         }

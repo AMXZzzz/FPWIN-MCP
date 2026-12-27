@@ -1,0 +1,26 @@
+{
+  "FP0H_ET": {
+    "COM0": {"data_bits": 7},
+    "COM1": {"protocol": "Modbus RTU", "baud_rate": 230400, "parity": "even", "stop_bits": 2},
+    "COM2": {"protocol": "Modbus RTU"}
+  },
+  "FP0R_T32": {
+    "TOOL": {"baud_rate": 57600, "parity": "none"},
+    "COM1": {"protocol": "Modbus RTU", "baud_rate": 2400}
+  },
+  "FP0H_T": {
+    "COM0": {"station": 8, "protocol": "Modbus RTU", "baud_rate": 230400, "parity": "even", "stop_bits": 2},
+    "COM1": {"station": 9, "baud_rate": 38400, "parity": "none", "data_bits": 7},
+    "COM2": {"station": 10, "protocol": "Modbus RTU", "baud_rate": 9600, "parity": "even", "stop_bits": 2}
+  },
+  "FP0R16": {
+    "TOOL": {"station": 2, "baud_rate": 9600, "data_bits": 7, "parity": "even", "stop_bits": 2},
+    "COM1": {"station": 12, "protocol": "Modbus RTU", "baud_rate": 19200, "parity": "none", "stop_bits": 2}
+  },
+  "T": {
+    "COM0": {"station": 2, "baud_rate": 57600, "data_bits": 7, "parity": "even", "stop_bits": 2},
+    "COM1": {"station": 12, "protocol": "Modbus RTU", "baud_rate": 38400, "parity": "none", "stop_bits": 2},
+    "COM2": {"station": 21, "baud_rate": 9600, "data_bits": 7, "parity": "even", "stop_bits": 2},
+    "COM3": {"station": 42, "protocol": "Modbus RTU", "baud_rate": 19200, "parity": "none", "stop_bits": 2}
+  }
+}

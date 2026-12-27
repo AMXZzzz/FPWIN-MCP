@@ -58,3 +58,6 @@ review.json
 !/demo/Legacy.pro
 !/demo/Demo.sul
 !/demo/Parallel.fpx
+!/demo/Sequence.pro
+!/demo/Process.fpx
+!/demo/Branch20.fpx

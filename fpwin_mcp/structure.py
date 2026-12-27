@@ -5,14 +5,28 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import struct
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from .asc import AscProject
-from .project import GRAPHICS, KINDS, ProgramIndex, check, digest, string
+from .project import GRAPHICS, INSPECT_75, KINDS, ProgramIndex, check, digest, string
 from .sfc import read_chart
 
 VIEWS = ("overview", "tree", "tasks", "objects", "variables", "source")
+# Release names listed in the local Pro7 What's New topic t-0000014305.
+# A known name is not evidence of a compatible record layout.
+LISTED_75 = (
+    "7.5.0.0",
+    "7.5.0.1",
+    "7.5.1.0",
+    "7.5.1.1",
+    "7.5.2.0",
+    "7.5.2.1",
+    "7.5.3.0",
+    "7.5.3.1",
+    "7.5.4.0",
+)
 NODE_KINDS = (
     KINDS
     | GRAPHICS
@@ -35,16 +49,51 @@ NODE_KINDS = (
 )
 
 
+# Two linked metadata records in the old project directory. The two bytes on
+# either side of the version are not part of the ASCII field.
+_SC_ROW = struct.Struct("<H5IHHI8s2x8s2x")
+_SC_CONTROLS = ("7.2.3.0", "7.6.0.0")
+
+
+def _sc_version(binary):
+    rows = {}
+    for hit in re.finditer(rb"SC!VERS\0", binary):
+        pos = hit.start() - 30
+        if pos < 0 or pos + _SC_ROW.size > len(binary):
+            continue
+        tag, size, used, table, nxt, prev, key, kind, count, _, raw = _SC_ROW.unpack_from(binary, pos)
+        if (tag, size, used, table, kind, count) != (0xFEFE, _SC_ROW.size, 28, 0, 1, 1):
+            continue
+        if key in (4, 5):
+            check(key not in rows, "SC!VERS 目录记录重复")
+            rows[key] = (pos, nxt, prev, raw)
+    # 6.00.00 can be paired with the older "7.100" compatibility marker.
+    # Do not let a loose 6.x string mask a structured 7.x pair.
+    if not any(re.fullmatch(rb"7\.\d\.\d\.\d\0", row[3]) for row in rows.values()):
+        if re.search(rb"SC!VERS\0..6\.00\.00\0", binary, re.S):
+            return "6.00.00"
+    check(rows.keys() == {4, 5}, "SC!VERS 版本记录不完整")
+    left, right = rows[4], rows[5]
+    check(left[1] == right[0] and right[2] == left[0], "SC!VERS 目录链接不一致")
+    check(left[3] == right[3] and left[3].endswith(b"\0"), "SC!VERS 版本不一致")
+    version = left[3][:-1].decode("ascii")
+    check(INSPECT_75.fullmatch(version) or version in _SC_CONTROLS, "未核对的 SC!VERS 工程版本")
+    return version
+
+
 class StructureProject(ProgramIndex):
     """Separate legacy/graph inspection from the supported project writer."""
 
     inspection = True
 
     def _identity(self):
-        if b"Pro!Vers:" not in self.binary and re.search(rb"SC!VERS\0..6\.00\.00\0", self.binary, re.S):
-            self.version = "6.00.00"
+        if b"Pro!Vers:" not in self.binary:
+            self.version = _sc_version(self.binary)
             self.legacy = True
             self.plc = None
+        elif INSPECT_75.fullmatch(version := self._attribute(b"Pro!Vers:")):
+            self.version = version
+            self.plc = self._attribute(b"PLC!Type:")
         else:
             super()._identity()
 
@@ -105,6 +154,21 @@ def inspect(p, view="overview", name="", offset=0, limit=100):
     entries = list(p.entries.values())
     details = getattr(p, "task_details", [])
     info = dict(format=p.format, version=p.version, plc=p.plc, sha256=p.sha256, view=view)
+    if getattr(p, "legacy", False):
+        info.update(inspection_only=True, version_source="SC!VERS")
+        if p.version in _SC_CONTROLS:
+            info.update(
+                compatibility="legacy_sc",
+                note="旧目录只读解析。未确认 PLC 机型或原版编译兼容性。",
+            )
+    if INSPECT_75.fullmatch(p.version):
+        info.update(
+            inspection_only=True,
+            compatibility="experimental_7_5",
+            listed_release=p.version in LISTED_75,
+            release_reference="t-0000014305",
+            note="按可识别的 7.5.x 记录只读解析，未验证原版 IDE。不可据此判断可编辑或可编译。",
+        )
     if view == "overview":
         return info | dict(
             counts=dict(Counter(e["kind"] for e in entries)),
@@ -220,7 +284,9 @@ def main():
         with args.path.open("rb") as f:
             data = f.read(128 * 1024 * 1024 + 1)
         check(0 < len(data) <= 128 * 1024 * 1024, "文件为空或超过 128 MiB")
-        project = StructureProject(data) if suffix == ".pro" else AscProject(data, suffix)
+        project = (
+            StructureProject(data) if suffix == ".pro" else AscProject(data, suffix, inspection=True)
+        )
         paging = dict(offset=args.offset, limit=args.limit)
         if args.view == "sfc":
             result = read_chart(project, project.find(args.name), **paging)

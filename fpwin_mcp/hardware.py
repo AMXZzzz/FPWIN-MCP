@@ -1,10 +1,19 @@
-"""Copy coherent, explicitly selected offline FP-XH settings from another saved project."""
+"""Copy selected FP-XH settings or FP0H ET network groups from a saved project."""
 
 import struct
 
+from . import fp0h
 from .analysis import hash_json
 from .catalog import Catalog
-from .configuration import SERIAL, TYPE_FLAGS
+from .configuration import (
+    ET_CLOCK,
+    SERIAL,
+    SYSTEM_SOCKET,
+    TYPE_FLAGS,
+    USER_FIELDS,
+    USER_INDEX,
+    USER_SOCKET,
+)
 from .model_change import DEFAULTS, ET, _content, _convert
 from .pmx import PAIRS, PULSE_FIELDS, require_pmx
 from .project import Project, check, digest, uint
@@ -16,6 +25,15 @@ GROUPS = {
     "serial": set().union(*SERIAL.values(), {621, 631}, range(152, 167)),
     "ethernet": set(DEFAULTS),
     "operation": {113, 121, 123, 126, 139, 144, 145, 147, 401, 630},
+}
+SUBGROUPS = {
+    "ethernet.address": set(fp0h.ADDRESS),
+    "ethernet.clock": ET_CLOCK,
+    "ethernet.connection_count": {596},
+    "ethernet.tcp": {562, 564, 566, 567},
+    "ethernet.system1": set(SYSTEM_SOCKET),
+    **{f"ethernet.user{i + 1}": {base + i for base in USER_SOCKET} for i in USER_INDEX},
+    **{f"serial.{port}": set(codes) for port, codes in SERIAL.items()},
 }
 
 
@@ -37,10 +55,15 @@ def _network(p):
 
 def _layout(p):
     check(
-        type(p) is Project and p.config.profile and not p.config.problems and p.config.type_record,
-        "目标与来源均须为无配置冲突的常规 FP-XH 工程",
+        type(p) is Project
+        and (p.config.profile or (p.config.fp0h and p.plc == fp0h.ET))
+        and not p.config.problems
+        and p.config.type_record,
+        "目标与来源须为无配置冲突的 FP-XH 或 FP0H ET 工程",
     )
     raw = p.content(p.config.memory_key)
+    if p.config.fp0h:
+        return (len(raw), p.version, fp0h.ET)
     check(
         struct.unpack_from("<II", raw, 34) == TYPE_FLAGS[p.plc]
         and uint(raw, 22) == {726: 0xFFFFFFFE, 730: 0xFFFFFFFD}[len(raw)],
@@ -54,10 +77,12 @@ def plan(target, libraries, source, groups, change_model=False):
     check(
         isinstance(groups, list)
         and groups
-        and all(isinstance(g, str) and g in GROUPS for g in groups)
+        and all(isinstance(g, str) and (g in GROUPS or g in SUBGROUPS) for g in groups)
         and len(set(groups)) == len(groups),
-        "groups 需为不同的 inputs、motion、serial、ethernet、operation",
+        "groups 需为不同的配置组，可选 " + ", ".join(GROUPS | SUBGROUPS),
     )
+    check(not any(g.partition(".")[0] in groups for g in groups if "." in g), "整组和其子组不能同时指定")
+    ethernet = any(g.partition(".")[0] == "ethernet" for g in groups)
     check(
         type(change_model) is bool and (target.plc != source.plc) == change_model,
         "仅在同时切换到来源机型时明确指定 change_model=true",
@@ -65,13 +90,19 @@ def plan(target, libraries, source, groups, change_model=False):
     before = target
     if change_model:
         target = _convert(before, source.plc)
-    check("ethernet" not in groups or target.plc == ET, "T 组没有以太网配置")
+    check(not ethernet or target.plc in (ET, fp0h.ET), "T 组没有以太网配置")
     a, b = target.config, source.config
     if "inputs" in groups:
         for entry in b.input_assignments():
-            check(not entry["conflict"], f"来源 {entry['input']} 高速计数与捕捉或中断冲突")
+            check(not entry["conflict"], f"来源 {entry['input']} 高速计数、脉冲捕捉或中断输入冲突")
     check(a.rows.keys() == b.rows.keys(), "系统寄存器集合不同")
-    selected = set.union(*(GROUPS[g] for g in groups))
+    options = GROUPS | SUBGROUPS
+    selected = set.union(*(options[g] for g in groups))
+    if a.fp0h:
+        check(
+            selected <= fp0h.ADDRESS | ET_CLOCK | {596, *USER_FIELDS, *SYSTEM_SOCKET},
+            "FP0H ET 仅支持以太网地址、时钟、连接数量、系统和用户连接子组",
+        )
     check(selected <= a.rows.keys(), "配置组缺少字段")
     db = Catalog(target.binary)
     changes = []
@@ -85,6 +116,10 @@ def plan(target, libraries, source, groups, change_model=False):
                 f"字段 {code} 名称或标志不匹配",
             )
             if row.raw != other.raw:
+                if a.fp0h:
+                    check(row.flags == other.flags == 0, f"字段 {code} 标志异常")
+                    a.validate(f"system:{code}", other.value)
+                    check(row.patch(other.value) == other.raw, f"字段 {code} 存在额外差异")
                 db.replace_declaration(target.sysrows[row.key], other.raw)
                 changes.append(
                     dict(
@@ -126,12 +161,15 @@ def plan(target, libraries, source, groups, change_model=False):
                 )
             )
     q = Project(db.finish())
+    if ethernet:
+        warnings = q.config.ethernet()["warnings"]
+        check(not warnings, "合并后的以太网配置异常，" + "，".join(warnings))
     check(
         q.objects == target.objects
         and q.version == before.version
         and q.plc == source.plc
         and not q.config.problems
-        and q.config.profile
+        and (q.config.profile or (a.fp0h and q.config.fp0h))
         and q.entries == before.entries
         and q.sources == before.sources
         and q.libraries == before.libraries
@@ -155,7 +193,7 @@ def plan(target, libraries, source, groups, change_model=False):
         from_plc=before.plc,
         to_plc=q.plc,
         groups=groups,
-        advisories=q.config.ethernet()["advisories"] if "ethernet" in groups else [],
+        advisories=q.config.ethernet()["advisories"] if ethernet else [],
         removed_fields=removed,
         added_fields=sorted(a.rows.keys() - before.config.rows.keys()),
         changes=changes,

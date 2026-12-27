@@ -120,6 +120,7 @@ def native_comparison(before, after, before_comments=None, after_comments=None):
     return dict(
         scope="native_fpx",
         same_program=not {2, 3, 40}.intersection(changed),
+        same_network_comment_section=62 not in changed,
         same_address_comments=(
             before_comments == after_comments
             if before_comments is not None and after_comments is not None

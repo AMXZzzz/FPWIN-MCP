@@ -33,6 +33,11 @@ EDIT = {
     "create_sul_library",
     "edit_sul_object",
     "copy_gr7_network",
+    "splice_gr7_networks",
+    "create_gr7_project",
+    "edit_gr7_program_block",
+    "edit_gr7_network",
+    "transfer_gr7_networks",
     "set_gr7_operand",
     "set_gr7_parallel",
     "set_gr7_rung",
@@ -81,6 +86,8 @@ READ = {
     "get_gr7_steps",
     "get_pro7_status",
     "get_gr7_program",
+    "inspect_gr7_program_body",
+    "inspect_new_gr7_project",
     "get_gr7_network",
     "search_gr7_devices",
     "get_pmx_configuration",
@@ -271,9 +278,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(loaded["plc"], T)
 
     async def test_structural_queries(self):
-        from tests.test_structure import DUTS, fixture
+        from tests.test_structure import DUTS, fixture, sc_fixture
 
         (self.root / "legacy.pro").write_bytes(fixture())
+        (self.root / "sc75.pro").write_bytes(sc_fixture())
         (self.root / "types.asc").write_bytes(asc(DUTS))
         async with self.client(True) as call:
             await call("open_project", path="types.asc")
@@ -283,6 +291,14 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["charts"][0]["name"], "Chart")
             r = await call("get_sfc_chart", path="legacy.pro", name="Chart", transitions_only=True)
             self.assertTrue(r["items"][0]["linked"])
+            result = await call("inspect_project_structure", path="sc75.pro")
+            self.assertEqual(result["version_source"], "SC!VERS")
+            self.assertIsNone(result["plc"])
+            self.assertTrue(result["inspection_only"])
+            self.assertEqual(result["version"], "7.5.1.0")
+            r = await call("get_sfc_chart", path="sc75.pro", name="Chart", transitions_only=True)
+            self.assertTrue(r["items"][0]["linked"])
+            await call("open_project", path="sc75.pro", fail=True)
             self.assertEqual((await call("get_project_status"))["format"], "asc")
             await call("get_sfc_chart", path="../outside.pro", name="Chart", fail=True)
 
@@ -524,6 +540,24 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         (self.root / "move.fpx").write_bytes(binary)
         self.cli += ["--fpx-profile", str(params)]
         async with self.client() as call:
+            compiled = await call(
+                "inspect_gr7_program_body",
+                networks=[dict(stages=STAGES, outputs=OUTPUTS), {}],
+                include_bytes=True,
+            )
+            decoded = await call("inspect_gr7_program_body", body=compiled["body"], limit=1)
+            self.assertEqual(decoded["next_offset"], 1)
+            self.assertTrue(decoded["reassembled"])
+            ins = await call(
+                "inspect_gr7_program_body",
+                body=compiled["body"],
+                number=1,
+                view="instructions",
+                include_flow=True,
+            )
+            self.assertTrue(ins["instructions_reassembled"])
+            self.assertTrue(ins["flow"]["outputs"])
+            self.assertFalse(any(op["editable_operands"] for op in ins["items"]))
             status = await call("get_gr7_native_status")
             self.assertFalse(status["vendor_dll"])
             info = await call("open_project", path=path.name)
@@ -538,11 +572,24 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             b = await call(
                 "copy_gr7_network", name="#1", source_number=1, number=2, expected_sha256=a["sha256"]
             )
+            pb = await call("inspect_gr7_program_body", name="#1")
+            self.assertEqual(pb["items"][0]["sha256"], decoded["items"][0]["sha256"])
             view = await call("get_gr7_instructions", name="#1", number=2, offset=1, limit=2)
             self.assertEqual(view["items"][0]["step"], 22)
             self.assertTrue(view["reassembled"])
             self.assertEqual(view["project_sha256"], b["sha256"])
             self.assertEqual(view["next_offset"], 3)
+            added = await call(
+                "splice_gr7_networks",
+                name="#1",
+                number=2,
+                remove_count=0,
+                networks=[dict(contacts=["R0"], coil="R1"), {}],
+                expected_sha256=b["sha256"],
+            )
+            self.assertEqual(added["change"]["networks_after"], 4)
+            moved = await call("get_gr7_instructions", name="#1", number=4, limit=1)
+            self.assertEqual(moved["items"][0]["step"], 23)
             await call("discard_changes")
             info = await call("open_project", path="move.fpx")
             item = (await call("get_gr7_instructions", name="#1", number=1))["items"][0]
@@ -702,6 +749,15 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 expected_sha256=updated["config_sha256"],
             )
             self.assertEqual(result["settings"]["destination_port"]["value"], "12345")
+            both = await call(
+                "set_plc_ethernet",
+                group="multi",
+                changes={"network": {"address": "192.168.1.20"}, "user1": {"destination_port": "12346"}},
+                expected_sha256=result["config_sha256"],
+            )
+            self.assertEqual(both["settings"]["address"]["value"], "192.168.1.20")
+            user = await call("get_plc_ethernet", group="user1")
+            self.assertEqual(user["settings"]["destination_port"]["value"], "12346")
 
     async def test_serial_ports_stdio(self):
         (self.root / "app.pro").write_bytes(native(hardware={"full_serial": True}))

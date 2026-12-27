@@ -1,6 +1,45 @@
 # 独立的 MEWTOCOL-COM 监视与读写
 
-常规 `fpwin_mcp` 服务只处理文件和本机 IDE。可选的 `fpwin_mcp.mewtocol` 使用单独的 stdio 会话，不读取工程文件、不从工程提取连接地址。0.18.0 提供 7 个基本查询、3 个按需开启的监视工具和 2 个可选 DT 写工具。v0.14.0 仅提供 3 个基本查询和 2 个 DT 写工具。
+## 离线判断通讯协议
+
+基础查询增至 8 个。在模拟模式下调用 `identify_panasonic_protocol`，输入已记录的读请求及应答。JSON 中的 `\r` 表示一个 CR。
+
+```json
+{"connection_label":"C-NET (RS232C,USB)","request":"%01#RDD001000010154\r","reply":"%01$RD1234BEEF16\r"}
+```
+
+以上合成帧使用站号 1，应返回 `connection_label="C-NET"`、`protocol="MEWTOCOL-COM"`、`read_succeeded=true`。分析器核对启动站号、BCC、命令、数据长度和格式，不回传寄存器值。`opened` 和 `live_verified` 均为 `false`。从站错误码可确认应答格式，但读取未成功。没有配对帧时只保留连接标签，协议返回 `unknown`。
+
+[松下 FP-X 手册第 7 章](https://mediap.industry.panasonic.eu/assets/download-files/import/mn_fpx_hardware_pidsx_en.pdf#page=105)分别说明 C-NET 连接与 MEWTOCOL-COM 通讯。这个工具只核对已记录的读请求与应答，不执行捕获内容、不打开串口、不探测网络，也不解码 FPWIN 专用编程会话。
+
+| `operation` | `unit` | 应答校验 |
+| --- | --- | --- |
+| RT | status | CPU 状态格式 |
+| RCS、RCP | bits | 单点或 1 至 8 点，每点一位 0 或 1。T、C 触点按四位十进制校验 |
+| RCC | words | 触点区按字读取。应答仍为 RC，按首末字和每字四位十六进制核对 |
+| RDD、RDL、RDF | words | DT、LD 或 FL，按请求的字数核对 RD 应答 |
+
+按 [MEWTOCOL 通讯手册第 1.2 至 1.3 节](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_all_plcs_mewtocol_user_pid_en.pdf#page=10)区分 `%` 和 `<`，帧长上限分别为 118 和 2048 个字符。此离线核对要求请求与应答使用相同的帧头、相同站号及可验证的 BCC。省略 BCC、广播及写命令不作为读取成功证据。扩展帧和额外命令只用于离线判别，未改变模拟器及设备通讯的可用命令或授权范围。
+
+### 多帧应答
+
+对 RDD、RDL、RDF、RCC，`reply` 放首帧。再按采集顺序把每次主机续传请求及下一帧应答放入 `continuations`，总计最多 64 帧应答。以下是为说明字段而拆分的两字测试数据。
+
+```json
+{
+  "request": "%01#RDD001000010154\r",
+  "reply": "%01$RD123412&\r",
+  "continuations": [
+    {"request": "%0124&\r", "reply": "%01BEEF20\r"}
+  ]
+}
+```
+
+结果应有 `response_frames=2`、`count=2` 和 `read_succeeded=true`。按[松下分帧时序](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_all_plcs_mewtocol_user_pid_en.pdf#page=11)核对每帧 BCC、`&`、站号、请求和总字数。末帧只以 CR 结尾。缺失主机请求、分隔符不符或总长度不符时拒绝判定成功。若两个等长中间片段被调换且各自校验仍通过，仅靠这些报文不能发现，输入顺序应与采集记录一致。该功能不发送续传请求。
+
+## 版本范围
+
+常规 `fpwin_mcp` 服务只处理文件和本机 IDE。可选的 `fpwin_mcp.mewtocol` 使用单独的 stdio 会话，不读取工程文件、不从工程提取连接地址。0.20.0 提供 8 个基本查询、3 个按需开启的监视工具和 2 个可选 DT 写工具。v0.14.0 仅提供 3 个基本查询和 2 个 DT 写工具。
 
 ## 用模拟器试用
 
@@ -14,10 +53,11 @@ args = ["-I", "-X", "utf8", "-m", "fpwin_mcp.mewtocol", "--simulate", "--write-d
 
 > 在 fpwin_sim 调用 get_mewtocol_status，确认 mode 为 simulation。读取 DT100 和 DT101，再预检写入 4660 和 65534，列出原值与目标值。等我确认后执行一次，核对回读值和有符号解释。最后每 200 毫秒采样一次，共 3 次。
 
-模拟器仅在内存中处理报文，不会打开网络连接。初始数据为零，重启会话清空。默认可读 DT100 至 DT115。删去 `--write-dt` 及其参数即可只提供七个查询工具。
+模拟器仅在内存中处理报文，不会打开网络连接。初始数据为零，重启会话清空。默认可读 DT100 至 DT115。删去 `--write-dt` 及其参数即可只提供八个查询工具。
 
 | 工具 | 用途 |
 | --- | --- |
+| `identify_panasonic_protocol` | 核对已记录的读帧对，报告连接标签、请求类型、单位和匹配结果，不回传数据值 |
 | `get_mewtocol_status` | 查询会话模式、站号和授权范围，不测试连通性 |
 | `list_mewtocol_ports` | 枚举支持的本机串口，核对已配置的端口，按 USB 标识和文字标注候选。不会打开端口 |
 | `probe_mewtocol_target` | 仅对启动时指定的目标执行一次授权读取。允许读 CPU 时读状态，否则读可读区首个 DT。返回结果、耗时和失败处置，不返回读数、不扫描或重试 |

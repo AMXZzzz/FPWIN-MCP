@@ -183,7 +183,8 @@ class DiscoveryTools(unittest.IsolatedAsyncioTestCase):
         with patch("serial.tools.list_ports.comports") as local, patch("serial.Serial") as connection:
             server = create_server(Target((100, 115), serial_port="COM6"))
             tools = await server.list_tools()
-            self.assertEqual(len(tools), 7)
+            self.assertEqual(len(tools), 8)
+            self.assertIn("identify_panasonic_protocol", {t.name for t in tools})
             self.assertTrue(all(t.annotations.readOnlyHint for t in tools))
             self.assertIn("probe_mewtocol_target", {t.name for t in tools})
             self.assertIn("list_mewtocol_ports", {t.name for t in tools})

@@ -29,15 +29,22 @@ CONTACTS = {verb + s for verb in ("ST", "AN", "OR") for s in ("", "/", "↑", "�
 TIMER_CODES = {label: device for device, (label, _) in TIMERS.items()}
 # Only measured instructions with one DT destination and homogeneous inputs.
 WRITE_BITS = {0: 16, 1: 32, 20: 16, 22: 16, 23: 32, 25: 16, 27: 16, 28: 32, 35: 16, 36: 32}
+# Measured operand combinations, independent of a particular CPU's instruction set.
+PRODUCTS = {30: 16, 31: 32, 33: 32, 39: 32}
+FLOAT_DT = (311, 312, 313, 326, 328, 332)
+EDGES = {"DF": 0, "DF/": 1}
 
 
 def _argument(text, mode, bits, allowed=("DT", "K", "H")):
     check(isinstance(text, str), "指令操作数需要字符串")
-    token = re.fullmatch(r"(DT|K|H)([0-9A-F]{1,10})", text.upper())
+    token = re.fullmatch(r"(DT|WR|K|H)([0-9A-F]{1,10})", text.upper())
     check(token and token[1] in allowed, "操作数类型仅支持 " + "、".join(allowed))
     prefix = token[1]
     check(prefix == "H" or token[2].isdecimal(), "DT 和 K 使用十进制")
     number = int(token[2], 16 if prefix == "H" else 10)
+    if prefix == "WR":
+        check(number <= 255, "WR 地址超出已核对的范围")
+        return number, mode, 18, 0
     if prefix == "DT":
         check(number <= 65535, "DT 地址超出范围")
         return number, mode, 21, 0
@@ -72,13 +79,32 @@ def _output_fields(branch):
         return 11, [(number, 0, TIMER_CODES[mode], 3), _argument(branch["preset"], 0, 16, ("DT", "K"))]
     check(keys == {"function", "operands"}, "F 指令需要 function 和 operands")
     name, args = branch["function"], branch["operands"]
-    check(isinstance(name, str) and re.fullmatch(r"F(?:0|[1-9][0-9]?)", name), "F 指令编号错误")
+    check(isinstance(name, str) and re.fullmatch(r"F(?:0|[1-9][0-9]{0,2})", name), "F 指令编号错误")
     code = int(name[1:])
-    check(code in WRITE_BITS, "该 F 指令尚不支持新建")
+    check(
+        code in WRITE_BITS or code in PRODUCTS or code in FLOAT_DT or code == 11,
+        "该 F 指令尚不支持新建",
+    )
     check(isinstance(args, list) and len(args) == FUNCTIONS[code][1], "F 指令操作数数量错误")
     parts = [(code, 32, 31, 0)]
-    parts.extend(_argument(text, 32, WRITE_BITS[code]) for text in args[:-1])
-    parts.append(_argument(args[-1], 32, WRITE_BITS[code], ("DT",)))
+    if code == 11:
+        parts.append(_argument(args[0], 32, 16, ("K",)))
+        start, end = [_argument(arg, 32, 16, ("DT", "WR")) for arg in args[1:]]
+        check(start[2] == end[2] and start[0] <= end[0], "F11 目标应为同类且起点不大于终点")
+        parts.extend([start, end])
+    elif code in PRODUCTS:
+        bits = PRODUCTS[code]
+        parts.append(_argument(args[0], 32, bits, ("DT",)))
+        right = _argument(args[1], 32, bits, ("K",) if code == 39 else ("DT", "K"))
+        check(code != 33 or right[2] != 40 or right[0], "F33 常量除数不能为零")
+        parts.append(right)
+        parts.append(_argument(args[2], 32, bits, ("DT",)))
+    elif code in FLOAT_DT:
+        parts.extend(_argument(text, 32, 32, ("DT",)) for text in args)
+    else:
+        parts.extend(_argument(text, 32, WRITE_BITS[code]) for text in args[:-1])
+        destinations = ("DT", "WR") if code == 0 and parts[1][2] == 40 else ("DT",)
+        parts.append(_argument(args[-1], 32, WRITE_BITS[code], destinations))
     return 9, parts
 
 
@@ -133,8 +159,15 @@ def compile_parallel(stages, outputs):
                 x += 1
                 continue
             if isinstance(stage, dict):
-                group, block = instruction_cells(12, _comparison(stage), len(words), op)
-                check(x + len(group) <= 9, "比较条件超过 9 列")
+                if set(stage) == {"edge"}:
+                    edge = stage["edge"]
+                    check(
+                        op == "AN" and isinstance(edge, str) and edge in EDGES, "DF 或 DF/ 需要左侧条件"
+                    )
+                    group, block = instruction_cells(10, [(0, EDGES[edge], 17, 0)], len(words))
+                else:
+                    group, block = instruction_cells(12, _comparison(stage), len(words), op)
+                check(x + len(group) <= 9, "条件超过 9 列")
                 grid[y][x : x + len(group)] = group
                 words.extend(block)
                 x += len(group)
@@ -260,6 +293,8 @@ def _tree(ops):
                     curr = left + curr if op == "ANS" else [_paths(left) + _paths(curr)]
                 else:
                     check(depth and op == "ANS", "缺少父条件")
+            elif op in EDGES:
+                curr.append(dict(edge=op))
             elif op in CONTACTS:
                 if item["mnemonic"] == "CMP":
                     left, right = item["operands"]

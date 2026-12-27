@@ -56,7 +56,7 @@ class CompactTests(unittest.TestCase):
                 src.config.serial_changes("COM1", station=3)
             self.assertFalse(plan(src, {}, ET)[0]["can_save"])
 
-    def test_checked_station_fields_only(self):
+    def test_station_edits_preserve_other_serial_fields(self):
         orig = new_project.blank(model=F)
         _, p = new_project.plan(dict(model=F, serial={"TOOL": {"station": 2}, "COM1": {"station": 12}}))
         ports = p.config.serial_ports(False)["ports"]
@@ -69,21 +69,21 @@ class CompactTests(unittest.TestCase):
             self.assertTrue(ports[port]["station"]["editable"])
             self.assertFalse(p.config.serial_ports(True)["ports"][port]["station"]["editable"])
             for field in ("baud_rate", "protocol"):
-                self.assertFalse(ports[port][field]["editable"])
-                self.assertEqual(ports[port][field]["choices"], [])
+                self.assertTrue(ports[port][field]["editable"])
+                self.assertIn(ports[port][field]["value"], ports[port][field]["choices"])
             for args in (
                 dict(station=0),
                 dict(station=100),
                 dict(station=True),
-                dict(baud_rate=9600),
-                dict(protocol="Modbus RTU"),
+                dict(baud_rate=230400),
+                dict(protocol="PLC_link"),
             ):
                 with self.assertRaises(ValueError):
                     p.config.serial_changes(port, **args)
         for extra in (
             dict(channels={"0": True}),
             dict(serial={"COM0": {"station": 12}}),
-            dict(settings={"system:338": "#3"}),
+            dict(settings={"system:338": "#7"}),
         ):
             with self.assertRaises(ValueError):
                 new_project.plan(dict(model=F, **extra))
@@ -167,7 +167,7 @@ class CompactTests(unittest.TestCase):
         )
         self.assertNotEqual(q.config.mirrors[107], p.config.mirrors[107])
         self.assertFalse(plan(p, {})[0]["can_save"])
-        self.assertEqual(set(plan(p, {})[0]["available_targets"]), {ET, T})
+        self.assertEqual(set(plan(p, {})[0]["available_targets"]), set(model_change.MODELS) - {F})
 
     def test_reject_custom_motion_or_ethernet_and_unavailable_task(self):
         _, p = new_project.plan(dict(channels={"0": True}))

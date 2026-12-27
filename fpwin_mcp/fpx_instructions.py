@@ -233,12 +233,8 @@ def _describe(group):
     return None
 
 
-def _structural_function(group, words):
-    """Expose a read-only F number when grid and every program word agree.
-
-    Do not infer a signature, destination operand or executable flow for these.
-    A mismatch in a known opcode must not fall back to this path.
-    """
+def structural_parts(group):
+    """Encode the F number and operands only. Never fall back from a known opcode."""
     value, kind, mode, dev, _, flags, *_ = group[0]
     if (kind, mode, dev, flags) != (9, 32, 31, 0) or value in FUNCTIONS or not 0 <= value <= 999:
         return None
@@ -253,14 +249,26 @@ def _structural_function(group, words):
             return None
         code.extend(part)
         operands.append(label)
-    if len(code) > len(words) or words != code + [0xFD00] * (len(words) - len(code)):
+    if value in READ_FUNCTIONS and len(operands) != READ_FUNCTIONS[value][1]:
+        return None
+    return code, operands
+
+
+def _structural_function(group, words):
+    """Check a read-only F record without inferring a destination or executable flow."""
+    parts = structural_parts(group)
+    if parts is None:
+        return None
+    value = group[0][0]
+    code, operands = parts
+    padding = len(words) - len(code)
+    if padding < 0 or words != code + [0xFD00] * padding:
         return None
     item = dict(mnemonic=f"F{value}", operands=operands, structural_only=True)
     if value in READ_FUNCTIONS:
-        alias, argc = READ_FUNCTIONS[value]
-        if len(operands) != argc:
-            return None
+        alias, _ = READ_FUNCTIONS[value]
         item["function"] = f"F{value}_{alias}"
+        item["padding_count"] = padding
     return item
 
 
@@ -517,6 +525,22 @@ def matches(net, ops):
         return False
 
 
+def instruction_page(net, offset, limit, *, include_flow=False, editable=False):
+    """Use the same evidence levels for an isolated PB and an opened GR7 file."""
+    from .manual import page
+
+    ops = decode(net)
+    rebuilt = matches(net, ops)
+    writable = editable and net.image[:2] == b"\x02\x00" and rebuilt
+    for op in ops:
+        fields = op.pop("fields", [])
+        op["editable_operands"] = [f["index"] for f in fields] if writable else []
+    result = page(ops, offset, limit) | dict(reassembled=rebuilt)
+    if include_flow:
+        result["flow"] = flow(ops) if rebuilt else None
+    return result
+
+
 def copy_network(native, name, source_number, number):
     source = native.select(name, source_number)
     target = native.select(name, number)
@@ -594,6 +618,15 @@ def set_operand(native, name, number, offset, index, operand):
     check(block and len(block) == part["size"] and value != origin[0], "超出原位宽或操作数没有变化")
     grid, words = bytearray(net.image[12:]), bytearray(net.words)
     struct.pack_into(">Q", grid, pos * 20, value)
+    if item["mnemonic"] == "F11":
+        first = pos - part["cell"]
+        start, end = (CELL.unpack_from(grid, 20 * (first + k)) for k in (2, 3))
+        check(
+            (start[3], start[5]) == (end[3], end[5]) and start[0] <= end[0],
+            "F11 目标应为同类且起点不大于终点",
+        )
+    if item["mnemonic"] == "F33" and index == 2:
+        check(dev not in (40, 42) or value, "F33 常量除数不能为零")
     struct.pack_into(f">{len(block)}H", words, 2 * (offset + part["start"]), *block)
     raw, new = native.edit_network(name, number, bytes(words), bytes(grid))
     item["operands"][index - 1] = f"T{value}" if timer else field(value, dev, flags)

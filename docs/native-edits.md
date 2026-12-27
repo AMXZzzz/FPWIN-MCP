@@ -1,6 +1,6 @@
 # 让 AI 在 Pro7 副本中复制和修改程序
 
-适用于 FPWIN-MCP v0.18.0。没有输入文件可以[新建工程](new-projects.md)。本文的示例只用公开的 [Mixed.pro](../demo/Mixed.pro)。执行文件操作无需 Pro7，不会连接 PLC。要核对编译结果，请用已安装的 Pro7 [离线全编译](pro7-automation.md)。
+适用于 FPWIN-MCP v0.20.0。没有输入文件可以[新建工程](new-projects.md)。本文的示例只用公开的 [Mixed.pro](../demo/Mixed.pro)。执行文件操作无需 Pro7，不会连接 PLC。要核对编译结果，请用已安装的 Pro7 [离线全编译](pro7-automation.md)。
 
 ## 复现一个跨工程复制
 

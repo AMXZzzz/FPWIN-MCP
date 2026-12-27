@@ -104,11 +104,43 @@ def stage(folder, runtime, wheel, wheels):
         (folder / file).parent.mkdir(exist_ok=True)
         shutil.copy2(HERE / file, folder / file)
     (folder / "examples").mkdir()
-    for example in ("native_copy.py", "new_project.py", "verify_v018.py"):
+    for example in (
+        "native_copy.py",
+        "native_program.py",
+        "new_project.py",
+        "verify_v018.py",
+        "verify_v019.py",
+        "verify_v020.py",
+        "verify_gr7_blocks.py",
+        "gr7_parallel.py",
+        "pro7.py",
+        "process.json",
+        "ethernet.json",
+        "sequence.json",
+        "serial.json",
+    ):
         shutil.copy2(HERE / "examples" / example, folder / "examples")
-    for guide in ("new-projects.md", "sfc-creation.md"):
-        shutil.copy2(HERE / "docs" / guide, folder / guide)
-    shutil.copy2(HERE / "docs/portable.md", folder / "README.md")
+    (folder / "docs").mkdir()
+    for guide in (
+        "new-projects.md",
+        "sfc-creation.md",
+        "offline-validation.md",
+        "gr7-native.md",
+        "gr7-020.md",
+        "gr7-portable.md",
+        "pro7-automation.md",
+        "pro7-775.md",
+        "plc-configuration.md",
+        "native-edits.md",
+        "native-projects.md",
+        "offline-manual.md",
+        "pmx.md",
+        "mewtocol.md",
+    ):
+        shutil.copy2(HERE / "docs" / guide, folder / "docs")
+    # The guide lives in docs/ in the source tree, one level higher in the ZIP.
+    guide = (HERE / "docs/portable.md").read_text(encoding="utf-8")
+    (folder / "README.md").write_text(guide.replace("](./", "](docs/"), encoding="utf-8")
     (folder / "demo-check.cmd").write_text(
         '@echo off\nsetlocal\nset "HOME_DIR=%~dp0"\n'
         '"%HOME_DIR%runtime\\python.exe" -I -B -X utf8 -m fpwin_mcp --root "%HOME_DIR%demo" --read-only --doctor\n'
@@ -133,7 +165,7 @@ def verify(folder):
         if sha(folder / path) != expected:
             raise RuntimeError(f"Hash mismatch in {path}")
     engine = folder / "runtime/python.exe"
-    for mode, expected in [(["--read-only"], 63), (["--output", str(folder / "copies")], 101)]:
+    for mode, expected in [(["--read-only"], 65), (["--output", str(folder / "copies")], 108)]:
         command = [
             str(engine),
             "-I",
@@ -153,7 +185,7 @@ def verify(folder):
         if result["version"] != __version__ or len(result["tools"]) != expected:
             raise RuntimeError("Unexpected tool list or version")
         print(result["server"], result["version"], expected)
-    for example in ("native_copy", "new_project", "verify_v018"):
+    for example in ("native_copy", "new_project", "verify_v018", "verify_v019", "verify_v020"):
         demo = json.loads(
             subprocess.check_output(
                 [

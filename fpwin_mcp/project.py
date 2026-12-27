@@ -11,6 +11,8 @@ from dataclasses import dataclass
 VERSION = "7.7.4.0"
 PRO775 = "7.7.5.0"
 VERSIONS = (VERSION, "7.7.4.1", PRO775)
+# Only the inspection path can opt in. Never promote an old file to an editable version.
+INSPECT_75 = re.compile(r"7\.5\.[0-9]{1,2}\.[0-9]{1,2}")
 MAX_DATA = 16 * 1024 * 1024
 CONTENT_PAGE = 32000
 KINDS = {15: "PRG", 16: "FB", 17: "FUN", 12: "DUT", 13: "GVL"}
@@ -472,7 +474,7 @@ class Project(ProgramIndex):
 
     def cached_steps(self):
         """Observed single ROM_Download segment, never proof of a build."""
-        if not self.plc.startswith("FP-XH ") and not self.config.fp0r:
+        if not self.plc.startswith("FP-XH ") and not self.config.known_layout:
             return None
         blocks = [
             self.content(k)

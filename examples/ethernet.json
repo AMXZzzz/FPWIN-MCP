@@ -1,0 +1,40 @@
+{
+  "model": "FP0H_ET",
+  "version": "7.7.5.0",
+  "definitions": [
+    {"kind":"PRG", "name":"CycleTest", "variables":[{"name":"SampleBit","type":"BOOL"}], "code":"SampleBit := NOT SampleBit;"},
+    {"kind":"PRG", "name":"TimerTick", "variables":[{"name":"SampleBit","type":"BOOL"}], "code":"SampleBit := NOT SampleBit;"},
+    {"kind":"PRG", "name":"EventZero", "variables":[{"name":"SampleBit","type":"BOOL"}], "code":"SampleBit := NOT SampleBit;"},
+    {"kind":"PRG", "name":"EventSeven", "variables":[{"name":"SampleBit","type":"BOOL"}], "code":"SampleBit := NOT SampleBit;"}
+  ],
+  "bindings": [
+    {"task":"Programs", "program":"CycleTest"},
+    {"task":"Timer Interrupt", "program":"TimerTick"},
+    {"task":"Interrupt 0", "program":"EventZero"},
+    {"task":"Interrupt 7", "program":"EventSeven"}
+  ],
+  "settings": {"system:240":"#1", "system:247":"#1", "system:213":"#1"},
+  "global_variables": [
+    {"name":"Rx1", "type":"ARRAY [0..199] OF WORD", "address":"%MW5.100"},
+    {"name":"Rx9", "type":"ARRAY [0..29] OF WORD", "address":"%MW5.300"}
+  ],
+  "ethernet": {
+    "network": {
+      "user_connection_count":"9",
+      "auto_address":"#0", "address":"192.0.2.72", "netmask":"255.255.255.0", "gateway":"192.0.2.1",
+      "auto_dns":"#0", "primary_dns":"192.0.2.2", "secondary_dns":"192.0.2.3",
+      "sntp_server":"192.0.2.4", "sync_weekly":"#1", "weekly_day":"#4", "weekly_time":"14:35",
+      "time_zone":"+08:00", "time_setting":"8.5", "sync_retries":"2", "sync_retry_interval":"300"
+    },
+    "system1": {"source_port":"32123", "destination":"192.0.2.6", "destination_port":"2310", "idle_timeout":"120"},
+    "user1": {
+      "enabled":"#1", "mode":"#2", "open_method":"#2", "auto_open":"#1",
+      "source_port":"0", "destination":"192.0.2.5", "destination_port":"12005",
+      "buffer_start":"100", "buffer_capacity":"200", "idle_timeout":"30"
+    },
+    "user9": {
+      "enabled":"#1", "mode":"#2", "source_port":"12009", "transport":"#1",
+      "buffer_start":"300", "buffer_capacity":"30", "idle_timeout":"120"
+    }
+  }
+}

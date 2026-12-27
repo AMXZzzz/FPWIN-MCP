@@ -6,7 +6,7 @@ import collections
 import json
 import re
 
-from . import fp0r
+from . import fp0h, fp0r
 from .asc import clean
 from .project import LADDERS, address, check, digest, network_type, networks, sections
 
@@ -159,6 +159,8 @@ def footprints(project):
 
 def address_issues(project):
     used = collections.defaultdict(list)
+    plc = getattr(project, "plc", "")
+    limit = fp0h.DT_LAST if plc in fp0h.MODELS else fp0r.DT_LIMITS.get(plc)
     for row, space, start, end in footprints(project):
         if space == "invalid":
             yield row | {"level": "error", "code": "invalid_address"}
@@ -168,12 +170,12 @@ def address_issues(project):
             space = "DT"
         if row["address"].startswith("%MD") and start % 2:
             yield row | {"level": "warning", "code": "odd_double_word"}
-        if space == "DT" and getattr(project, "plc", "") == fp0r.MODEL and end - 1 > fp0r.DT_LAST:
+        if space == "DT" and limit is not None and end - 1 > limit:
             yield row | {
                 "level": "error",
                 "code": "dt_out_of_range",
                 "end": end - 1,
-                "maximum": fp0r.DT_LAST,
+                "maximum": limit,
             }
         for lo, hi, other in used[space]:
             if lo < end and start < hi:
@@ -191,7 +193,7 @@ def check_changed_addresses(project, changed, overlap_message):
             )
         elif issue["code"] == "dt_out_of_range" and issue["variable_id"] in changed:
             raise ValueError(
-                f"{issue['name']} 占用至 DT{issue['end']}，超出 FP0R 16k 范围 DT0..DT{fp0r.DT_LAST}"
+                f"{issue['name']} 占用至 DT{issue['end']}，超出 {project.plc} 范围 DT0..DT{issue['maximum']}"
             )
 
 
@@ -202,6 +204,7 @@ def validate(project, sources, library_status):
             dict(code="configuration_layout", level="warning", detail=detail)
             for detail in project.config.problems
         )
+        issues.extend(project.config.interrupt_warnings())
     for path, h in library_status.items():
         if not h:
             issues.append(dict(level="error", code="library_unavailable", library=path))

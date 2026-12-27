@@ -1,6 +1,58 @@
 # GR7 原生 .fpx 读写与复核
 
-适用于 FPWIN-MCP 0.18.0。保留关闭的源工程，所有编辑在内存暂存，经预览后另存到新的目录。服务不连接 PLC。
+先看 [v0.20.0 从零创建完整工程、PB 增删改和复杂支路编辑](gr7-020.md)。
+
+## 独立 PB 和整段编写
+
+v0.20.0 无需安装松下软件即可将 [process.json](../examples/process.json) 的整个数组作为 `inspect_gr7_program_body` 的 `networks` 参数。传 `include_bytes=true` 可得到 `body.code_hex` 和 `body.drawing_hex`。它们是单个 PB 的程序与网格记录，网格指针以本段起点为 0，未包含机型、注释和文件外层。把 `body` 传回同一工具即可独立复读。`reassembled=true` 表示从网络定义或图元和助记符重新生成的两段字节完全相同。返回的原始字节包含程序内容，仅在需要时请求。
+
+`view` 默认为 `networks`。查看单网时沿用同一份 `body` 或 `networks`，设置 `number` 并选择下列视图。`offset` 按当前视图的记录从 0 计数，`steps` 始终为整个 PB 的步数，`network.steps` 为所选网络的步数。
+
+| 传给 `inspect_gr7_program_body` 的附加参数 | 使用 `process.json` 的预期结果 |
+| --- | --- |
+| `view="instructions", number=1, include_flow=true` | 18 条记录，4 个输出。F0 和 F22 分别位于偏移 28 和 33，共用偏移 27 的条件 |
+| `view="steps", number=2, offset=1, limit=1` | PB 第 45 步关联第 2 网的 R30 常闭触点 |
+| `view="cells", number=2` | 显示 R31、R30、R32 所在行列和接线标志，省略空白和导线 |
+
+指令视图中 `instructions_reassembled` 只核对当前网络的程序字。`include_flow` 附带完整网络的条件关系，输出中的 `condition` 指向条件节点在网络内的程序字偏移。遇到未识别指令时保留原始字，`flow` 为 `null`。即使当前会话可写，这三种视图也不授予修改原工程的权限。
+
+已装适用后端时，打开 [Process.fpx](../demo/Process.fpx)，仅传 `name="PB1"` 调用同一工具。比较两次返回的 `code_sha256` 和 `drawing_sha256`。在 GR7 2.21.0.0 重存的副本上，两项也一致。该测试的第 1 网含比较、并联触点、TMX、F0、F22 和 SET，共 44 步。第 2 网为 R31 与常闭 R30 串联，输出 R32，共 3 步。第 3 网为空，起始步为 47。
+
+第二份合成副本保留前两网，在空行前插入 14 个含 DF 或 DF/ 的数据运算网络。GR7 2.21.0.0 显示 PB1 共 208 步，重存后 17 个网络的程序字、网格和注释均未变，文件仅保存时间不同。源码中的 `tests/test_gr7_layout.py` 按该副本的两段摘要核对重建结果。这组输入仅用于格式测试，未验证寄存器初值和运行逻辑。
+
+### 复原复杂图形
+
+1. 在 `networks`、`layouts`、`body`、已打开工程的 `name` 中只传一项。先用默认视图检查 `simple_networks` 和 `layout_networks`。前者可用常规网络定义表达。后者需要保留元件位置、接线和指令执行顺序。
+2. 遇到 `definition=null` 时改用 `view="layouts"`，省略 `number`。按 `next_offset` 取完全部页，按网号依次收集每一项的 `layout`。如果有一项为空，记录网号并停止重建，不要补空行。
+3. 用该数组作为 `layouts` 再调用一次。比较 PB 的步数、网络数、`code_sha256` 和 `drawing_sha256`。单个数据段最多 2 MiB。活动网络按图元和有序助记符生成程序字、首步和跨度。零步特殊图保留原标记及已有的图形引用，禁止给它添加执行指令。
+
+`reassembled` 核对字节，不能证明所有指令的运行语义或当前 CPU 可执行。整组 `layouts` 可用于独立 PB。普通网络能逐字重建时，单网可通过 `{"layout":...}` 写入工程。编辑工程时仍按下列范围操作。
+
+在安装了适用文件后端的电脑上，可从项目根目录运行 [verify_gr7_blocks.py](../examples/verify_gr7_blocks.py)。脚本以只读模式访问文件，只打印数量、摘要核对结果与未支持的网络号。
+
+```powershell
+.\.venv\Scripts\python.exe -I -X utf8 .\examples\verify_gr7_blocks.py .\demo\Process.fpx
+```
+
+本地一份获授权的非空样本包含 19 个 PB、480 个网络和 6,524 步。全部 PB 用图元和 2,878 条指令记录重建后，两段摘要均相同。340 个有程序步的网络中 226 个可用常规网络定义表达，114 个需要完整布局。其余 140 个为 21 个普通空行和 119 个零步特殊图。该文件未随包分发。样本结果不能推算为 GR7 全指令覆盖率。
+
+### 只复原结构的 F 指令
+
+对名称表中的 97 个额外 F 编号，独立 PB 可从图元、助记符及 `padding_count` 还原指令与填充字。见到 `structural_only=true` 时，原样保留该标记及填充数量。`structural_networks` 统计依赖这种布局的网络数，已用每个编号的有填充与无填充合成记录核对。编号、操作数数量、字节或图元不符时不能复原。
+
+PB 的 `reassembled=true` 可以与单网的 `instructions_reassembled=false` 同时出现。前者确认字节匹配，后者表示缺少指令语义证据。该网不提供执行条件图，不能用这种布局改写 `.fpx`。这组测试未经过 IDE 或 PLC。
+
+### 在副本中插入或替换
+
+先用 `get_gr7_program` 确认 PB 名称和旧网络数。`splice_gr7_networks` 的 `name` 选 PB，`number` 从 1 开始，`remove_count` 选从此处移除的网络数。`networks` 接受串联、并联和 `{}` 空行的混合列表。移除 0 网表示插入，移除整个 PB 的旧网络可重写程序，传空列表可只删除。单次最多新增 256 网，至少保留一网。摘要 `expected_sha256` 使用最新工程值。预览差异、另存后调用 `verify_saved_project`。
+
+仅编辑已启用的 PB。混合 PB 默认采用 `fixed_positions=true`，原位替换需保留行数、步数和注释长度。可通过 `allow_relocation=true` 明确允许已验证的相邻图形记录原样移动，仍禁止覆盖停用绘图、仅能复原结构的指令或跨网络控制。
+
+支持在条件段中使用 `{"edge":"DF"}` 或 `{"edge":"DF/"}`。输出可用 F0 把 K 常数送入 WR，或用 [F11_COPY](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000018458.html) 将 K 常数复制到同类 DT 或 WR 的连续范围。F30、F31、F33 支持 DT 与 DT 或 K 运算并写入 DT，F39 支持 DT、K、DT。F311、F312、F313、F326、F328、F332 支持本版核对过的 DT 组合。具体 CPU 的指令集仍须核对。
+
+## 编辑现有文件
+
+适用于 FPWIN-MCP 0.20.0。保留关闭的源工程，所有编辑在内存暂存，经预览后另存到新的目录。服务不连接 PLC。
 
 ## 先确定这台工作站能做什么
 
@@ -15,7 +67,7 @@
 
 运行 `get_gr7_native_status` 或检查 `--doctor` 输出的 `gr7_native`。在 `backend=panasonic` 模式下，`available=true` 表示已发现匹配的文件及 x86 C# 编译器。第一次读取正文时才会将随包提供的 `ProjectFileCodec.cs` 编译到临时目录，通过标准输入输出传递字节。桥接器不接受自定义 DLL 路径、密码或工程文件路径。缺少组件时可继续读文件头，也能查阅已有的 Pro7 转换稿。
 
-按照[安装说明](../README.md)安装后，可直接在项目目录用随包的 `Parallel.fpx` 执行以下只读检查。该样本已有两个网络，后文需要空白工程的写入示例须另备空白测试文件。
+按照[安装说明](../README.md)安装后，可直接在项目目录用随包的 `Parallel.fpx` 执行以下只读检查。该样本已有两个带程序步的网络和一个空行。v0.20.0 支持[直接用该样本验证整段写回](offline-validation.md#可选的-gr7-文件写回)，后文需要空白工程的写入示例须另备空白测试文件。
 
 ```powershell
 $python = ".\.venv\Scripts\python.exe"

@@ -4,6 +4,7 @@ import copy
 import re
 import struct
 
+from . import fp0h
 from .additions import MARKER, _Builder, _name, _text
 from .analysis import hash_json
 from .asc import clean
@@ -274,6 +275,8 @@ class _Edit:
         if not matches and item["op"] == "create_task":
             matches = [self._create_slot(item["task"])]
         check(len(matches) == 1, "请使用工程现有的预置任务。自定义循环任务会触发 C4001")
+        if self.p.config.fp0h:
+            check(matches[0]["name"] in fp0h.TASKS, "此 FP0H 任务槽不可用")
         if self.p.plc.startswith("FP-XH 32k"):
             check(
                 matches[0]["name"] in XH_TASKS,

@@ -1,4 +1,4 @@
-"""Convert the verified FP-XH 32k ET/T and FP0R 16k layouts on a private catalog.
+"""Convert verified FP-XH, FP0R and FP0H layouts on a private catalog.
 
 Check each 726/730-byte layout before changing the type words,
 system fields, EtherNet/IP object and project header form a single change.
@@ -9,7 +9,7 @@ import struct
 import zlib
 from collections import Counter
 
-from . import fp0r
+from . import fp0h, fp0r
 from .additions import _text
 from .analysis import footprints, hash_json
 from .catalog import Catalog
@@ -18,7 +18,7 @@ from .project import Project, check, records, uint
 
 ET = "FP-XH 32k C40ET,C60ET"
 T = "FP-XH 32k C30T/P,C40T,C60T/P"
-MODELS = (ET, T, fp0r.MODEL)
+MODELS = (ET, T, *fp0r.MODELS, *fp0h.MODELS)
 EMPTY_NETWORK = struct.pack("<II", 0xFFFFFFFF, 336426) + bytes(336426)
 
 
@@ -207,17 +207,32 @@ def _convert(p, target):
 def _hardware_objects(p):
     """Find only the controller-specific blocks, never retire a child subtree."""
     by_kind = {}
-    for key, (_, parent, kind) in p.objects.items():
-        if (parent == 36 and kind not in (100, 73)) or kind == 31:
+    for key, (name, parent, kind) in p.objects.items():
+        if (parent == 36 and kind not in (100, 73)) or kind in (27, 31):
+            empty = p.plc == fp0h.ET and kind in fp0h.OPTIONAL
             check(
-                kind in (25, 31)
+                (
+                    (empty and (name, parent) == fp0h.OPTIONAL[kind][:2] and key not in p.contents)
+                    or (kind in (25, 31) and key in p.contents)
+                )
                 and kind not in by_kind
-                and key in p.contents
                 and not any(owner == key for _, owner, _ in p.objects.values()),
                 "目标机型不能接收未知、重复或带子对象的硬件配置",
             )
             by_kind[kind] = key
     return by_kind
+
+
+def _hardware_data(p):
+    return {kind: p.content(k) if k in p.contents else None for kind, k in _hardware_objects(p).items()}
+
+
+def _type_layout(raw, size):
+    """Match the short Pro7 record without changing the source file's metadata layout."""
+    if size == 730:
+        return raw
+    check(size == 726 and uint(raw, 378) == 1, "机型记录版本未知")
+    return raw[:22] + struct.pack("<I", 0xFFFFFFFE) + raw[26:378] + raw[382:]
 
 
 def _cross_family(p, target, report):
@@ -226,46 +241,51 @@ def _cross_family(p, target, report):
 
     c = p.config
     check(
-        (c.profile or c.fp0r)
+        c.known_layout
         and not c.problems
         and c.type_record
         and c.memory_key == 37
         and c.connection_key == 54
         and 37 in p.contents
-        and len(p.content(37)) == 730
+        and len(p.content(37)) in (726, 730)
+        and c.model_code == 0xC14
         and p.objects.get(37, ())[1:] == (36, 100)
         and p.objects.get(42, ())[1:] == (p.root, 76)
         and 42 in p.contents,
-        "跨系列换型仅适用已核对的 730 字节机型与内存结构",
+        "跨系列换型仅适用已核对的 726/730 字节机型与内存结构（0xC14）",
     )
-    if target == fp0r.MODEL:
+    if target in fp0r.MODELS or target in fp0h.MODELS:
+        limit = fp0r.DT_LIMITS.get(target, fp0h.DT_LAST)
         for row, space, _, end in footprints(p):
-            if space in ("DT", "unknown") and end - 1 > fp0r.DT_LAST:
-                raise ValueError(
-                    f"{row['name']} 占用至 DT{end - 1}，超出 FP0R 16k 范围 DT0..DT{fp0r.DT_LAST}"
-                )
-    else:
-        unsupported = sorted(p.tasks.keys() - XH_TASKS)
-        check(not unsupported, "请先调整目标 FP-XH 不开放的任务槽 " + ", ".join(unsupported))
+            if space in ("DT", "unknown") and end - 1 > limit:
+                raise ValueError(f"{row['name']} 占用至 DT{end - 1}，超出 {target} 范围 DT0..DT{limit}")
+    if target not in fp0r.MODELS:
+        tasks = fp0h.TASKS if target in fp0h.MODELS else XH_TASKS
+        unsupported = sorted(p.tasks.keys() - tasks)
+        check(not unsupported, f"请先调整目标 {target} 不开放的任务槽 " + ", ".join(unsupported))
     src, dst = blank(p.version, p.plc), blank(p.version, target)
     check(c.rows.keys() == src.config.rows.keys(), "源机型系统字段集不同")
     old_hw = _hardware_objects(p)
-    defaults = _hardware_objects(src)
-    check(old_hw.keys() == defaults.keys(), "硬件配置组与机型不一致")
-    for kind, k in old_hw.items():
+    check(
+        _hardware_data(p) == _hardware_data(src),
+        "跨系列换型不移除自定义 PMX 或 EtherNet/IP，请先在 Pro7 人工核对",
+    )
+    if p.plc == fp0h.ET:
         check(
-            p.content(k) == src.content(defaults[kind]),
-            "跨系列换型不移除自定义 PMX 或 EtherNet/IP，请先在 Pro7 人工核对",
+            all(c.rows[code].raw == src.config.rows[code].raw for code in fp0h.SERVER),
+            "请先在 Pro7 人工核对自定义 FTP 和 SD 卡配置",
         )
     check(len(p.content(42)) == len(src.content(42)), "源机型的内存分配记录布局未知")
     binary_type = bytearray(p.content(37))
+    src_type = _type_layout(src.content(37), len(binary_type))
+    dst_type = _type_layout(dst.content(37), len(binary_type))
     check(
-        binary_type[:82] == src.content(37)[:82] and binary_type[366:386] == src.content(37)[366:386],
+        binary_type[:82] == src_type[:82] and binary_type[366:386] == src_type[366:386],
         "源机型控制字或元数据布局未知",
     )
     # Keep project identity and metadata. Recreate the CPU words, memory partitions,
     # and free space for the target. Do not carry over a previous CPU's executable.
-    binary_type[:366] = dst.content(37)[:366]
+    binary_type[:366] = dst_type[:366]
     db = Catalog(p.binary)
     _model_header(db, p.plc, target)
     _content(db, 37, bytes(binary_type), p.contents[37])
@@ -283,15 +303,16 @@ def _cross_family(p, target, report):
     objects = {uint(r.data): r for t, r in records(p.binary) if t == 2}
     for k in old_hw.values():
         db.retire(2, objects[k])
-        db.write(6, struct.pack("<III", k, 0, 0), p.contents[k])
+        if k in p.contents:
+            db.write(6, struct.pack("<III", k, 0, 0), p.contents[k])
         changed.add(k)
     for k in _hardware_objects(dst).values():
         new_key = db.high(2) + 1
         name, parent, kind = dst.objects[k]
-        db.write(
-            2, struct.pack("<III", new_key, parent, kind) + bytes(10) + b"\x02" + _text(name), reuse=True
-        )
-        _content(db, new_key, dst.content(k))
+        attr = fp0h.OPTIONAL[kind][2] if kind in fp0h.OPTIONAL else 2
+        db.write(2, struct.pack("<III10xB", new_key, parent, kind, attr) + _text(name), reuse=True)
+        if k in dst.contents:
+            _content(db, new_key, dst.content(k))
     desired = dst.config.rows
     kept = {code for code, row in c.rows.items() if code in desired and row.raw == desired[code].raw}
     for code, row in c.rows.items():
@@ -310,13 +331,12 @@ def _cross_family(p, target, report):
     check(
         q.plc == target
         and q.version == p.version
-        and (d.profile or d.fp0r)
+        and d.known_layout
         and not d.problems
         and q.content(37) == binary_type
         and q.content(42) == dst.content(42)
         and {i: r.raw for i, r in d.rows.items()} == {i: r.raw for i, r in desired.items()}
-        and {i: q.content(k) for i, k in _hardware_objects(q).items()}
-        == {i: dst.content(k) for i, k in _hardware_objects(dst).items()},
+        and _hardware_data(q) == _hardware_data(dst),
         "目标机型、系统配置或内存复核失败",
     )
     check(
@@ -349,6 +369,7 @@ def _cross_family(p, target, report):
         affected_fields=fields,
         non_default_fields=sorted(i for i, v in c.rows.items() if v.raw != src.config.rows[i].raw),
         preserved_fields=len(kept),
+        interrupt_warnings=d.interrupt_warnings(),
         compiled_cache_cleared=sorted(changed - {37, 42} - set(old_hw.values())),
         note="跨系列另存使用目标机型默认硬件和保持区，保留电脑连接、程序与任务。请复核地址、指令及物理 I/O 并全编译。",
     )
@@ -378,7 +399,7 @@ def plan(project, libraries, target_model=""):
     candidate = None
     try:
         check(target in targets, "该机型组合尚无免模板转换规则")
-        if fp0r.MODEL in (project.plc, target):
+        if project.plc not in (ET, T) or target not in (ET, T):
             candidate = _cross_family(project, target, report)
         else:
             candidate = _convert(project, target)

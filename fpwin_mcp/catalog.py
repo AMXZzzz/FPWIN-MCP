@@ -268,7 +268,7 @@ class Catalog:
 
     def _retire(self, table, old):
         check(
-            (table == 2 and uint(old.data, 8) in (6, 7, 11, 12, 14, 15, 16, 17, 25, 26, 31))
+            (table == 2 and uint(old.data, 8) in (6, 7, 11, 12, 14, 15, 16, 17, 25, 26, 27, 31, 32))
             or (table == 4 and uint(old.data, 8) in (50, 51, 52, 53, 61))
             or table == 6,
             LAYOUT,

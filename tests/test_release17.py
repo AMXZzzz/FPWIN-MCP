@@ -111,9 +111,10 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(info["blockers"], ["read_only", "ide_busy"])
         self.assertFalse(info["enabled"])
         self.assertEqual(
-            [x["state"] for x in info["components"]], ["match", "unreadable", "missing", "different"]
+            [x["state"] for x in info["components"]],
+            ["match", "unreadable", "missing", "different", "missing"],
         )
-        self.assertEqual(len(info["component_warnings"]), 3)
+        self.assertEqual(len(info["component_warnings"]), 4)
         (self.root / "app.pro").write_bytes(blank().binary)
         self.ws.load("app.pro")
         result = pro7.build_matrix(self.ws, info)

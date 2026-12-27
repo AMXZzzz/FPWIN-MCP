@@ -16,6 +16,7 @@ from uuid import uuid4
 from .analysis import declaration
 from .asc import AscProject
 from .compile_report import BODY, summarize
+from .components import MODULES, diagnose
 from .configuration import changed_keys, only_type_time_changed
 from .gr7_ladder import program, scan
 from .manual_index import installations
@@ -65,7 +66,7 @@ def _file_version(path):
 def _component_inventory(exe, version):
     """Report version evidence separately from IDE availability and actual build results."""
     rows = []
-    for name in ("sc_app.dll", "sc_base.dll", "mew_lib.dll", "fp2asc.dll"):
+    for name in MODULES:
         file = Path(exe).with_name(name)
         state, actual = "missing", None
         if file.is_file():
@@ -431,7 +432,7 @@ def launch(job, exe, folder, base, script):
                     stderr=subprocess.DEVNULL,
                     shell=False,
                 )
-                job.update(pid=proc.pid, batch_locked=True)
+                job.update(pid=proc.pid, batch_locked=True, ide_exe=str(exe))
                 code = proc.wait()
             finally:
                 job["batch_locked"] = False
@@ -584,9 +585,26 @@ def _new_dialog(previous, current):
     return phase != old_phase or count > old_count or bool(set(ids).difference(old_ids))
 
 
-def progress(info, sample=None):
-    """Read the log at most once per reply, even when waiting for a dialog."""
-    out = sample if sample is not None else _sample_progress(info)[0]
+def progress(info, sample=None, dialog=None):
+    """Read the log or verify the script and input once per reply, outside the poll loop."""
+    if sample is None:
+        sample, dialog = _sample_progress(info)
+    out = sample
+    if dialog and out["phase"] == "dialog_before_log":
+        ids = dialog[2]
+        if info.get("ide_exe") and info.get("batch_locked") and ids:
+            from .pro7_dialog import classify
+
+            try:
+                script = commands(info["operation"], str(Path(info["batch_path"]).parent))
+                out["dialog"] = classify(info, ids, script)
+            except Exception:
+                # A window can disappear between enumeration and reading its controls.
+                out["dialog"] = dict(kind="unverified", matched=False)
+            if out["dialog"]["matched"]:
+                out["hint"] = "已匹配本任务的启动确认框、锁定脚本和输入摘要。请核对计划后确认。"
+            else:
+                out["hint"] = "无法确认此弹窗属于本任务的启动提示，请单独检查。"
     if "log_idle_seconds" in out:
         try:
             out["last_command"] = _log_stage(_log_path(info))
@@ -605,7 +623,7 @@ def build_matrix(ws, ide):
     check(isinstance(p, Project) and not ws.dirty, "请先打开已保存且无草稿的原生 Pro7 工程")
     ws._unchanged()
     issues = validate(p, p.sources, ws.libs)
-    if p.config.profile and {556, 557, 558} <= p.config.rows.keys():
+    if p.config.known_layout and {556, 557, 558} <= p.config.rows.keys():
         network = p.config.ethernet()
         issues.extend(
             dict(level="error", code="ethernet_network", detail=message)
@@ -682,7 +700,8 @@ class Jobs:
         self.jobs = {}
         self._dialogs = {}
 
-    def status(self, job_id="", wait_seconds=0, diagnostic_offset=0):
+    def status(self, job_id="", wait_seconds=0, diagnostic_offset=0, probe_components=False):
+        check(not (job_id and probe_components), "诊断组件时请省略 job_id")
         if not job_id:
             blockers = ["read_only"] if self.ws.read_only else []
             try:
@@ -691,7 +710,7 @@ class Jobs:
                 if not available:
                     blockers.append("ide_busy")
                 components = _component_inventory(exe, version)
-                return dict(
+                info = dict(
                     installed=True,
                     exe=str(exe),
                     version=version,
@@ -703,6 +722,9 @@ class Jobs:
                     component_warnings=[row for row in components if row["state"] != "match"],
                     notice=NOTICE,
                 )
+                if probe_components:
+                    info["load_probe"] = diagnose(exe, version, components)
+                return info
             except (OSError, ImportError, ValueError, subprocess.SubprocessError) as exc:
                 return dict(enabled=False, reason=str(exc), blockers=[*blockers, "ide_unavailable"])
         check(job_id in self.jobs, "本连接中未找到该 Pro7 任务")
@@ -721,7 +743,7 @@ class Jobs:
             remaining = deadline - time.monotonic()
             if new_dialog or remaining <= 0:
                 sample["new_dialog"] = new_dialog
-                current = progress(snapshot, sample)
+                current = progress(snapshot, sample, dialog)
                 if future.done():
                     break
                 return snapshot | dict(

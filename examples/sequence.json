@@ -1,0 +1,62 @@
+{
+  "model": "FP0R_T32",
+  "version": "7.7.4.0",
+  "global_variables": [{"name": "G_Count", "type": "INT"}],
+  "definitions": [
+    {
+      "kind": "DUT", "name": "SampleState",
+      "variables": [{"name": "CountValue", "type": "INT"}]
+    },
+    {
+      "kind": "FUN", "name": "NextSample", "return_type": "INT",
+      "variables": [{"name": "Prev", "scope": "VAR_INPUT", "type": "INT"}],
+      "code": "IF Prev >= 99 THEN\n    NextSample := 0;\nELSE\n    NextSample := Prev + 1;\nEND_IF;"
+    },
+    {
+      "kind": "FB", "name": "SampleCounter",
+      "variables": [
+        {"name": "LocalState", "type": "SampleState"},
+        {"name": "SampleOut", "scope": "VAR_OUTPUT", "type": "INT"}
+      ],
+      "code": "LocalState.CountValue := NextSample(LocalState.CountValue);\nSampleOut := LocalState.CountValue;"
+    },
+    {
+      "kind": "PRG", "name": "TraceCycle",
+      "externals": ["G_Count"],
+      "variables": [{"name": "CounterInst", "type": "SampleCounter"}],
+      "code": "CounterInst();\nG_Count := CounterInst.SampleOut;"
+    }
+  ],
+  "charts": [
+    {
+      "name": "InspectCycle",
+      "variables": [
+        {"name": "Ready", "type": "BOOL"},
+        {"name": "LeftBranch", "type": "BOOL"},
+        {"name": "RightBranch", "type": "BOOL"},
+        {"name": "Done", "type": "BOOL"},
+        {"name": "TraceDone", "type": "BOOL"},
+        {"name": "Retry", "type": "BOOL"},
+        {"name": "Accepted", "type": "BOOL"}
+      ],
+      "actions": {"RecordSample": "TraceDone := TRUE;"},
+      "transitions": {"IsReady": "IsReady := Done AND TraceDone;"},
+      "steps": [
+        {"name": "Idle", "condition": "Ready"},
+        {"name": "InspectPart", "label": "Again", "choices": [
+          {"when": "LeftBranch", "steps": [
+            {"parallel": [
+              {"name": "TestLeft"},
+              {"name": "TraceLeft", "actions": ["RecordSample"]}
+            ], "condition": "IsReady"}
+          ]},
+          {"when": "RightBranch", "name": "TestRight", "condition": "Done"}
+        ]},
+        {"name": "ReviewPart", "choices": [
+          {"when": "Retry", "jump": "Again"},
+          {"when": "Accepted", "continue": true}
+        ]}
+      ]
+    }
+  ]
+}

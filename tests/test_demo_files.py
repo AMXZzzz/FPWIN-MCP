@@ -72,6 +72,21 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(p.binary, (DEMO / "Mixed.pro").read_bytes())
 
     @unittest.skipUnless(fpx_codec.status()["available"], "GR7 local component unavailable")
+    def test_process_demo_matches_json(self):
+        import json
+
+        from fpwin_mcp.fpx_program import inspect_body
+
+        native = Gr7File((DEMO / "Process.fpx").read_bytes()).native()
+        expected = inspect_body(
+            networks=json.loads((DEMO.parent / "examples/process.json").read_text(encoding="utf8")),
+            include_bytes=True,
+        )
+        actual = inspect_body(name="PB1", native=native, include_bytes=True)
+        self.assertEqual(actual["body"], expected["body"])
+        self.assertEqual(actual["steps"], 47)
+
+    @unittest.skipUnless(fpx_codec.status()["available"], "GR7 local component unavailable")
     def test_gr7_parallel_uses_only_internal_coils(self):
         native = Gr7File((DEMO / "Parallel.fpx").read_bytes()).native()
         self.assertEqual([p["name"] for p in native.programs], ["PB1"])

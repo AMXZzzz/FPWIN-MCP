@@ -249,7 +249,7 @@ class MonitorStdio(unittest.IsolatedAsyncioTestCase):
         async with stdio_client(config) as stream, ClientSession(*stream) as client:
             await client.initialize()
             methods = (await client.list_tools()).tools
-            self.assertEqual(len(methods), 10)
+            self.assertEqual(len(methods), 11)
             self.assertTrue(all(t.annotations.readOnlyHint for t in methods))
             for name, params in [
                 ("probe_mewtocol_target", {}),

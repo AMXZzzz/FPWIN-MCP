@@ -15,6 +15,7 @@ import zipfile
 from pathlib import PureWindowsPath
 
 from .project import (
+    INSPECT_75,
     LADDERS,
     MAX_DATA,
     VERSION,
@@ -290,8 +291,9 @@ class IecObjects(ProjectView):
 class AscProject(IecObjects):
     """Portable project view over an individual ASC file or a versioned import ZIP."""
 
-    def __init__(self, binary, suffix):
+    def __init__(self, binary, suffix, *, inspection=False):
         super().__init__(binary, suffix[1:])
+        self.inspection = inspection
         self.documents = {}
         self.members = {}
         data = members(binary) if suffix == ".zip" else [("source.asc", binary)]
@@ -322,7 +324,9 @@ class AscProject(IecObjects):
                     r"\(\*FPWIN Pro:[^\r\n]*\s+VERSION:([\d.]+)\s*\*\)", text[start : start + 512]
                 )
                 check(
-                    "\x00" not in text and header and header[1] in VERSIONS,
+                    "\x00" not in text
+                    and header
+                    and (header[1] in VERSIONS or (inspection and INSPECT_75.fullmatch(header[1]))),
                     f"{name} 缺少支持的 FPWIN Pro 文件头",
                 )
                 check(not self.documents or self.version == header[1], "ZIP 内 ASC 版本不一致")
@@ -340,6 +344,7 @@ class AscProject(IecObjects):
         check(self.entries, "未找到可识别的 ASC 对象")
 
     def render(self, changes, locations=None):
+        check(not self.inspection, "只读结构视图不能写入")
         edits = {}
         for key, source in changes.items():
             check(self.entries[key]["editable"], "该程序本体只读")

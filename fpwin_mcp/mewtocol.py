@@ -1,4 +1,4 @@
-"""Opt-in MEWTOCOL-COM. WUME-MEWCP-03 §§1.1–2, 1.3.1–2, 1.3.7–8, 1.3.18."""
+"""Opt-in MEWTOCOL-COM. WUME-MEWCP-03 §§1.1–2, 1.3.1–3, 1.3.7–8, 1.3.18."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ from pydantic import StrictInt
 from .project import check
 
 MAX_FRAME = 118
+CAPTURE_LIMITS = {"%": MAX_FRAME, "<": 2048}
+MAX_CAPTURE_FRAMES = 64
 MAX_READ = 16
 MAX_BLOCK = 1024
 MAX_WRITE = 8
@@ -47,18 +49,31 @@ def _frame(station, text):
 
 
 def _parse(station, packet):
-    if not 8 <= len(packet) <= MAX_FRAME or not packet.endswith(b"\r") or b"\r" in packet[:-1]:
+    # Live transports always require the original short frame.
+    return _parse_frame(station, packet, "%")
+
+
+def _parse_frame(station, packet, header):
+    text = _checked_text(station, packet, header, 8)
+    if re.fullmatch(r"![0-9A-F]{2}", text):
+        raise _ReplyError("station_error", "MEWTOCOL 从站返回错误 " + text[1:], text[1:])
+    return text
+
+
+def _checked_text(station, packet, header, minimum):
+    if (
+        not minimum <= len(packet) <= CAPTURE_LIMITS[header]
+        or not packet.endswith(b"\r")
+        or b"\r" in packet[:-1]
+    ):
         raise _ReplyError("invalid_frame", "MEWTOCOL 帧长度或结束符异常")
-    if not re.fullmatch(rb"%[0-9]{2}", packet[:3]):
+    if packet[:1] != header.encode("ascii") or not re.fullmatch(rb"[0-9]{2}", packet[1:3]):
         raise _ReplyError("invalid_frame", "MEWTOCOL 帧头不符")
     if packet[1:3] != f"{station:02d}".encode("ascii"):
         raise _ReplyError("wrong_station", "MEWTOCOL 返回站号不符")
     if packet[-3:-1] != f"{reduce(xor, packet[:-3]):02X}".encode("ascii"):
         raise _ReplyError("bcc_mismatch", "MEWTOCOL BCC 不匹配")
-    text = packet[3:-3].decode("ascii")
-    if re.fullmatch(r"![0-9A-F]{2}", text):
-        raise _ReplyError("station_error", "MEWTOCOL 从站返回错误 " + text[1:], text[1:])
-    return text
+    return packet[3:-3].decode("ascii")
 
 
 def _words(values):
@@ -771,6 +786,140 @@ def probe(monitor):
     return result | dict(elapsed_ms=round((time.monotonic() - started) * 1000, 2))
 
 
+_CAPTURE_CONTACT = r"(?:[XYRL][0-9]{3}[0-9A-F]|[TC][0-9]{4})"
+
+
+def _read_shape(command, frame_limit):
+    """Describe the expected response to an offline read, without dispatching it."""
+    if command == "#RT":
+        return "RT", 1, "status", "RT"
+    if (m := re.fullmatch(r"#RD[DLF]([0-9]{5})([0-9]{5})", command)) or (
+        m := re.fullmatch(r"#RCC[XYRLTC]([0-9]{4})([0-9]{4})", command)
+    ):
+        count = int(m[2]) - int(m[1]) + 1
+        # Header + station + $ + response code + BCC + CR occupy 9 bytes.
+        if count >= 1 and 9 + 4 * count <= frame_limit:
+            return command[1:3], count, "words", command[1:4]
+    if re.fullmatch(r"#RCS" + _CAPTURE_CONTACT, command):
+        return "RC", 1, "bits", "RCS"
+    if m := re.fullmatch(r"#RCP([1-8])(" + _CAPTURE_CONTACT + r"{1,8})", command):
+        if len(m[2]) == int(m[1]) * 5:
+            return "RC", int(m[1]), "bits", "RCP"
+    return None
+
+
+def _capture_reply(station, header, first, continuations):
+    """WUME-MEWCP-03 §1.2. Check the interleaved host acknowledgements too."""
+    if not continuations:
+        return _parse_frame(station, first.encode("ascii"), header)
+
+    def part(raw, more):
+        if (
+            not isinstance(raw, str)
+            or not raw.isascii()
+            or len(raw) > CAPTURE_LIMITS[header]
+            or raw.endswith("&\r") != more
+        ):
+            raise _ReplyError("invalid_continuation", "分帧长度或结束标志不符")
+        # '&' follows the BCC and is outside the parity range. A request for the
+        # next frame has only header, station, BCC, delimiter and terminator.
+        packet = (raw[:-2] + "\r" if more else raw).encode("ascii")
+        return _checked_text(station, packet, header, 6)
+
+    parts = [part(first, True)]
+    if not re.fullmatch(r"\$(RD|RC)[0-9A-F]+", parts[0]):
+        raise _ReplyError("invalid_continuation", "分帧首帧应包含读应答码和数据")
+    for index, pair in enumerate(continuations, 1):
+        if (
+            not isinstance(pair, dict)
+            or set(pair) != {"request", "reply"}
+            or part(pair["request"], True)
+        ):
+            raise _ReplyError("invalid_continuation", "缺少合法的继续发送请求")
+        payload = part(pair["reply"], index < len(continuations))
+        if not re.fullmatch(r"[0-9A-F]+", payload):
+            raise _ReplyError("invalid_continuation", "续帧只应包含非空数据")
+        parts.append(payload)
+    return "".join(parts)
+
+
+def identify_protocol(station, connection_label="", request="", reply="", continuations=None):
+    """Distinguish an IDE connection label from evidence in a recorded read transaction."""
+    check(len(connection_label) <= 128, "连接标签过长")
+    label = connection_label.strip().upper()
+    cnet = bool(re.fullmatch(r"C[- ]?NET(?:\s*\([^()\r\n]*\))?", label))
+    out = dict(
+        source="offline_capture",
+        opened=False,
+        station=station,
+        connection_label="C-NET" if cnet else "unknown",
+        protocol="unknown",
+        protocol_reply=False,
+        read_succeeded=False,
+        live_verified=False,
+    )
+    if continuations is None:
+        continuations = []
+    if not isinstance(continuations, list) or len(continuations) >= MAX_CAPTURE_FRAMES:
+        return out | dict(reason="invalid_continuation")
+    if not request:
+        return out | dict(
+            reason="missing_request" if reply or continuations else "label_only" if label else "no_data"
+        )
+    header = request[:1]
+    if header not in CAPTURE_LIMITS:
+        return out | dict(reason="invalid_frame", failed_frame="request")
+    for name, raw in (("request", request), ("reply", reply)):
+        if not raw:
+            return out | dict(reason="missing_reply")
+        if len(raw) > CAPTURE_LIMITS[header] or not raw.isascii():
+            return out | dict(reason="invalid_frame", failed_frame=name)
+        try:
+            body = (
+                _parse_frame(station, raw.encode("ascii"), header)
+                if name == "request"
+                else _capture_reply(station, header, raw, continuations)
+            )
+        except _ReplyError as exc:
+            if name == "reply" and exc.code is not None:
+                return out | dict(
+                    reason="station_error",
+                    protocol="MEWTOCOL-COM",
+                    protocol_reply=True,
+                    station_error_code=exc.code,
+                )
+            reason = "invalid_request" if exc.code is not None else exc.reason
+            return out | dict(reason=reason, failed_frame=name)
+        if name == "request":
+            frames = 1 + len(continuations)
+            shape = _read_shape(body, CAPTURE_LIMITS[header] * frames)
+            if not shape:
+                return out | dict(reason="unsupported_request")
+            command, count, unit, operation = shape
+            if continuations and unit != "words":
+                return out | dict(reason="unsupported_request")
+            out.update(command=command, count=count, unit=unit, operation=operation, header=header)
+        else:
+            if not body.startswith("$" + command):
+                return out | dict(reason="wrong_command")
+            try:
+                if unit == "status":
+                    _status(body)
+                elif unit == "words":
+                    _decode(body[3:], count)
+                else:
+                    check(re.fullmatch(r"[01]+", body[3:]) and len(body) == count + 3, "触点应答错误")
+            except ValueError:
+                return out | dict(reason="invalid_payload")
+    return out | dict(
+        reason="ok",
+        protocol="MEWTOCOL-COM",
+        protocol_reply=True,
+        read_succeeded=True,
+        response_frames=frames,
+    )
+
+
 def create_server(target):
     from mcp.types import ToolAnnotations
 
@@ -794,6 +943,16 @@ def create_server(target):
     def get_mewtocol_status() -> dict[str, object]:
         """返回启动时限定的目标、模式、DT 区间、触点及 CPU 查询权限，不向目标发报。"""
         return target.info()
+
+    @app.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    def identify_panasonic_protocol(
+        connection_label: str = "",
+        request: str = "",
+        reply: str = "",
+        continuations: list[dict[str, str]] | None = None,
+    ) -> dict[str, object]:
+        """离线区分 C-NET 标签和 MEWTOCOL-COM。传入已记录的 RT、RDD/RDL/RDF、RCS/RCP/RCC 读请求及首帧应答，% 或 < 帧头，含 BCC 和结尾 CR。按字分帧时在 continuations 顺序传入每组后续 request 和 reply，含原始 & 分隔符，总计最多 64 帧应答。按启动站号核对，不发报、不返回读数。"""
+        return identify_protocol(target.station, connection_label, request, reply, continuations)
 
     @app.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def list_mewtocol_ports() -> dict[str, object]:

@@ -1,8 +1,10 @@
 # 用本机 Pro7 导入 GR7、编译副本及导出工程
 
-FPWIN-MCP 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4 或 7.7.5，执行固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。v0.18.0 还可用 `export_pro7_project` 生成工程快照与 ASC。任务单独发起，每次都需要核对 Pro7 的执行确认框。
+FPWIN-MCP 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4 或 7.7.5，执行固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。v0.20.0 还可用 `export_pro7_project` 生成工程快照与 ASC。任务单独发起，每次都需要核对 Pro7 的执行确认框。
 
-`--doctor` 会比对启动器与实际 MCP 服务的版本，并返回 `pro7` 环境报告。也可直接调用 `get_pro7_status()`。`components` 列出 `sc_app.dll`、`sc_base.dll`、`mew_lib.dll` 和 `fp2asc.dll` 的文件版本。`match` 表示与本机 IDE 版本相同，`different`、`missing`、`unreadable` 分别提示版本不同、文件缺失或版本不可读。此检查只读取版本信息，不加载厂商组件。仅根据文件版本无法确认 IDE 能否启动或编译。
+`--doctor` 会比对启动器与实际 MCP 服务的版本，并返回 `pro7` 环境报告。也可直接调用 `get_pro7_status()`。`components` 列出 `sc_app.dll`、`sc_base.dll`、`mew_lib.dll`、`fp2asc.dll` 和 `us_cg.dll` 的文件版本。`match` 表示与本机 IDE 版本相同，`different`、`missing`、`unreadable` 分别提示版本不同、文件缺失或版本不可读。此检查只读取版本信息，不加载厂商组件。仅根据文件版本无法确认 IDE 能否启动或编译。
+
+v0.20.0 可显式调用 `get_pro7_status(probe_components=true)`。不传任务 ID。核对文件摘要、版本和安装路径后，每个 DLL 由独立的 x86 进程加载并卸载。`load_probe.components` 区分依赖缺失、架构不符、初始化失败和超时。此检查不会启动 IDE 或调用 PLC 接口。任务查询中的 `progress.dialog.matched` 只标明是否识别了与锁定脚本匹配的启动提示，不代表操作授权。
 
 对已打开且没有草稿的原生工程调用 `inspect_pro7_build`，可预检缺失库、未绑定程序、SFC 条件、静态 IPv4 网关与两版 Pro7 的兼容路径。`ready_for_local_build` 还受本机 IDE、读写模式和占用情况影响。预检不会启动 Pro7。`local_blockers` 区分 `read_only`、`ide_busy`、`ide_unavailable`、`older_ide` 和 `project_errors`。`component_warnings` 只提示需要核查的文件。
 

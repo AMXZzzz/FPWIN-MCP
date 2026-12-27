@@ -1,6 +1,25 @@
 # 让 AI 从空目录生成 Pro7 工程
 
-v0.18.0 可以在本机新建 FP-XH 32k ET/T 和 FP0R 16k C10/C14/C16 的原生 `.pro` 工程。无需打开已有工程、准备模板或启动松下软件。生成器按所选机型建立系统配置、内存分区、任务目录和空 GVL，再写入指定的程序与声明。源码中的 `tools/build_fpxh_defaults.py` 从核对过摘要的公开测试样本提取 FP-XH 记录定义。
+## 支持的 8 个机型组
+
+`inspect_new_pro7_project` 的 `spec.model` 接受下表的缩写或完整机型名。换型请使用 `inspect_plc_migration` 返回的完整名称。
+
+| 缩写 | 对应机型 | 离线配置 |
+| --- | --- | --- |
+| `ET` / `T` | FP-XH 32k C40ET,C60ET / C30T/P,C40T,C60T/P | 现有 FP-XH 串口、定位及 ET 以太网 |
+| `FP0R16` | FP0R 16k C10,C14,C16 | TOOL 与 COM1 串口参数 |
+| `FP0R_C32` / `FP0R_T32` / `FP0R_F32` | FP0R 32k C32 / T32 / F32 | TOOL 与 COM1 串口参数。新建时分别使用 DT32450、DT32450、DT24574 作为保持起点 |
+| `FP0H_T` / `FP0H_ET` | FP0H 32k C32T/P / C32ET/EP | COM0 至 COM2 串口参数、X0 至 X7 中断输入的 #0 和 #1，ET 另开放 IPv4、DNS、SNTP、系统与用户连接的部分字段 |
+
+在支持的 726 和 730 字节布局中，跨系列及 FP0R、FP0H 各型号间的转换要求原记录类型码为 `0xC14`，重建目标机型的默认硬件和保持区，移除旧编译缓存。先核对 `affected_fields`、`non_default_fields`、`retention_impact_counts` 和 `interrupt_warnings`。有自定义 PMX、EtherNet/IP 或 FP0H 的 FTP 和 SD 设置时会停止。FP-XH ET/T 间仍沿用下文的配置保留规则。
+
+[松下 FP0R 手册](https://mediap.industry.panasonic.eu/assets/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_fp0r_user_pid_en.pdf#page=109)列出的 DT 地址上界为 16k 的 DT12314 和 32k 的 DT32764。检查占用范围时计入数组和多字类型的末字，地址上界不能代替编译器分配或保持范围的检查。
+
+v0.20.0 可以用 `examples/verify_v019.py` 在本地重建 T32、转 FP0H ET 并核对任务和 SFC。脚本还会用 [serial.json](../examples/serial.json) 的 `FP0H_T` 设置生成 `Serial.pro`，并按 [ethernet.json](../examples/ethernet.json) 生成 FP0H ET 网络样本。`settings` 同时指定 X0 和 X7 的中断以及 X3 的脉冲捕捉。将 `model` 改成 `ET` 可创建同配置的 FP-XH ET 样本。原版 7.7.4 的[实测结果](offline-validation.md)另列。
+
+## 原生工程的创建流程
+
+v0.20.0 可以在本机新建上述 8 个机型组的原生 `.pro` 工程。无需打开已有工程、准备模板或启动松下软件。生成器按所选机型建立系统配置、内存分区、任务目录和空 GVL，再写入指定的程序与声明。源码中的 `tools/build_fpxh_defaults.py` 从核对过摘要的公开测试样本提取 FP-XH 记录定义。
 
 ## 先试用一条指令
 
@@ -33,14 +52,16 @@ v0.18.0 可以在本机新建 FP-XH 32k ET/T 和 FP0R 16k C10/C14/C16 的原生 
 | --- | --- | --- |
 | `ET` | `FP-XH 32k C40ET,C60ET` | COM0 至 COM3 |
 | `T` | `FP-XH 32k C30T/P,C40T,C60T/P` | COM0 至 COM3 |
-| `FP0R16` | `FP0R 16k C10,C14,C16` | TOOL、COM1，仅站号 |
+| `FP0R16` | `FP0R 16k C10,C14,C16` | TOOL、COM1 |
+| `FP0R_C32`、`FP0R_T32`、`FP0R_F32` | `FP0R 32k C32`、`FP0R 32k T32`、`FP0R 32k F32` | TOOL、COM1 |
+| `FP0H_T`、`FP0H_ET` | `FP0H 32k C32T/P`、`FP0H 32k C32ET/EP` | COM0 至 COM2 |
 
 | 参数 | 作用 |
 | --- | --- |
 | `definitions` | 按依赖顺序定义 DUT、FUN、FB、PRG。正文默认为 ST。LD 和 FBD 需要完整的 `BODY … END_BODY` 文本 |
 | `global_variables`、`externals` | 在 GVL 定义全局变量。在使用它的程序中列出名称，生成外部引用 |
 | `bindings` | 省略时按定义顺序将 PRG 和图绑定到 Programs。`[]` 保留未绑定状态。显式列表如 `[{"task":"Programs","program":"MainCycle"}]` |
-| `serial`、`settings` | FP-XH 可指定 `station`、`baud_rate`、`protocol`，FP0R16 仅支持 `station`。已开放的配置字段按 `system:编号`、`connection:名称`、`pmx:…` 指定。同一串口字段只填一次 |
+| `serial`、`settings` | 按机型和端口传入 `station`、`baud_rate`、`protocol`、`data_bits`、`parity`、`stop_bits`，详见[串口选项](plc-configuration.md#plc-侧串口)。已开放的配置字段按 `system:编号`、`connection:名称`、`pmx:…` 指定。同一串口字段只填一次 |
 | `channels`、`interpolation` | 仅 FP-XH 支持。通道 0 至 5，插补组 0+1、2+3、4+5。CH4、CH5 需要支持六轴的 CPU。`{"channels":{"0":true,"1":true},"interpolation":{"0+1":true}}` 同时分配两轴和插补组 |
 | `charts` | 最多 20 张 SFC，每张图最多 128 个阶段、500 个元素。变量、动作及转移名称需可解析 |
 
@@ -109,7 +130,7 @@ FP-XH 的 ET 与 T 之间换型沿用原规则。ET 转 T 会移除 ET 专属配
 
 ## 从另一工程移植硬件配置
 
-打开需要保留程序的目标工程，向 `inspect_pro7_hardware` 传入 `source_path` 和非空 `groups`。两份文件须为同版本、同机型记录长度的常规 FP-XH 工程。机型不同时显式传 `change_model=true`。预检列出字段变化、整块摘要和移除的专属字段。核对后将原参数、计划摘要及新副本名交给 `save_pro7_hardware`。来源或目标变更时需要重新预检。
+打开需要保留程序的目标工程，向 `inspect_pro7_hardware` 传入 `source_path` 和非空 `groups`。两份文件须为同版本、同机型记录长度的常规 FP-XH 工程，或同型号的 FP0H ET 工程。FP0H ET 仅支持下述以太网子组。机型不同时显式传 `change_model=true`。预检列出字段变化、整块摘要和移除的专属字段。核对后将原参数、计划摘要及新副本名交给 `save_pro7_hardware`。来源或目标变更时需要重新预检。
 
 | 组 | 导入内容 |
 | --- | --- |
@@ -118,6 +139,8 @@ FP-XH 的 ET 与 T 之间换型沿用原规则。ET 转 T 会移除 ET 专属配
 | `serial` | PLC 侧串口与 PC-link 配置 |
 | `ethernet` | ET 专属系统字段和已识别的 EtherNet/IP 整块。含未知子对象时拒绝导入 |
 | `operation` | 已列入规则的运行参数 |
+
+两种 ET 机型都能单独选择 `ethernet.address`、`ethernet.clock`、`ethernet.connection_count`、`ethernet.system1`、`ethernet.user1` 至 `ethernet.user9`。在 FP0H ET 上仅复制已验证可写的字段，保留目标工程的 FTP 设置。选 `ethernet.connection_count` 和 `ethernet.user9` 可一次移植连接数量和第九组连接。FP-XH 另外支持 `ethernet.tcp`、`serial.COM0` 至 `serial.COM3`。整组与其子组不能混选。
 
 保留目标程序、声明、任务及电脑侧连接参数。换型可能添加或移除专属配置，不能靠切回机型恢复旧值。EtherNet/IP 只做已识别布局的整块移植。端子、地址、运动参数和程序行为仍须独立确认。
 

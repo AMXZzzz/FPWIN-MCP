@@ -325,6 +325,8 @@ class Workspace:
             from .structure import StructureProject
 
             return StructureProject(read_file(path))
+        if path.suffix.lower() in (".asc", ".zip"):
+            return AscProject(read_file(path), path.suffix.lower(), inspection=True)
         return self.read(path)
 
     def close(self):
@@ -934,6 +936,16 @@ class Workspace:
             ),
         )
 
+    def create_gr7(self, name, plan_sha256, spec):
+        from .fpx_project import plan
+
+        self._writable()
+        check(isinstance(plan_sha256, str) and plan_sha256, "请先 inspect_new_gr7_project")
+        report, project = plan(spec, provider=self.fpx_provider, plan_sha256=plan_sha256)
+        fresh = Workspace(self.roots, self.output)
+        fresh.fpx_provider = self.fpx_provider
+        return fresh._publish(name, project, report)
+
     def create_pro7(self, name, plan_sha256, spec):
         from .new_project import plan
 
@@ -1092,10 +1104,11 @@ class Workspace:
             re.fullmatch(r"[\w-]{1,64}", name) and not DEVICE.fullmatch(name),
             "副本名仅允许 1 至 64 个汉字、字母、数字、下划线或短横线，无扩展名",
         )
-        fresh = result.get("operation") == "create_pro7_project"
+        fresh = result.get("operation") in ("create_pro7_project", "create_gr7_project")
         if fresh:
             check(
-                self.path is None and not self.libs and not p.libraries, "新建工程不得继承源文件和外部库"
+                self.path is None and not self.libs and (isinstance(p, Gr7File) or not p.libraries),
+                "新建工程不得继承源文件和外部库",
             )
         else:
             self._unchanged()
@@ -1131,7 +1144,7 @@ class Workspace:
             out.write_bytes(p.binary)
             reread = read_file(out)
             check(reread == p.binary, "磁盘回读不一致")
-            native = isinstance(p, Gr7File) and self.dirty
+            native = isinstance(p, Gr7File) and (fresh or self.dirty)
             if result.get("operation") in {
                 "create_pro7_project",
                 "pro7_hardware",
@@ -1159,7 +1172,7 @@ class Workspace:
                 "manifest_version": 3 if isinstance(p, Gr7File) else 2,
                 "snapshot": snapshot(p),
             }
-            if fresh:
+            if fresh and not native:
                 manifest["settings"] = sorted(result["settings"])
             elif result.get("operation") == "pro7_hardware":
                 manifest["changes"] = [entry["id"] for entry in result["changes"]]

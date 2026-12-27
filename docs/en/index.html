@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>FPWIN-MCP · Panasonic PLC tools for AI assistants</title>
-  <meta name="description" content="Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.">
+  <meta name="description" content="Use Codex or another AI assistant to work with local Panasonic FPWIN Pro 7 and GR7 files. Plan GR7 projects, manage PBs, edit branches and review Pro7 inline ST.">
   <meta name="theme-color" content="#0b1019">
   <link rel="canonical" href="https://amxzzzz.github.io/FPWIN-MCP/en/">
   <link rel="alternate" hreflang="zh-Hans" href="https://amxzzzz.github.io/FPWIN-MCP/">
@@ -14,24 +14,24 @@
   <meta property="og:site_name" content="FPWIN-MCP">
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="FPWIN-MCP · Panasonic PLC tools for AI assistants">
-  <meta property="og:description" content="Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.">
+  <meta property="og:description" content="Use Codex or another AI assistant to work with local Panasonic FPWIN Pro 7 and GR7 files. Plan GR7 projects, manage PBs, edit branches and review Pro7 inline ST.">
   <meta property="og:url" content="https://amxzzzz.github.io/FPWIN-MCP/en/">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="FPWIN-MCP · Panasonic PLC tools for AI assistants">
-  <meta name="twitter:description" content="Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.">
+  <meta name="twitter:description" content="Use Codex or another AI assistant to work with local Panasonic FPWIN Pro 7 and GR7 files. Plan GR7 projects, manage PBs, edit branches and review Pro7 inline ST.">
   <link rel="icon" href="../assets/readme-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../assets/style.css?v=0.18.0-setup">
+  <link rel="stylesheet" href="../assets/style.css?v=0.20.0">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "FPWIN-MCP",
-    "description": "Connect AI assistants to Panasonic FPWIN Pro 7 and GR7. Edit inline ST in Pro7 7.7.5, check 7.7.4 compatibility, maintain .sul libraries and build offline copies.",
+    "description": "Use Codex or another AI assistant to work with local Panasonic FPWIN Pro 7 and GR7 files. Plan GR7 projects, manage PBs, edit branches and review Pro7 inline ST.",
     "url": "https://amxzzzz.github.io/FPWIN-MCP/en/",
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
     "runtimePlatform": "Python 3.11+",
-    "version": "0.18.0",
+    "version": "0.20.0",
     "inLanguage": "en",
     "keywords": [
       "Model Context Protocol",
@@ -50,7 +50,7 @@
     ]
   }
   </script>
-  <script src="../assets/site.js?v=0.18.0-setup" defer></script>
+  <script src="../assets/site.js?v=0.20.0" defer></script>
 </head>
 <body data-copied="Copied" data-manual="Selected — copy manually">
   <a class="skip" href="#main">Skip to content</a>
@@ -59,7 +59,7 @@
       <a class="brand" href="./" aria-label="FPWIN-MCP · Project home">
         <img src="../assets/readme-mark.svg" width="32" height="32" alt="">FPWIN-MCP
       </a>
-      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.18.0" title="Release notes">v0.18.0</a>
+      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.20.0" title="Release notes">v0.20.0</a>
       <nav aria-label="Main navigation">
         <a href="#examples">Prompts</a>
         <a href="#features">Tools</a>
@@ -76,15 +76,15 @@
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
         <h1 id="title">Connect your <span>AI assistant</span> <br>to Panasonic PLC projects</h1>
-        <p>Explore and edit local FPWIN Pro 7 and GR7 projects in Codex or another MCP client. <br>Send your AI assistant the setup prompt to try the six demos in v0.18.0 in read-only mode.</p>
+        <p>Connect Codex or another AI assistant to local FPWIN Pro 7 and GR7 files.<br>With v0.20.0, plan GR7 projects, manage program blocks and edit parallel branches.</p>
         <div class="actions">
           <button class="button primary" type="button" data-copy="install-prompt" data-copied="Copied! Paste into chat" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy AI setup prompt</span></button>
-          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-x64-portable.zip" title="Windows x64 portable package with Python included"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Windows x64 portable</a>
+          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-win-x64-portable.zip" title="Windows x64 portable package with Python included"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Windows x64 portable</a>
         </div>
         <div class="install-links">
           <button type="button" aria-controls="install-prompt" aria-expanded="false" hidden>Preview prompt<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
           <a href="#start">Manual setup</a>
-          <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-demo.zip">Demo ZIP</a>
+          <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-demo.zip">9 demos (ZIP)</a>
         </div>
         <section id="install-prompt" class="install-prompt" aria-labelledby="install-title" data-panel>
           <div class="panel-foot">
@@ -143,18 +143,18 @@ the client, tell me what remains unverified.</pre>
             </div>
           </section>
           <section id="prompt-2" data-panel>
-            <h3>Ladder</h3>
-            <p class="question" data-text>Use fpwin to open Line_B.asc and find the ladder networks calling FB_Count. List the program, network number, title and instance name.</p>
+            <h3>GR7 plan</h3>
+            <p class="question" data-text>Use fpwin to plan an FP_XH_T project. Inputs drives R0 from R8. Main drives R20 from R0 AND (R1 OR R2). Report the block order, step counts and whether the local backend can write a complete .fpx. Do not write files.</p>
             <div class="panel-foot">
-              <div class="tools"><span>Read-only</span><code>open_project</code><code>get_call_graph</code><code>get_ladder_network</code></div>
+              <div class="tools"><span>Read-only</span><code>inspect_new_gr7_project</code><code>get_gr7_native_status</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
             </div>
           </section>
           <section id="prompt-3" data-panel>
-            <h3>GR7</h3>
-            <p class="question" data-text>Use fpwin to check the local GR7 backend. If available, find the block and network writing R10 in Parallel.fpx and explain the parallel branches. Otherwise read only the file header.</p>
+            <h3>GR7 logic</h3>
+            <p class="question" data-text>Check the GR7 backend with fpwin. If available, list the three PBs in Branch20.fpx and explain the parallel branches that drive R21 in network 2 of Main. Otherwise read only the header. Keep the session read-only.</p>
             <div class="panel-foot">
-              <div class="tools"><span>Read-only</span><code>get_gr7_native_status</code><code>search_gr7_devices</code><code>get_gr7_network</code></div>
+              <div class="tools"><span>Read-only</span><code>get_gr7_native_status</code><code>get_gr7_program</code><code>get_gr7_network</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
             </div>
           </section>
@@ -190,7 +190,7 @@ the client, tell me what remains unverified.</pre>
       <div class="heading">
         <div>
           <h2 id="tools-title">What can your AI assistant do?</h2>
-          <p>v0.18.0 offers <strong>63</strong> tools in read-only mode or <strong>101</strong> in copy mode. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/new-projects.md">Create FP-XH and FP0R projects with nested SFCs</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/mewtocol.md">Separate MEWTOCOL simulator</a>.</p>
+          <p>v0.20.0 offers <strong>65</strong> tools in read-only mode or <strong>108</strong> in copy mode. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/new-projects.md">Pro7 creation and migration across three families</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/mewtocol.md">Separate MEWTOCOL simulator</a>.</p>
         </div>
         <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引" hreflang="zh-Hans">Full tool index<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
@@ -207,13 +207,13 @@ the client, tell me what remains unverified.</pre>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><rect x="15" y="3" width="6" height="5" rx="1"/><path d="M9 5.5h6M6 8v8a2.5 2.5 0 0 0 2.5 2.5H15"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#native-gr7-projects">Explore GR7 programs<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Use a local component or a matching profile to read .fpx files. Trace addresses and nested branches, and edit supported networks.</p>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#native-gr7-projects">Build GR7 projects<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>Plan FP0R and FP-XH projects without a template or DLL. With a compatible local backend, create .fpx files, edit nested branches and move networks with comments between PBs.</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h3m5 0h10M3 12h10m5 0h3M3 18h5m5 0h8"/><circle cx="8.5" cy="6" r="2.4"/><circle cx="15.5" cy="12" r="2.4"/><circle cx="10.5" cy="18" r="2.4"/></svg>
           <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#fp-xh-positioning">Check PLC settings<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Separate PC link settings from PLC port settings. Edit serial and selected PMX fields in copies of two verified FP-XH layouts.</p>
+          <p>Check PC and PLC settings separately. Edit serial ports on FP-XH, FP0R and FP0H. Review Ethernet connections and receive buffers on FP-XH ET and FP0H ET.</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c-2-2-6-2.5-10-1.5v14c4-1.1 8-.5 10 1.5 2-2 6-2.6 10-1.5v-14C18 3.5 14 4 12 6Zm0 0v14"/></svg>
@@ -238,7 +238,7 @@ the client, tell me what remains unverified.</pre>
         <ol class="steps">
           <li>
             <h3>Extract the Windows x64 portable package</h3>
-            <p>Download the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-x64-portable.zip">portable package</a>, check its <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/SHA256SUMS">SHA-256 checksum</a> and extract it. Open PowerShell in the folder containing <code>runtime</code>. With Python installed, you can also use the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.18.0/FPWIN-MCP-0.18.0-win-amd64-cpython312-offline.zip">CPython 3.12 offline kit</a> or <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#connect">install from source</a>.</p>
+            <p>Download the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-win-x64-portable.zip">portable package</a>, check its <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/SHA256SUMS">SHA-256 checksum</a> and extract it. Open PowerShell in the folder containing <code>runtime</code>. With Python installed, you can also use the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-win-amd64-cpython312-offline.zip">CPython 3.12 offline kit</a> or <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#connect">install from source</a>.</p>
           </li>
           <li>
             <h3>Choose what your assistant can do</h3>
