@@ -1,5 +1,7 @@
 # 独立的 MEWTOCOL-COM 监视与读写
 
+[v0.22.0 台架验证与仿真](v022.md)介绍 `--watch` 变量及梯形图监视、`--mode-control` 模式切换和整项目模拟器。默认均不开启。工程服务不持有通讯连接。
+
 ## DT 快照与恢复
 
 从 `0.21.0.dev8` 起支持模拟器和已指定的 PIDSX USB 直连。先用下列 PowerShell 命令建立纯内存练习环境。将最后一行作为客户端的启动命令，目录须已存在，且使用位于本机的绝对路径。
@@ -208,7 +210,7 @@ TCP 需要在客户端启动参数中明确指定 `--host`、`--port`、`--stati
 -m fpwin_mcp.mewtocol --serial COM4 --station 1 --read-dt 100:115 --baudrate 9600 --data-bits 7 --parity E --stop-bits 2
 ```
 
-默认不注册写工具。`--write-dt` 只适用于模拟器及 TCP。开发版的 USB 台架使用上文的专用选项。任何客户端调用都不能修改连接目标或授权区间。只连接经授权的隔离测试环境，勿将现场动作、联锁、控制命令或安全相关地址开放给模型。未实现原始报文透传、批量下载、运行模式切换或强制 I/O。
+默认不注册写工具。`--write-dt` 只适用于模拟器及 TCP。USB 台架使用上文的专用选项。任何客户端调用都不能修改连接目标或授权区间。只连接经授权的隔离测试环境，勿将现场动作、联锁、控制命令或安全相关地址开放给模型。通讯服务不提供原始报文透传、程序下载或强制 I/O。台架模式切换需单独启用，与数据写入互斥。
 
 报文编码依据松下 [MEWTOCOL Communication User’s Manual，WUME-MEWCP-03](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_all_plcs_mewtocol_user_pid_en.pdf#page=16) 第 1 章。采用 `%` 单帧，支持 [RCS/RCP](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_all_plcs_mewtocol_user_pid_en.pdf#page=13)、RD/WD 及 [RT](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_all_plcs_mewtocol_user_pid_en.pdf#page=26)。校验帧头、站号、响应类型、BCC、字数和结束符。TCP 模式每次交换单独建立连接。
 
@@ -216,4 +218,4 @@ TCP 需要在客户端启动参数中明确指定 `--host`、`--port`、`--stati
 
 `tests/test_mewtocol.py` 使用内存模拟、独立的本机回环对端和 stdio 客户端，覆盖读写、分段接收、错误码、错站、错误 BCC、越界、过期、重复执行、丢失应答和回读差异。`tests/test_monitor.py` 增加了 CPU、触点、特殊 DT、UDP 回环和模拟串口测试。`tests/test_discovery18.py` 核对设备匹配和隐私字段过滤。`tests/test_mewtocol_usb.py` 使用模拟 USB 串口验证 EE、授权范围、计划失效、错站、通讯中断和恢复前的值变化。这些自动测试不访问 PLC。
 
-独立实机验收在一台未接机构的 FP-XH 32k 上进行。Pro7 显示版本 1.6、RUN，RT 版本码为 `16`，两者电池标志一致。一个经核对的空闲非保持字通过 0 → 1 → 0 和独立复读。未测试其他型号、共享总线、程序下载或执行机构。
+v0.21.0 实机通讯验收在一台未接机构的 FP-XH 32k 上进行。Pro7 显示版本 1.6、RUN，RT 版本码为 `16`，两者电池标志一致。一个经核对的空闲非保持字通过 0 → 1 → 0 和独立复读。该项测试未覆盖其他型号、共享总线、程序下载或执行机构。

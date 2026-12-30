@@ -351,6 +351,35 @@ def _alignment(a, b, offset, limit):
     )
 
 
+def _program_review(a, b, changed):
+    """Compare the executable grids without hiding structural differences in the strict report."""
+    from .fpx_parallel import EMPTY
+
+    blank = CELL.pack(*EMPTY) * 10
+    extras = []
+    same = a.profile == b.profile and len(a.programs) == len(b.programs)
+    for index, (before, after) in enumerate(zip(a.networks, b.networks, strict=False)):
+        pb = a.programs[index]
+        if pb["enabled"] is None or _pb(pb) != _pb(b.programs[index]):
+            same = False
+        if len(before) > len(after) or any(
+            x.words != y.words or _grid(x) != _grid(y) for x, y in zip(before, after, strict=False)
+        ):
+            same = False
+        for number, net in enumerate(after[len(before) :], len(before) + 1):
+            if net.words or net.image[:2] != b"\x02\x00" or net.image[12:] != blank:
+                same = False
+            else:
+                extras.append(dict(pb=index + 1, network=number))
+    return dict(
+        matching_pb_words_and_drawings=same,
+        extra_trailing_blank_count=len(extras),
+        extra_trailing_blanks=extras[:32],
+        other_changed_sections=[x for x in changed if x not in (3, 40)],
+        note="按原位置核对机型、PB 名称、启用状态、程序字和图形，仅容许读回件各块末尾追加标准单行空网。配置、注释与未知分区须另查，不代表可直接下载。",
+    )
+
+
 def compare(ws, reference_path, readback_path, offset=0, limit=100, alignment_offset=None):
     """Report positional differences without changing the loaded project or claiming provenance."""
     check(type(offset) is int and type(limit) is int, "offset 和 limit 须为整数")
@@ -359,6 +388,11 @@ def compare(ws, reference_path, readback_path, offset=0, limit=100, alignment_of
         check(type(alignment_offset) is int and alignment_offset >= 0, "alignment_offset 须为非负整数")
     reference = ws.read(reference_path, gr7=True)
     readback = ws.read(readback_path, gr7=True)
+    return _compare_files(reference, readback, offset, limit, alignment_offset)
+
+
+def _compare_files(reference, readback, offset=0, limit=100, alignment_offset=None):
+    """Compare the same validated bytes used for archiving, without reopening caller paths."""
     a, b = reference.native(), readback.native()
     summaries = _summary(reference, a), _summary(readback, b)
     snap_a, snap_b = _section_digests(a), _section_digests(b)
@@ -484,6 +518,7 @@ def compare(ws, reference_path, readback_path, offset=0, limit=100, alignment_of
         add(dict(kind="file_bytes", reference=reference.sha256, readback=readback.sha256))
     return dict(
         mode="gr7_readback",
+        program_review=_program_review(a, b, changed),
         **(
             {"alignment": _alignment(a, b, alignment_offset, limit)}
             if alignment_offset is not None

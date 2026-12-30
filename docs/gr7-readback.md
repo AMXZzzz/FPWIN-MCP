@@ -19,6 +19,8 @@
 
 ## 如何判断差异
 
+从 [v0.22.0](v022.md) 起先看 `same_binary`，再看 `program_review.matching_pb_words_and_drawings`。后者按原位置核对机型、PB、启用标志、已有网络的程序字和网格，只接受读回件在块尾追加标准的单行零步空网。它不会把删网、插入中间空网、调整块顺序或未知启用状态算作通过。`extra_trailing_blank_count` 是总数，`extra_trailing_blanks` 最多列出 32 个位置。另查 `other_changed_sections` 与原有各项严格结果。程序匹配不能证明系统配置一致，也无法证明文件来自哪台 PLC。
+
 | 结果字段 | 比较范围 |
 | --- | --- |
 | `same_profile` | 原生机型编码。型号文字仅为已知样本提示 |

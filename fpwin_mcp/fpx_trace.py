@@ -35,8 +35,10 @@ STACK = {"ANS", "ORS", "PSHS", "RDS", "POPS"}
 COILS = {"OT", "SET", "RST", "ALT"}
 DOUBLE = {"F1", "F23", "F28", "F31", "F33", "F36", "F39"} | REAL
 DOUBLE |= {"F3", "F21", "F26", "F38", "F86", "F88"}
+DOUBLE |= {"F82", "F83"}
 DATA = {"F0", "F11", "F20", "F22", "F25", "F27", "F30", "F35"} | DOUBLE
 DATA |= {"F2", "F17", "F32", "F34", "F37", "F65", "F66", "F67", "F68", "F84", "F85", "F87"}
+DATA |= {"F80", "F81"}
 IN_PLACE = {
     "F17",
     "F20",
@@ -155,6 +157,13 @@ def _write_word(op, power, words, state):
             values.insert(0, before)
         if m in REAL:
             result = floating(m, values, event)
+        elif m in ("F80", "F82"):
+            check(0 <= values[0] < 10 ** (bits // 4), f"{m} 超过 BCD 位数，不模拟 PLC 错误标志")
+            result = _signed(int(str(values[0]), 16), bits)
+        elif m in ("F81", "F83"):
+            digits = format(values[0] & ((1 << bits) - 1), "X")
+            check(digits.isdecimal(), f"{m} 非法 BCD 数位，不模拟 PLC 错误标志")
+            result = int(digits)
         elif m in ("F0", "F1"):
             result = values[0]
         elif m in ("F35", "F36"):

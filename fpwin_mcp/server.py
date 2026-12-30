@@ -572,7 +572,7 @@ def create_server(ws, manual_index=None, *, approve_once=None):
         limit: StrictInt = 100,
         alignment_offset: StrictInt | None = None,
     ) -> dict[str, object]:
-        """只读比较两份已保存的 .fpx，按 PB 顺序和网络定位程序字与绘图差异。传 alignment_offset=0 另查插删、移动及不可唯一配对的网络，按 alignment.next_offset 继续。需要已配置的文件后端。不连接 PLC，不能据此证明文件来源或可恢复性。"""
+        """只读比较两份已保存的 .fpx。严格结果保留所有差异，program_review 单列末尾追加空网。传 alignment_offset=0 另查插删、移动及不可唯一配对的网络，按 alignment.next_offset 继续。需要已配置的文件后端。不连接 PLC，不能据此证明文件来源或可恢复性。"""
         from .gr7_readback import compare
 
         return compare(ws, reference_path, readback_path, offset, limit, alignment_offset)
@@ -616,9 +616,12 @@ def create_server(ws, manual_index=None, *, approve_once=None):
     def get_gr7_network(
         name: str, number: StrictInt, include_wires: bool = True, offset: int = 0, limit: int = 100
     ) -> dict[str, object]:
-        """按原生 PB 名称或 #序号读 .fpx 网格及元件，序号从 1 起。series 是简单串联，topology 是可精确复原的结构，redraw_topology 仅保证原程序字一致，重画时布线会变。注释行见 network_comments。转换后的 .pro 可读 LD_GR 网络，series_editable 对应 set_gr7_rung，redraw_editable 对应 set_gr7_parallel，redraw 给出 stages 和 outputs，需传回 network_sha256。"""
+        """按原生 PB 名称或 #序号读 .fpx 网格及元件，序号从 1 起。watch 可交给独立通讯服务的 monitor_mewtocol_ladder 只读采样。series 是简单串联，topology 是可精确复原的结构，redraw_topology 仅保证原程序字一致，重画时布线会变。注释行见 network_comments。转换后的 .pro 可读 LD_GR 网络，series_editable 对应 set_gr7_rung，redraw_editable 对应 set_gr7_parallel，redraw 给出 stages 和 outputs，需传回 network_sha256。"""
         if ws.opened.format == "fpx":
             meta, rows = ws.fpx().network(name, number, include_wires)
+            from .ladder_watch import describe
+
+            meta["watch"] = describe(ws.fpx().select(name, number), name, number, ws.opened.sha256)
             if ws.read_only:
                 for row in rows:
                     row["editable"] = False

@@ -112,6 +112,7 @@ def stage(folder, runtime, wheel, wheels):
         "verify_v019.py",
         "verify_v020.py",
         "verify_v021.py",
+        "verify_v022.py",
         "verify_gr7_scans.py",
         "verify_gr7_readback.py",
         "verify_gr7_blocks.py",
@@ -140,6 +141,7 @@ def stage(folder, runtime, wheel, wheels):
         "pmx.md",
         "mewtocol.md",
         "v021.md",
+        "v022.md",
         "axis-control.md",
         "gr7-readback.md",
         "gr7-extra-ops.md",
@@ -237,6 +239,21 @@ def verify(folder):
     ):
         raise RuntimeError("Unexpected v0.21 offline verification")
     print("verify_v021 verified")
+    simulation = json.loads(
+        subprocess.check_output(
+            [str(engine), "-I", "-B", "-X", "utf8", "examples/verify_v022.py"], cwd=folder
+        )
+    )
+    if (
+        simulation["version"] != __version__
+        or simulation["services"] != 3
+        or simulation["hardware_access"]
+        or not simulation["download_verified"]
+        or not simulation["restore_verified"]
+        or simulation["final_mode"] != "PROG"
+    ):
+        raise RuntimeError("Unexpected v0.22 simulated transfer or mode result")
+    print("verify_v022 verified")
     subprocess.run(
         [
             str(engine),

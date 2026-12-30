@@ -1,8 +1,10 @@
-# FPWIN-MCP 0.21.0 Windows x64 免安装包
+# FPWIN-MCP 0.22.0 Windows x64 免安装包
 
 解压完整目录，在含有 `runtime` 的目录打开 PowerShell。无需单独安装 Python，也不会改动系统 PATH、注册表或 AI 客户端配置。
 
-[v0.21.0 更新和验证范围](./v021.md) · [GR7 读回件核对](./gr7-readback.md) · [DT 快照核对](./dt-recovery.md)
+[v0.22.0 更新和验证范围](./v022.md) · [GR7 读回件核对](./gr7-readback.md) · [DT 快照核对](./dt-recovery.md)
+
+要演练整项目备份、模拟下载、扫描、恢复和梯形图监视，运行 `.\runtime\python.exe -I -B -X utf8 .\examples\verify_v022.py`。示例不连接 PLC，不要求安装 GR7。其他指南中以 `python` 开头的命令可将其换为 `.\runtime\python.exe -I -B -X utf8`。
 
 ## 第一次使用
 
@@ -51,6 +53,6 @@
 
 ```powershell
 python -m pip wheel --no-deps . -w dist
-python -m pip download --only-binary=:all: --platform win_amd64 --implementation cp --python-version 3.14 --abi cp314 --dest wheels .\dist\fpwin_mcp-0.21.0-py3-none-any.whl
-python portable.py --runtime .\python-3.14.11-embed-amd64.zip --wheel .\dist\fpwin_mcp-0.21.0-py3-none-any.whl --wheels .\wheels
+python -m pip download --only-binary=:all: --platform win_amd64 --implementation cp --python-version 3.14 --abi cp314 --dest wheels .\dist\fpwin_mcp-0.22.0-py3-none-any.whl
+python portable.py --runtime .\python-3.14.11-embed-amd64.zip --wheel .\dist\fpwin_mcp-0.22.0-py3-none-any.whl --wheels .\wheels
 ```

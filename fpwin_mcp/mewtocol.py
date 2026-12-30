@@ -1,4 +1,4 @@
-"""Opt-in MEWTOCOL-COM. WUME-MEWCP-03 §§1.1–2, 1.3.1–3, 1.3.7–8, 1.3.18."""
+"""Opt-in MEWTOCOL-COM. WUME-MEWCP-03 §§1.1–2, 1.3.1–3, 1.3.7–8, 1.3.18, 1.3.21."""
 
 from __future__ import annotations
 
@@ -236,6 +236,13 @@ class _Simulator:
         command = _parse(self.station, packet)
         if command == "#RT":
             return _frame(self.station, "$RT" + self.cpu)
+        if command in ("#RMR", "#RMP"):
+            flags = int(self.cpu[6:8], 16)
+            if not flags & 128 or flags & 2:
+                return _frame(self.station, "!63")
+            flags = (flags & ~1) | int(command == "#RMR")
+            self.cpu = self.cpu[:6] + f"{flags:02X}" + self.cpu[8:]
+            return _frame(self.station, "$RM")
         if command.startswith("#WCP"):
             # WUME-MEWCP 1.3.5. Only the in-memory peer accepts this exercise.
             check(
@@ -299,6 +306,8 @@ class Target:
     backup_dir: Path | None = None
     usb_write: bool = False
     axis_family: str | None = None
+    mode_control: bool = False
+    watch: bool = False
 
     @property
     def mode(self):
@@ -308,6 +317,18 @@ class Target:
 
     def __post_init__(self):
         _station_code(self.station)
+        if self.watch:
+            check(self.read_dt or self.read_sd or self.contacts, "--watch 需要明确的读取范围")
+        if self.mode_control:
+            check(
+                self.cpu
+                and self.axis_family in (None, "FP-XH")
+                and (self.mode == "simulation" or (self.serial_port and self.station == "EE"))
+                and not self.write_dt
+                and self.usb_test_dt is None
+                and not self.simulate_write_r,
+                "模式控制须独立启用 --cpu，仅限模拟或 FP-XH 32k EE 直连，不与数据写入共用",
+            )
         check(self.station != "EE" or self.serial_port, "EE 仅限松下 PIDSX USB 一对一直连")
         check(
             type(self.serial_timeout) is int and 1 <= self.serial_timeout <= 10, "串口超时需为 1..10 秒"
@@ -456,6 +477,8 @@ class Target:
             backup_enabled=self.backup_dir is not None,
             usb_write=self.usb_write,
             axis_family=self.axis_family,
+            mode_control=self.mode_control,
+            watch=self.watch,
             max_read_words=MAX_READ if self.read_dt or self.read_sd else 0,
             max_range_words=MAX_BLOCK if self.read_dt or self.read_sd else 0,
             max_write_words=MAX_WRITE if self.write_dt else 0,
@@ -1303,7 +1326,8 @@ def create_server(target):
         instructions=(
             "独立的 MEWTOCOL-COM 工具。先查询模式和范围，按授权监视 CPU、R/X/Y、特殊 DT 和普通 DT。模拟值不可视为现场读数。"
             "写入前须展示目标、原值、目标值并取得明确确认。计划一次有效。超时、错帧或回读不一致时禁止自动重试。"
-            "不接受原始命令、运行控制、程序下载及 I/O 强制。"
+            "仅在明确启用台架模式控制时允许 PROG 和短时 RUN，必须先取得针对本次计划的确认。"
+            "不接受原始命令、程序下载及 I/O 强制。"
         ),
     )
     read = ToolAnnotations(
@@ -1470,6 +1494,14 @@ def create_server(target):
         from .axis_monitor import register as register_axis_monitor
 
         register_axis_monitor(app, monitor, read)
+    if target.mode_control:
+        from .bench_mode import register as register_mode
+
+        register_mode(app, monitor, read)
+    if target.watch:
+        from .ladder_watch import register as register_watch
+
+        register_watch(app, monitor, read)
     return app
 
 
@@ -1505,6 +1537,10 @@ def parse_target(argv=None):
     parser.add_argument("--read-sd", type=_interval, help="机型手册指定的特殊 DT 绝对编号范围")
     parser.add_argument("--contacts", nargs="+", help="仅读指定的 R、X、Y 触点")
     parser.add_argument("--cpu", action="store_true", help="允许 RT 查询")
+    parser.add_argument("--watch", action="store_true", help="在授权读取范围内监视变量和 GR7 网络")
+    parser.add_argument(
+        "--mode-control", action="store_true", help="仅隔离台架，允许预检后停止或短时 RUN 并自动尝试停止"
+    )
     parser.add_argument("--port", type=int)
     parser.add_argument(
         "--station", type=_unit, help="数字站号 1..32，松下 PIDSX USB 一对一直连可明确选择 EE"
@@ -1572,6 +1608,8 @@ def parse_target(argv=None):
             contacts=tuple(args.contacts or ()),
             simulate_write_r=tuple(args.simulate_write_r or ()),
             cpu=args.cpu,
+            mode_control=args.mode_control,
+            watch=args.watch,
         )
     except ValueError as exc:
         parser.error(str(exc))

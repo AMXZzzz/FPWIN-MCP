@@ -170,6 +170,9 @@ EXTENDED = {
     88: 3,
 }
 STRUCTURAL = READ_FUNCTIONS.copy()
+# WUME-FP0RPGR-01 §§15.10–13. Only direct DT pairs, no constants or indexed forms.
+BCD_CONVERSIONS = {80: 5, 81: 5, 82: 7, 83: 7}
+FUNCTIONS.update({code: (*READ_FUNCTIONS.pop(code), size) for code, size in BCD_CONVERSIONS.items()})
 FUNCTIONS.update({code: (*READ_FUNCTIONS.pop(code), size) for code, size in EXTENDED.items()})
 # FP-XH programming manual §28, F310 (F+). Measured 14-word DT,DT,DT form.
 FUNCTIONS[310] = (*READ_FUNCTIONS.pop(310), 14)
@@ -270,6 +273,10 @@ def _describe(group):
         if flags or len(group) != argc + 1 or any(c[2] != 32 for c in group[1:]):
             return None
         if v == 310 and any(c[3] != 21 or c[5] or c[0] >= 65535 for c in group[1:]):
+            return None
+        if v in BCD_CONVERSIONS and any(
+            c[3] != 21 or c[5] or c[0] > (65534 if v in (82, 83) else 65535) for c in group[1:]
+        ):
             return None
         if v in PULSE_CODES:
             source, channel = group[1:]
