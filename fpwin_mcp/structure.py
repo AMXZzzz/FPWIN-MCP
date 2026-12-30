@@ -13,7 +13,17 @@ from .asc import AscProject
 from .project import GRAPHICS, INSPECT_75, KINDS, ProgramIndex, check, digest, string
 from .sfc import read_chart
 
-VIEWS = ("overview", "tree", "tasks", "objects", "variables", "source")
+VIEWS = (
+    "overview",
+    "tree",
+    "tasks",
+    "objects",
+    "variables",
+    "source",
+    "configuration",
+    "container",
+    "container_strings",
+)
 # Release names listed in the local Pro7 What's New topic t-0000014305.
 # A known name is not evidence of a compatible record layout.
 LISTED_75 = (
@@ -154,6 +164,44 @@ def inspect(p, view="overview", name="", offset=0, limit=100):
     entries = list(p.entries.values())
     details = getattr(p, "task_details", [])
     info = dict(format=p.format, version=p.version, plc=p.plc, sha256=p.sha256, view=view)
+    if view in ("container", "container_strings"):
+        from .container_report import report
+
+        check(p.format == "pro", "底层容器报告仅适用于 .pro")
+        return info | report(p.binary, offset, limit, strings=view == "container_strings", query=name)
+    if getattr(p, "export_metadata", None):
+        info["configuration"] = p.export_metadata
+        details = [
+            dict(
+                id=i,
+                name=title,
+                single=single,
+                interval=interval,
+                priority=priority,
+                programs=p.tasks.get(title, []),
+                source="asc",
+            )
+            for i, (title, (single, interval, priority)) in enumerate(p.exported_tasks.items(), 1)
+        ]
+    if getattr(p, "configuration_only", False):
+        info.update(inspection_only=True, configuration_only=True, has_program_source=False)
+        check(
+            view in ("overview", "configuration", "tree", "objects", "tasks"),
+            "纯配置 ASC 不含程序正文、声明和任务绑定",
+        )
+        if view == "overview":
+            return info | dict(
+                tree_nodes=len(p.config_rows),
+                counts=dict(Counter(e["kind"] for e in entries)),
+                declarations=0,
+                languages={},
+                tasks=len(details),
+                assigned_tasks=0,
+                libraries=0,
+                charts=[],
+            )
+        if view != "tasks":
+            view = "configuration"
     if getattr(p, "legacy", False):
         info.update(inspection_only=True, version_source="SC!VERS")
         if p.version in _SC_CONTROLS:
@@ -161,7 +209,14 @@ def inspect(p, view="overview", name="", offset=0, limit=100):
                 compatibility="legacy_sc",
                 note="旧目录只读解析。未确认 PLC 机型或原版编译兼容性。",
             )
-    if INSPECT_75.fullmatch(p.version):
+    if getattr(p, "headerless", False):
+        info.update(
+            inspection_only=True,
+            headerless=True,
+            version_source="unknown",
+            latin1_fallback=p.legacy_encodings,
+        )
+    if p.version and INSPECT_75.fullmatch(p.version):
         info.update(
             inspection_only=True,
             compatibility="experimental_7_5",
@@ -187,17 +242,24 @@ def inspect(p, view="overview", name="", offset=0, limit=100):
             | dict(id=k, name=title, language=language, source_sha256=digest(code.encode()))
             | _page(code.splitlines(keepends=True), offset, limit)
         )
-    if view == "tree":
+    if view == "configuration":
+        check(getattr(p, "config_rows", None), "工程不含 ASC 配置树")
+        rows = p.config_rows
+    elif view == "tree":
         rows = _tree(p)
     elif view == "tasks":
-        check(p.format == "pro", "仅原生 .pro 保存任务设置")
+        check(
+            p.format == "pro" or getattr(p, "export_metadata", None),
+            "请用原生 .pro 或含配置头的 ASC 查看任务设置",
+        )
         rows = details
     elif view == "variables":
         owners = [p.find(name)] if name else entries
         rows = [{"owner": e["name"], "owner_id": e["id"], **v} for e in owners for v in e["variables"]]
     else:
         rows = [
-            {k: v for k, v in e.items() if k not in ("variables", "editable")}
+            {k: v for k, v in e.items() if k not in ("variables", "editable", "type_definition")}
+            | ({"dut_kind": e["type_definition"]["kind"]} if "type_definition" in e else {})
             | {"variable_count": len(e["variables"])}
             for e in entries
         ]
@@ -230,42 +292,69 @@ def dut(p, name, depth=6, offset=0, limit=100):
             names[obj["name"].casefold()].append(obj)
     rows = []
 
-    def descend(obj, prefix, parents):
-        for v in obj["variables"]:
-            check(len(rows) < 20000, "展开字段过多，请降低 depth")
-            base, dims = _type(v["type"])
-            path = prefix + v["name"]
-            row = dict(
-                path=path, owner_id=obj["id"], level=len(parents), base_type=base, dimensions=dims, **v
-            )
-            rows.append(row)
+    def resolve(row, obj, parents):
+        """Follow aliases without generating fictitious fields or losing array dimensions."""
+        base, dims = _type(row["type"])
+        while True:
+            row.update(base_type=base, dimensions=dims)
             candidates = names.get(base.casefold(), [])
             local = [c for c in candidates if c["library"] == obj["library"]]
             targets = local or candidates
             if not targets:
                 row["resolution"] = "scalar_or_external"
-            elif len(targets) > 1:
+                return None, parents
+            if len(targets) > 1:
                 row["resolution"] = "ambiguous"
                 row["candidate_ids"] = [c["id"] for c in targets]
-            else:
-                target = targets[0]
-                i = target["id"]
-                row["dut_id"] = i
-                if i in parents:
-                    row["resolution"] = "cycle"
-                elif len(parents) >= depth:
-                    row["resolution"] = "depth_limit"
-                else:
-                    row["resolution"] = "expanded"
-                    descend(target, path + ("[]" if dims else "") + ".", parents + (i,))
+                return None, parents
+            target = targets[0]
+            i = target["id"]
+            row["dut_id"] = i
+            if i in parents:
+                row["resolution"] = "cycle"
+                return None, parents
+            if len(parents) >= depth:
+                row["resolution"] = "depth_limit"
+                return None, parents
+            parents = parents + (i,)
+            definition = target.get("type_definition", {})
+            if definition.get("kind") != "alias":
+                row["resolution"] = "enum" if definition else "expanded"
+                return target, parents
+            row.setdefault("aliases", []).append(target["name"])
+            base, other_dims = _type(definition["target"])
+            dims.extend(other_dims)
 
-    descend(root, "", (root["id"],))
-    return dict(
-        id=root["id"],
-        name=root["name"],
-        sha256=p.sha256,
-        incomplete=any(x["resolution"] in ("ambiguous", "depth_limit", "cycle") for x in rows),
-    ) | _page(rows, offset, limit)
+    def descend(obj, prefix, parents):
+        for v in obj["variables"]:
+            check(len(rows) < 20000, "展开字段过多，请降低 depth")
+            path = prefix + v["name"]
+            row = dict(path=path, owner_id=obj["id"], level=len(parents), **v)
+            rows.append(row)
+            target, chain = resolve(row, obj, parents)
+            if target and row["resolution"] == "expanded":
+                descend(target, path + ("[]" if row["dimensions"] else "") + ".", chain)
+
+    meta = dict(id=root["id"], name=root["name"], sha256=p.sha256)
+    target, chain = root, (root["id"],)
+    definition = root.get("type_definition", {})
+    if definition.get("kind") == "alias":
+        meta["definition"] = definition
+        meta["target"] = dict(type=definition["target"])
+        target, chain = resolve(meta["target"], root, chain)
+    if target:
+        enum = target.get("type_definition")
+        if enum:
+            meta.setdefault("definition", dict(kind="enum", initial=enum["initial"]))
+            meta["enum"] = dict(name=target["name"], initial=enum["initial"])
+            rows = [dict(index=i, **m) for i, m in enumerate(enum["members"])]
+        else:
+            descend(target, "", chain)
+    incomplete = any(
+        x.get("resolution") in ("ambiguous", "depth_limit", "cycle")
+        for x in [meta.get("target", {}), *rows]
+    )
+    return meta | dict(incomplete=incomplete) | _page(rows, offset, limit)
 
 
 def main():
@@ -284,6 +373,23 @@ def main():
         with args.path.open("rb") as f:
             data = f.read(128 * 1024 * 1024 + 1)
         check(0 < len(data) <= 128 * 1024 * 1024, "文件为空或超过 128 MiB")
+        if args.view in ("container", "container_strings"):
+            from .container_report import report
+
+            check(suffix == ".pro", "底层容器报告仅适用于 .pro")
+            print(
+                json.dumps(
+                    report(
+                        data,
+                        args.offset,
+                        args.limit,
+                        strings=args.view == "container_strings",
+                        query=args.name,
+                    ),
+                    ensure_ascii=True,
+                )
+            )
+            return
         project = (
             StructureProject(data) if suffix == ".pro" else AscProject(data, suffix, inspection=True)
         )

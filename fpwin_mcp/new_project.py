@@ -176,8 +176,11 @@ def plan(spec):
         check(key not in settings, "重复设置 " + key)
         settings[key] = value
     for port, fields in ports.items():
+        allowed = set(p.config.port_fields.get(port, {}))
+        if port in p.config.receive_base:
+            allowed.update(("buffer_start", "buffer_words"))
         check(
-            isinstance(fields, dict) and fields.keys() <= p.config.port_fields.get(port, {}).keys(),
+            isinstance(fields, dict) and fields.keys() <= allowed,
             "未知串口或串口字段",
         )
         for code, value in p.config.serial_changes(port, **fields).items():

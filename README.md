@@ -10,45 +10,51 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.20.0"><img src="docs/assets/readme-checks.svg" alt="v0.20.0 · 441 local tests passed"></a>
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.21.0"><img src="docs/assets/readme-checks.svg" alt="v0.21.0 · 755 local tests passed"></a>
   <a href="#快速安装"><img src="docs/assets/readme-runtime.svg" alt="Python 3.11+ · MCP stdio"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-win-x64-portable.zip"><strong>下载免安装包</strong></a> ·
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-demo.zip">Demo</a> ·
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.20.0">发布</a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.21.0/FPWIN-MCP-0.21.0-win-x64-portable.zip"><strong>下载免安装包</strong></a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.21.0/FPWIN-MCP-0.21.0-demo.zip">Demo</a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.21.0">发布</a> ·
   <a href="https://amxzzzz.github.io/FPWIN-MCP/">官网</a> ·
   <a href="README.en.md">English</a>
 </p>
 
-**[v0.20.0](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.20.0) · 让 AI 从零编写 GR7 工程**　从空目录规划 FP0R 或 FP-XH 工程，增删、重排 PB，编辑嵌套并联支路，跨块移动网络并保留注释。预检无需模板或 DLL，生成完整 `.fpx` 需要兼容的本地文件后端。[操作指南](docs/gr7-020.md) · [三块测试工程](demo/Branch20.fpx) · [离线验收](docs/offline-validation.md)
+**[v0.21.0](docs/v021.md) · 让 AI 核对 GR7 读回件，离线验证程序改动**　把两份已保存的 `.fpx` 交给 AI，分开检查程序字、布线、注释和时间戳。对支持的指令，还能用相同输入逐次比较修改前后的扫描结果。
+
+[读回件复核](docs/gr7-readback.md) · [GR7 离线仿真](docs/gr7-extra-ops.md) · [FP0R 轴控制字](docs/axis-control.md) · [Pro7 导入网络编辑](docs/pro-edits-extra.md) · [DT 快照核对](docs/dt-recovery.md)
+
+**首次试用**　[让 AI 安装](#让-ai-自主安装)或[手动接入](#先用-demo-试一次)。免安装包包含 Python 和 [9 份合成 Demo](demo/README.md)，无需连接 PLC。
 
 ## 让 AI 自主安装
 
 把下面整段复制给能在本机下载文件、运行命令和配置 MCP 的 AI 助手。首次接入只读随包 Demo，也可以[手动安装](#先用-demo-试一次)。
 
 ```text
-请在本机为当前 AI 客户端安装并配置 FPWIN-MCP，使用 stdio，服务名为 fpwin。
-只读访问随包 demo，不连接 PLC。请直接执行并验证。
+请在本机为当前 AI 客户端安装并配置 FPWIN-MCP v0.21.0，使用 stdio，服务名为 fpwin。
+只读访问随包 demo。不要开启副本写入或独立通讯服务，不连接 PLC。
 
-从 https://github.com/AMXZzzz/FPWIN-MCP/releases/latest 获取最新稳定版。
-Windows x64 下载 *-win-x64-portable.zip 和 SHA256SUMS，校验通过后解压到用户目录。
+从 https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.21.0 获取发布文件。
+Windows x64 下载 FPWIN-MCP-0.21.0-win-x64-portable.zip 和同版 SHA256SUMS。
+核对压缩包的 SHA-256，校验失败就停止。通过后解压到用户目录中的独立文件夹。
 在含 runtime 的目录运行下方自检命令。
 .\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --doctor
 其他平台按该版 README 检查兼容性，支持时用独立 Python 环境安装并做同样的只读自检。
 
-自检通过后，将 --doctor 换成 --config toml（Codex）或 --config json（mcpServers）。
+确认自检返回 0.21.0、74 个只读工具。将 --doctor 换成 --config toml（Codex）或 --config json（mcpServers）。
 先备份客户端配置，只合并 fpwin。相同配置直接复用，同名配置不一致时先问我。
-重新加载后，通过 fpwin 调用 get_project_status 和 list_projects，确认只读且能看到 Mixed.pro。
+重新加载后，通过 fpwin 调用 get_project_status 和 list_projects，确认只读且能看到 9 份 Demo。
+打开 Mixed.pro，检查 Program_1 的第 2 网，报告 DT100 和 DT101 的赋值。
 报告版本、安装路径和验证结果。如需我授权或重启客户端，请说明待完成的步骤。
 ```
 
 ## 先用 Demo 试一次
 
-v0.20.0 Windows x64 免安装包自带 Python 和 [9 份合成样本](demo/README.md)。先用支持 MCP 的 AI 客户端试读 `Mixed.pro`，无需安装松下软件或连接 PLC。
+下面用 `Mixed.pro` 测试客户端能否找到梯形图中的 ST 网络。这个示例无需安装松下软件。
 
-1. **解压**　下载[免安装包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-win-x64-portable.zip)，在含有 `runtime` 的目录打开 PowerShell。
+1. **解压**　下载[免安装包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.21.0/FPWIN-MCP-0.21.0-win-x64-portable.zip)，在含有 `runtime` 的目录打开 PowerShell。
 2. **接入**　运行下方命令，将 `[mcp_servers.fpwin]` 合并到 Codex 配置并重新加载服务。其他客户端可用 [JSON](#连接客户端)。
 3. **提问**　把下方问题发给 AI，核对它能否找到内嵌 ST 网络。
 
@@ -71,11 +77,14 @@ v0.20.0 Windows x64 免安装包自带 Python 和 [9 份合成样本](demo/READM
 | 修改程序 | 复制 POU 和依赖，更新 ST、LD、声明或梯形图内嵌 ST，预检 7.7.4 兼容副本 | [原生编辑](docs/native-edits.md) · [降版](docs/pro7-775.md) |
 | 管理用户库 | 独立读写未保护的 `.sul`，对照工程内的 FB，安装前检查同名库 | [用户库](docs/sul.md) |
 | 核对 PLC 配置 | 区分电脑参数与 PLC 参数，检查串口、缓冲区、保持区、定位表和换型影响 | [硬件配置](docs/plc-configuration.md) · [PMX](docs/pmx.md) |
-| 编写 GR7 | 无模板创建两类 `.fpx`，增删 PB、编辑嵌套分支、转移网络并保留注释 | [GR7 v0.20.0](docs/gr7-020.md) |
+| 编写 GR7 | 无模板规划六组机型，批量修改 PB 和网络。读写完整 `.fpx` 需要兼容的本地文件后端 | [建档与编辑](#让-ai-从零创建-gr7-工程) |
+| 核对 GR7 | 定位首处程序字或网络边界变化，单列网格、注释、启用标志和时间戳差异 | [读回件复核](docs/gr7-readback.md) |
+| 离线仿真 | 指定输入和初值，追踪扫描、断点、步进与子程序。复查分批续跑结果 | [虚拟控制器](docs/gr7-extra-ops.md) · [定位与定时器](examples/verify_gr7_motion.py) |
+| 分析轴控制 | 解读 FP0R 的 F171、F172 控制字，定位调用，估算单轴脉冲曲线 | [轴控制](docs/axis-control.md) |
 | 查松下手册 | 在本机建立 Pro7 和 GR7 索引，查指令、机型支持和原文位置 | [知识库](docs/offline-manual.md) |
 | 离线编译 | 调用已安装的 Pro7 编译独立副本，读取错误、警告、步数并复核结果 | [编译与导出](docs/pro7-automation.md) |
 
-**只读模式 · 65 个工具**　适合查阅和评审。**副本模式 · 108 个工具**　可预览修改、另存并复核。工程服务不连接 PLC。需要设备通信时，单独配置 [MEWTOCOL 服务](docs/mewtocol.md)。
+**只读模式 · 74 个工具**　适合查阅和评审。**副本模式 · 119 个工具**　可预览修改、另存并复核。工程服务不连接 PLC。需要设备通信时，单独配置 [MEWTOCOL 服务](docs/mewtocol.md)。
 
 > [!IMPORTANT]
 > 写入前请核对计划。跨系列换型会将 PLC 硬件配置、串口站号和保持区重置为目标机型默认值。保存副本后仍需在目标版本 Pro7 中全编译。使用云端 AI 客户端前，请确认允许共享工具返回的代码和路径。
@@ -83,7 +92,7 @@ v0.20.0 Windows x64 免安装包自带 Python 和 [9 份合成样本](demo/READM
 <details>
 <summary><strong>按文件格式查看读写范围与限制</strong></summary>
 
-**工程结构**　从对象树追到声明、任务和程序正文。DUT 支持递归展开字段和数组边界。SFC 可查步、转移、动作和分支，未解析的条件单独标记。通过 `inspect_project_structure(path=...)` 只读查看旧工程。本版新增 `SC!VERS` 目录识别，已核对两份旧文件。[7.5.x 仍为合成测试](docs/offline-validation.md#原版-75x-样本)。
+**工程结构**　从对象树追到声明、任务和程序正文。DUT 支持递归展开字段和数组边界。SFC 可查步、转移、动作和分支，未解析的条件单独标记。通过 `inspect_project_structure(path=...)` 只读查看旧工程。支持 `SC!VERS` 目录识别，已核对两份旧文件。[7.5.x 仍为合成测试](docs/offline-validation.md#原版-75x-样本)。
 
 **原生工程编辑**　按[新增计划](docs/native-projects.md#预检新增计划)创建程序、追加全局变量和外部引用、绑定已有任务。也可从其他工程复制程序及依赖，预检重名冲突，更新已有变量和引用。支持[编辑已识别的 SFC 步、转移和分支](docs/native-edits.md#修改-sfc)。保存到新副本后仍需在 Pro7 全编译。
 
@@ -97,16 +106,16 @@ v0.20.0 Windows x64 免安装包自带 Python 和 [9 份合成样本](demo/READM
 
 **FP-XH 定位**　读取 PMX 的 6 个通道和每通道 20 张定位表。按 CPU 能力同步分配 0+1、2+3、4+5 插补组。已启用单轴可编辑 22 个参数和 7 个表字段。保存前可查 F385 调用、数据源和可能覆盖的字段。见 [PMX 操作与复核](docs/pmx.md)。
 
-**GR7 原生读写**　读取 `.fpx` 的 PB、指令、条件关系和三套 I/O 注释。可以重建包含 16/32 位比较、定时器、指定数据指令的混合支路，替换已验证的操作数。另有 97 个 F 编号支持只读结构识别及独立 PB 的结构复原。本版可用图元和助记符独立重建 PB。在一份授权样本上，[只读验证脚本](examples/verify_gr7_blocks.py)复原了 19 个 PB 的 480 个网络，程序字与网格一致。完整 `.fpx` 的外层仍需适用后端。新增的 47 步和 208 步混合网络均已通过 GR7 2.21 打开和重存。见[原生读写](docs/gr7-native.md)和[无 DLL 工作站示例](docs/gr7-portable.md)。
+**GR7 原生读写**　按 PB 和网络号读取指令、条件关系和三套 I/O 注释。可编辑已识别的串并联支路、零步图形和指定操作数。用 [`inspect_gr7_program_body`](docs/gr7-native.md) 独立复核 PB 的程序段和绘图段。`structural_only` 表示只确认结构，无法据此推断执行效果。完整 `.fpx` 的读写仍需[本地文件后端](docs/gr7-portable.md)。
 
-**Pro7 离线编译**　副本模式下可调用 Windows 上的 Control FPWIN Pro 7.7.4 或 7.7.5。每个导入或编译任务均需人工核对并确认 Pro7 的批处理提示。支持读取错误、警告、行号和网络号，完整重建且回读通过才输出编译副本。见[导入和编译实操](docs/pro7-automation.md)。
+**Pro7 离线编译**　副本模式下可调用 Windows 上的 Control FPWIN Pro 7.7.4 或 7.7.5。默认由操作员核对并确认批处理提示。临时服务可单独授权一次指定任务，勿写入常驻配置。支持读取错误、警告、行号和网络号。见[导入和编译实操](docs/pro7-automation.md)。
 
 | 输入 | 可读取与比较 | 可写入新副本 |
 | --- | --- | --- |
 | `.pro` 原生工程 | PLC 型号、系统配置、电脑连接参数、任务、对象、声明、库引用、ST、LD 和 FBD | 从零新建 FP-XH 32k、FP0H 32k、FP0R 16k/32k 工程及 SFC，跨工程移植硬件配置组。新增程序、FB、FUN、DUT、变量和任务绑定，修改声明、部分 SFC、ST 本体和单个图形网络，编辑或插入内嵌 ST，预检并另存 7.7.4 兼容副本。四种已识别的 FP-XH 记录布局额外支持部分通讯、系统和 PMX 定位字段、任务编辑、已核对布局的免模板换型和模板迁移 |
-| `.asc` 导出文件 | 支持的 PRG、FB、FUN、DUT、GVL 及其声明和代码 | ST 本体、LD/FBD 网络、内嵌 ST、已有 GVL 变量的固定地址 |
+| `.asc` 导出文件 | PRG、FB、FUN、DUT、GVL 及已识别的纯配置型 ASC 片段 | ST 本体、LD/FBD 网络、内嵌 ST、已有 GVL 变量的固定地址 |
 | `.zip` 导入包 | 逐个读取包内 ASC，保留其余成员 | 与 ASC 相同，按原成员路径重新封装 |
-| GR7 `.fpx` | 文件头和摘要。整文件后端可用时查 PB、指令、条件和注释。无需后端即可预检新工程 | 创建两类机型的完整文件、增删和排序 PB、局部编辑并联、跨块移动网络并另存。导入 Pro7 后的 `LD_GR` 只读 |
+| GR7 `.fpx` | 无后端可查看文件头、预检合成工程。完整文件后端可用时查 PB、指令、条件、注释及两份工程的差异 | 六组机型建档、PB 增删排序、批量编辑、跨块移动网络。导入 Pro7 后，`LD_GR` 只开放[已验证的网络和字段](docs/pro-edits-extra.md) |
 | 独立 `.sul` 用户库 | FB、FUN、结构体 DUT、GVL、字段、注释和本体 | 新建空库或带对象的库，增删替换对象，编辑 ST、LD 或 FBD。GVL 可替换 |
 | `.pro` 引用的 `lib/*.sul` | 读取缓存中的库对象，核对配套文件摘要 | 通常原样复制库文件，降版时单独列出需转换的库。库缓存只读，单独编辑库需打开对应的 `.sul` |
 
@@ -119,7 +128,7 @@ v0.20.0 Windows x64 免安装包自带 Python 和 [9 份合成样本](demo/READM
 下面的例子只使用随包 Demo 或新建工程。按当前模式展开，复制一条指令即可。
 
 <details>
-<summary><strong>只读模式　·　工程树、调用追踪、内嵌 ST、GR7 预检等 10 个示例</strong></summary>
+<summary><strong>只读模式　·　工程树、调用追踪、内嵌 ST、GR7 仿真等 12 个示例</strong></summary>
 
 | 只读任务 | 可以直接发给 AI 的指令 |
 | --- | --- |
@@ -133,6 +142,8 @@ v0.20.0 Windows x64 免安装包自带 Python 和 [9 份合成样本](demo/READM
 | 安装预检 | 只检查 `Mixed.pro` 中是否登记了 `Demo.sul`，库名用 `Demo`。不要安装。 |
 | GR7 支路 | 检查本机 GR7 文件后端。如果可用，在 `Parallel.fpx` 中定位写入 R10 的网络并解释并联条件。如果不可用，只读取文件头。 |
 | GR7 新建预检 | 用 `inspect_new_gr7_project` 规划 `FP_XH_T` 测试工程。Inputs 用 R8 驱动 R0，Main 用 R0 串联并联组（R1 或 R2）驱动 R20。列出各块的网络数、程序步和本机整文件后端状态。不要写文件。 |
+| 轴控制字 | 用 `decode_motion_control` 分别按 FP0R 的 F172 和 F171 解读 `16#10000010`。为什么一个表示反转，另一个表示绝对定位？不要连接设备。 |
+| 离线扫描 | 在内存中规划 FP0R16 工程，唯一网络为 `{"stages":["X0"],"outputs":[{"coil":"Y0"}]}`。X0、Y0 初值均为关。用 `trace_gr7_program` 让 X0 依次为关、开、关，列出每次的 Y0 值。不保存工程。 |
 
 </details>
 
@@ -154,15 +165,15 @@ v0.20.0 Windows x64 免安装包自带 Python 和 [9 份合成样本](demo/READM
 
 ## 快速安装
 
-| 下载 v0.20.0 | 适用环境 | 如何开始 |
+| 下载 v0.21.0 | 适用环境 | 如何开始 |
 | --- | --- | --- |
-| **[Windows x64 免安装包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-win-x64-portable.zip)** | 希望直接接入 AI 的 Windows 用户 | 解压后按[首次试用](#先用-demo-试一次)操作，内含 Python 运行环境 |
-| [Python 3.12 离线包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-win-amd64-cpython312-offline.zip) | 已装 64 位 CPython 3.12 的 Windows x64 工作站 | 内含依赖，在 `install.py` 所在目录安装 |
-| [源码 ZIP](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-source.zip) | 开发或使用其他受支持的 Python 3.11+ 环境 | 安装时从本机配置的软件源获取依赖 |
-| [Python wheel](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/fpwin_mcp-0.20.0-py3-none-any.whl) | 已有独立 Python 环境 | 使用 pip 安装，依赖另行提供 |
-| [仅下载 9 份 Demo](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/FPWIN-MCP-0.20.0-demo.zip) | 已经接入 MCP 的用户 | 解压后将 `--root` 指向 `demo` |
+| **[Windows x64 免安装包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.21.0/FPWIN-MCP-0.21.0-win-x64-portable.zip)** | 希望直接接入 AI 的 Windows 用户 | 解压后按[首次试用](#先用-demo-试一次)操作，内含 Python 运行环境 |
+| [Python 3.12 离线包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.21.0/FPWIN-MCP-0.21.0-win-amd64-cpython312-offline.zip) | 已装 64 位 CPython 3.12 的 Windows x64 工作站 | 内含依赖，在 `install.py` 所在目录安装 |
+| [源码 ZIP](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.21.0/FPWIN-MCP-0.21.0-source.zip) | 开发或使用其他受支持的 Python 3.11+ 环境 | 安装时从本机配置的软件源获取依赖 |
+| [Python wheel](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.21.0/fpwin_mcp-0.21.0-py3-none-any.whl) | 已有独立 Python 环境 | 使用 pip 安装，依赖另行提供 |
+| [仅下载 9 份 Demo](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.21.0/FPWIN-MCP-0.21.0-demo.zip) | 已经接入 MCP 的用户 | 解压后将 `--root` 指向 `demo` |
 
-[SHA-256 校验清单](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.20.0/SHA256SUMS)　·　[查看发布记录](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.20.0)　·　[免安装包说明](docs/portable.md)
+[SHA-256 校验清单](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.21.0/SHA256SUMS)　·　[查看发布记录](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.21.0)　·　[免安装包说明](docs/portable.md)
 
 ### 免安装包
 
@@ -180,7 +191,7 @@ v0.20.0 Windows x64 免安装包自带 Python 和 [9 份合成样本](demo/READM
 在含有 `install.py` 的目录打开 PowerShell。使用 Git 可直接获取本次发布的源码。已解压源码包或 Python 离线包的用户可跳过此步。
 
 ```powershell
-git clone --branch v0.20.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
+git clone --branch v0.21.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
 Set-Location FPWIN-MCP
 ```
 
@@ -198,7 +209,7 @@ py -3.12 .\install.py --root ".\demo" --output ".\work\demo-copies" --skip-index
 
 如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
 
-安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。v0.20.0 只读模式为 **65** 个，副本模式为 **108** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。v0.21.0 只读模式为 **74** 个，副本模式为 **119** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
 
 **只查工程结构**　取得源码后可直接用 Python 标准库检查工程。下面的命令不安装依赖，也不启动 MCP 服务。
 
@@ -266,7 +277,7 @@ $python = ".\.venv\Scripts\python.exe"
 <details>
 <summary><strong>用随包 Demo 新增程序并复核</strong></summary>
 
-从 Python 离线包或源码安装 v0.20.0 后，在含有 `install.py` 的目录运行以下命令。示例通过真实 MCP 会话读取 `demo/Mixed.pro`，导入三个变量，给已有的 `Program_1` 追加外部声明，新增 `DemoStep` 并绑定到 `Programs`。接着将内嵌 ST 的两个直接地址替换成指向相同地址的变量。示例只生成副本。重复运行请换一个空输出目录。
+从 Python 离线包或源码安装 v0.21.0 后，在含有 `install.py` 的目录运行以下命令。示例通过真实 MCP 会话读取 `demo/Mixed.pro`，导入三个变量，给已有的 `Program_1` 追加外部声明，新增 `DemoStep` 并绑定到 `Programs`。接着将内嵌 ST 的两个直接地址替换成指向相同地址的变量。示例只生成副本。重复运行请换一个空输出目录。
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 examples/native_program.py --output .\work\Named
@@ -355,9 +366,13 @@ $python = ".\.venv\Scripts\python.exe"
 
 > 使用 fpwin 检查本机 GR7 文件后端。在空目录预检一个 FP_XH_T 测试工程，Inputs 用 R8 驱动 R0，Main 用 R0 和并联条件 R1 或 R2 驱动 R20。给网络加注释。后端可用时创建 Lab20.fpx，重新打开，给 Main 增加 R3 并联支路并另存副本。核对 PB 顺序、程序步和注释。不要启动 IDE 或连接 PLC。
 
-`inspect_new_gr7_project` 无需模板或 DLL。`create_gr7_project` 使用同一份规格和预检摘要，生成新文件及校验清单。完整 `.fpx` 需要适用的本地文件后端。可直接试用 [Branch20.fpx](demo/Branch20.fpx) 或按[从零建档与分支编辑指南](docs/gr7-020.md)运行 [MCP 验证示例](examples/verify_v020.py)。
+`inspect_new_gr7_project` 支持 `FP0R16`、`FP0R_C32`、`FP0R_T32`、`FP0R_F32`、`FP0R_C32CTT23` 和 `FP_XH_T`。预检无需模板或 DLL。`create_gr7_project` 按规格和计划摘要生成新文件及校验清单，完整 `.fpx` 需要兼容的本地文件后端。可试用 [Branch20.fpx](demo/Branch20.fpx) 或运行[六组机型示例](examples/verify_v021.py)。
 
 ### 复核 GR7 原生工程
+
+**核对两个版本**　调用 [`compare_gr7_readback`](docs/gr7-readback.md)，传入两份已保存的本地文件路径及 `alignment_offset=0`。先看程序字、网格与分区，再检查重复网络导致的配对歧义。只改时间戳的文件可通过复核。此操作不从 PLC 上载程序。
+
+**预演批量修改**　`inspect_gr7_batch` 可用同一组输入比较改动前后的指定点位。确认变更后用 `edit_gr7_batch` 暂存，再复核副本。`simulate_gr7_controller` 支持在内存里分段运行和回放。`TMX K0` 默认阻止执行，显式指定的假设只适用于仿真。
 
 **直接读取和写回**　先调用 `get_gr7_native_status` 确认后端，再用 `open_project` 打开 `.fpx`，调用 `get_gr7_program`。按 PB 编号和网络号查 `get_gr7_network` 和 `get_gr7_instructions`，设置 `include_flow=true` 读取整个网络的条件关系。每次编辑都传最新的整份文件 `sha256`。核对 `preview_changes` 后调用 `save_project`，再用 `verify_saved_project` 复核。详见[嵌套并联和离线档案指南](docs/gr7-portable.md)。
 
@@ -459,7 +474,7 @@ demo-copies/
 | 编译预检 | `inspect_pro7_build` | 检查已保存的 .pro，列出本机状态及 7.7.4、7.7.5 的处理路径 |
 | 机型模板 | `find_plc_templates` | 在授权目录按目标机型分页试算模板兼容性。命中后仍需检查配置差异 |
 | 工程结构 | `inspect_project_structure`、`get_dut_structure`、`get_sfc_chart` | 查询工程树、声明、任务、DUT 及 SFC 拓扑 |
-| 变量 CSV | `export_variable_csv` | 分页导出变量文本，用新增计划追加或用变量计划更新 GVL |
+| 变量 CSV | `export_variable_csv`、`save_variable_csv`¹ | 预览并按页另存变量，支持 MCP 六列格式及 Pro7 七列全局变量格式 |
 | 原生新增 | `inspect_pro7_additions`、`save_pro7_additions`¹ | [新增程序、FB、FUN、DUT、GVL 变量和任务绑定](docs/native-edits.md) |
 | 跨工程复制 | `inspect_pro7_copy`、`save_pro7_copy`¹ | 追踪依赖、复用相同对象、检查冲突，按需绑定任务 |
 | 声明更新 | `inspect_pro7_variables`、`save_pro7_variables`¹ | 修改名称、注释、地址、初值或类型，按 CSV 更新 GVL |
@@ -471,7 +486,10 @@ demo-copies/
 | 用户库写入¹ | `create_sul_library`、`edit_sul_object` | 新建用户库，暂存单对象的新增、替换或移除 |
 | GR7 | `inspect_gr7_project`、`get_gr7_native_status` | 不切换工程即可查看文件头，检查本机文件组件 |
 | GR 梯形图 | `get_gr7_program`、`get_gr7_network`、`search_gr7_devices`、`get_gr7_steps`、`get_gr7_instructions` | 查网络、图元、地址引用、程序字及指令条件关系。前三个也可查 Pro7 转换稿 |
-| GR7 建档 | `inspect_new_gr7_project`、`create_gr7_project`¹ | 从空目录创建 FP0R C32CTT23 或 FP-XH T 的完整 `.fpx`、PB、网络和注释 |
+| GR7 建档 | `inspect_new_gr7_project`、`create_gr7_project`¹ | 无模板规划六组 FP0R、FP-XH 机型，检查文件后端后生成完整工程 |
+| GR7 批量编辑 | `inspect_gr7_batch`、`edit_gr7_batch`¹ | 预检多步编辑，比较修改前后的观察点，再按摘要暂存 |
+| GR7 读回件 | `compare_gr7_readback` | 对比两份已保存的工程，按位置及唯一匹配关系定位 PB 和网络差异 |
+| GR7 离线仿真 | `trace_gr7_program`、`simulate_gr7_controller` | 跟踪扫描、观察点、断点和回放，核对初值、执行范围及模型假设 |
 | GR7 整块编辑¹ | `edit_gr7_program_block` | 新增、删除、重命名、调整顺序、启停与复制 PB |
 | GR7 分支与跨块编辑¹ | `edit_gr7_network`、`transfer_gr7_networks` | 局部编辑并联支路、嵌套输出和操作数，按范围移动或复制网络及注释 |
 | GR7 程序块 | `inspect_gr7_program_body` | 独立编解码 `networks` 或 `body`，也可按名称导出已打开工程的 PB |
@@ -490,6 +508,8 @@ demo-copies/
 | 配置读取 | `get_plc_configuration`、`get_system_registers`、`get_communication_parameters`、`get_plc_serial_ports` | PLC 型号、系统字段、电脑及 PLC 端口参数 |
 | 配置对比 | `compare_plc_configuration`、`inspect_plc_migration` | 字段差异、保持区影响与模板或免模板适配检查 |
 | 免模板换型¹ | `save_plc_migration` | 核对计划、专属字段和目标机型，另存 FP-XH、FP0H 或 FP0R 副本 |
+| FP0R 控制字 | `decode_motion_control`、`encode_motion_control` | 解读和生成支持的 F171、F172 控制字，核对通道端子与方向 |
+| FP0R 轴分析 | `inspect_axis_configuration`、`analyze_axis_logic`、`simulate_axis_motion` | 查脉冲通道配置、调用与参数，离线估算单轴理想曲线 |
 | 定位读取 | `get_pmx_configuration`、`get_pmx_table`、`get_pmx_runtime_writes` | 通道、轴参数、定位表与 F385 写入位置 |
 | PMX 通道 | `inspect_pmx_channels`、`save_pmx_channels`¹ | 同步启用位及脉冲输出分配，保留轴和表参数 |
 | PLC 以太网 | `get_plc_ethernet`、`set_plc_ethernet`¹ | 按组读取和暂存地址、端口、DNS 和时间同步设置 |
@@ -507,7 +527,7 @@ demo-copies/
 
 ### 独立的 MEWTOCOL 工具
 
-单独启动 `fpwin_mcp.mewtocol` 才会注册以下接口，不计入上面的 65 / 108 个工程工具。先用[模拟器配置](docs/mewtocol.md#用模拟器试用)试用，不需 PLC 或网络。
+单独启动 `fpwin_mcp.mewtocol` 才会注册以下接口，不计入上面的 74 / 119 个工程工具。先用[模拟器配置](docs/mewtocol.md#用模拟器试用)试用，不需 PLC 或网络。
 
 <details>
 <summary><strong>独立通讯服务　·　端口、采样和受限 DT 写入</strong></summary>
@@ -517,20 +537,30 @@ demo-copies/
 | 离线帧判别 | `identify_panasonic_protocol` | 区分 C-NET 标签与 MEWTOCOL-COM 读应答，离线核对单帧和按字读取的多帧记录，不访问端口 |
 | 本机端口与单站检查 | `list_mewtocol_ports`、`probe_mewtocol_target` | 枚举本机串口。仅对启动时指定的目标进行一次授权读取 |
 | 查询 | `get_mewtocol_status`、`read_mewtocol_dt`、`monitor_mewtocol_dt` | DT 读数、限次采样和变化记录 |
-| 分帧与趋势 | `read_mewtocol_range`、`monitor_mewtocol_points` | 一次读至多 1024 字，联合采样 DT、特殊 DT、触点，返回 CSV 文本 |
-| 按启动参数开放 | `read_mewtocol_cpu`、`monitor_mewtocol_contacts`、`monitor_mewtocol_sd` | CPU 状态、指定 R/X/Y 和特殊 DT 的只读监视。串口和 UDP 仅开放读取 |
-| 模拟器或 TCP 明确指定可写区间 | `preview_mewtocol_write`、`apply_mewtocol_write` | 计划校验、写前复读、单次写入及回读。已通过模拟器和本机 TCP 回环，未联机验证 |
+| 分帧与趋势 | `read_mewtocol_range`、`monitor_mewtocol_points` | 一次读至多 1,024 字，多点轮询可按条件或变化停止，支持触发后采样与 CSV。跨帧采样可能漏掉短脉冲 |
+| 按启动参数开放 | `read_mewtocol_cpu`、`monitor_mewtocol_contacts`、`monitor_mewtocol_sd` | 只读监视 CPU 状态、指定 R/X/Y 和特殊 DT。普通串口和 UDP 仅开放读取 |
+| USB 隔离台架 | `preview_usb_dt_test`、`apply_usb_dt_test` | 启动时单独授权一个已确认空闲的非保持 DT 字。固定测试 0 → 1 → 0，回读确认。默认关闭 |
+| DT 备份 | `backup_mewtocol_dt`、`compare_mewtocol_dt_backup`、`rehearse_mewtocol_restore` | 明确授权目录和范围。两次读取一致才保存，可在内存逐字复核恢复结果 |
+| 快照核对 | `inspect_mewtocol_recovery` | [离线核对](docs/dt-recovery.md)两份同址同长快照，按连续变化和当前写区边界分组。不会访问 PLC 或生成写入计划 |
+| 恢复预览 | `preview_mewtocol_restore` | 仅允许已授权原地址的 1～8 字，需用一次性计划另行执行。USB 写入默认关闭 |
+| 轴状态 | `monitor_axis_status` | FP0R 按通道读经过值，FP-XH 需给出工程中已确认的位置镜像地址 |
+| 仅内存仿真 | `preview_simulated_relays`、`apply_simulated_relays` | 预览并更新模拟器内指定的 R 触点，不能强制实机 I/O |
+| 显式授权的 DT 写入 | `preview_mewtocol_write`、`apply_mewtocol_write` | 在模拟器、TCP 或指定的 FP-XH USB 台架上按计划核对、单次写入和回读。USB 需单独授权普通 DT 写区及备份目录 |
 
 </details>
 
 ## 验证与限制
 
-[v0.20.0 离线验收](docs/offline-validation.md)通过 **441 项自动测试**。GR7 2.21 打开并另存了从零生成的 FP0R 和 FP-XH 两份合成工程，除时间字段外逐字节一致。Pro7 7.7.4 与 7.7.5 分别全编译 15 和 10 份测试副本，合计 **0 错误、13 条警告**。其中降版的五图 SFC 在原版 7.7.4 中为 1,286 步、0 错误、0 警告。未连接实机。
+[v0.21.0 验收说明](docs/v021.md)覆盖 **755 项自动回归**。六组机型的合成样本共核对 1,536 对离线扫描结果。仿真只覆盖已实现的指令和显式输入，不能替代目标 IDE 编译、实际时序和机械验证。
+
+[独立通讯服务](docs/mewtocol.md)在 FP-XH 隔离台架上核对了 USB 读取、单个空闲 DT 字的写入、回读与恢复。整段恢复只做过内存演练。快照不含程序或系统配置。程序上载由原厂 GR7 完成。MCP 不提供实机程序上下载、在线断点调试或专用 C-NET 编程会话。
 
 <details>
 <summary><strong>以往版本、用户库和其他回归验证</strong></summary>
 
-[0.18.0 验收记录](docs/status.md#0180-验收)覆盖 365 项自动测试。运行 [verify_v018.py](examples/verify_v018.py) 可从空目录生成并回读两份 FP0R 测试工程。编译时可用 [get_pro7_status](docs/pro7-automation.md) 查询弹窗、进程、脚本和日志。MCP 服务自身不会点击。
+[以往离线验收](docs/offline-validation.md)记录了 25 份 Pro7 7.7.4 和 7.7.5 全编译结果，以及 GR7 2.21 对两份合成工程的打开与重存验证。
+
+[0.18.0 验收记录](docs/status.md#0180-验收)覆盖 365 项自动测试。运行 [verify_v018.py](examples/verify_v018.py) 可从空目录生成并回读两份 FP0R 测试工程。
 
 [0.17.0 验收记录](docs/status.md#0170-验收)覆盖从零创建、配置移植、多记录正文和 SFC。运行 [new_project.py](examples/new_project.py) 可在空目录生成 6 份测试工程。在 Python 3.12 环境，计数程序、配置移植副本、分支 SFC 及其 7.7.4 格式副本与 IDE 测试输入逐字节相同。在 Pro7 7.7.5.0 上的结果分别为 73、73、192、192 步，均为 0 错误、0 警告。免安装包用 Python 3.14 重建时，压缩结果和部分 GUID 有差异，六份程序与配置一致。7.7.4 IDE 尚未复编这些新样本。
 
@@ -556,7 +586,7 @@ v0.14.0 在 Windows x64、Python 3.12 环境中通过 **215 项本地测试**。
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 `fpwin_mcp` 或客户端启动后退出 | 核对 `command` 是否指向本包的 `runtime` 或 `.venv` 内的解释器，重新生成配置并运行 `--doctor` |
-| 仅有 65 个工具 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
+| 仅有 74 个工具 | 当前为只读会话。需另存时使用 `--output` 重新生成配置并重启该 MCP 进程 |
 | 无法打开或版本不符 | 检查是否为受支持的工程、导出文件或导入包。`list_projects` 会显示扩展名匹配的候选 ZIP |
 | 索引或分片无法扩展 | 保留预览差异，改用 ASC 导入或在 Pro7 内编辑。不要手动扩展二进制记录 |
 | 工程、库或差异摘要已变化 | 先保留差异，再重新打开最新文件，按最新内容重新应用并预览 |

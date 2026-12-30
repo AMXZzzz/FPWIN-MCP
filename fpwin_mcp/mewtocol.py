@@ -13,9 +13,10 @@ import time
 from dataclasses import dataclass
 from functools import reduce
 from operator import xor
+from pathlib import Path
 from threading import Lock
 
-from pydantic import StrictInt
+from pydantic import StrictBool, StrictInt
 
 from .project import check
 
@@ -41,9 +42,16 @@ class _ReplyError(ValueError):
         self.code = code
 
 
+def _station_code(station):
+    # FP-XH Communication manual §11.2. EE is a 1:1 address, not station 00 or 01.
+    if station == "EE":
+        return b"EE"
+    check(type(station) is int and 1 <= station <= 32, "数字站号需为 1..32")
+    return f"{station:02d}".encode("ascii")
+
+
 def _frame(station, text):
-    check(type(station) is int and 1 <= station <= 32, "站号需为 1..32")
-    data = f"%{station:02d}{text}".encode("ascii")
+    data = b"%" + _station_code(station) + text.encode("ascii")
     check(len(data) + 3 <= MAX_FRAME, "仅支持 MEWTOCOL-COM 单帧")
     return data + f"{reduce(xor, data):02X}\r".encode("ascii")
 
@@ -67,9 +75,9 @@ def _checked_text(station, packet, header, minimum):
         or b"\r" in packet[:-1]
     ):
         raise _ReplyError("invalid_frame", "MEWTOCOL 帧长度或结束符异常")
-    if packet[:1] != header.encode("ascii") or not re.fullmatch(rb"[0-9]{2}", packet[1:3]):
+    if packet[:1] != header.encode("ascii") or not re.fullmatch(rb"[0-9]{2}|EE", packet[1:3]):
         raise _ReplyError("invalid_frame", "MEWTOCOL 帧头不符")
-    if packet[1:3] != f"{station:02d}".encode("ascii"):
+    if packet[1:3] != _station_code(station):
         raise _ReplyError("wrong_station", "MEWTOCOL 返回站号不符")
     if packet[-3:-1] != f"{reduce(xor, packet[:-3]):02X}".encode("ascii"):
         raise _ReplyError("bcc_mismatch", "MEWTOCOL BCC 不匹配")
@@ -117,33 +125,52 @@ def _udp(host, port, packet):
         return conn.recv(MAX_FRAME + 1)
 
 
-def _serial(target, packet):
+def _serial_connection(target):
     import serial
 
-    with serial.Serial(
+    if target.station == "EE":
+        _direct_adapter(target.serial_port)
+    return serial.Serial(
         port=target.serial_port,
         baudrate=target.baudrate,
         bytesize=target.data_bits,
         parity=target.parity,
         stopbits=target.stop_bits,
-        timeout=2.0,
+        timeout=target.serial_timeout,
         write_timeout=2.0,
-    ) as conn:
-        check(conn.write(packet) == len(packet), "串口请求不完整")
-        # Bound the entire response, not just a single byte of a fragmented response.
-        deadline = time.monotonic() + 2.0
-        data = bytearray()
-        while not data.endswith(b"\r"):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("串口响应超时")
+    )
+
+
+def _serial_packet(conn, packet, timeout):
+    check(conn.write(packet) == len(packet), "串口请求不完整")
+    # Bound the entire response, not just a single byte of a fragmented response.
+    deadline = time.monotonic() + timeout
+    data = bytearray()
+    while not data.endswith(b"\r"):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("串口响应超时")
+        # pySerial reconfigures the port on every timeout assignment on Windows.
+        # Drain only bytes already queued. A second frame here is unsolicited.
+        queued = getattr(conn, "in_waiting", 0)
+        if type(queued) is int and queued > 0:
+            part = conn.read(min(queued, MAX_FRAME + 1 - len(data)))
+        else:
             conn.timeout = remaining
             part = conn.read(1)
-            if not part:
-                raise TimeoutError("串口响应超时")
-            data += part
-            check(len(data) <= MAX_FRAME, "串口响应过长")
-        return bytes(data)
+        if not part:
+            raise TimeoutError("串口响应超时")
+        data += part
+        check(len(data) <= MAX_FRAME, "串口响应过长")
+        check(b"\r" not in part[:-1], "串口返回额外数据")
+        if time.monotonic() > deadline:
+            raise TimeoutError("串口响应超时")
+    return bytes(data)
+
+
+def _serial(target, packet):
+    with _serial_connection(target) as conn:
+        return _serial_packet(conn, packet, target.serial_timeout)
 
 
 def _point(label):
@@ -209,6 +236,17 @@ class _Simulator:
         command = _parse(self.station, packet)
         if command == "#RT":
             return _frame(self.station, "$RT" + self.cpu)
+        if command.startswith("#WCP"):
+            # WUME-MEWCP 1.3.5. Only the in-memory peer accepts this exercise.
+            check(
+                re.fullmatch(r"#WCP[1-8](?:R[0-9]{3}[0-9A-F][01]){1,8}", command),
+                "模拟 WCP 触点格式错误",
+            )
+            count = int(command[4])
+            changes = {command[p : p + 5]: command[p + 5] == "1" for p in range(5, len(command), 6)}
+            check(len(command) == 5 + 6 * count and len(changes) == count, "模拟 WCP 触点数量或地址错误")
+            self.contacts.update(changes)
+            return _frame(self.station, "$WC")
         if command.startswith(("#RCS", "#RCP")):
             count = 1 if command[3] == "S" else int(command[4])
             data = command[4:] if command[3] == "S" else command[5:]
@@ -241,9 +279,9 @@ class _Simulator:
 
 @dataclass(frozen=True)
 class Target:
-    read_dt: tuple[int, int]
+    read_dt: tuple[int, int] | None
     write_dt: tuple[int, int] | None = None
-    station: int = 1
+    station: int | str = 1
     host: str = ""
     port: int = 0
     udp: bool = False
@@ -255,6 +293,12 @@ class Target:
     read_sd: tuple[int, int] | None = None
     contacts: tuple[str, ...] = ()
     cpu: bool = False
+    simulate_write_r: tuple[str, ...] = ()
+    serial_timeout: int = 2
+    usb_test_dt: int | None = None
+    backup_dir: Path | None = None
+    usb_write: bool = False
+    axis_family: str | None = None
 
     @property
     def mode(self):
@@ -263,14 +307,85 @@ class Target:
         )
 
     def __post_init__(self):
-        check(type(self.station) is int and 1 <= self.station <= 32, "站号需为 1..32")
-        lo, hi = self.read_dt
-        check(0 <= lo <= hi <= 99999, "请指定有效 DT 范围")
+        _station_code(self.station)
+        check(self.station != "EE" or self.serial_port, "EE 仅限松下 PIDSX USB 一对一直连")
+        check(
+            type(self.serial_timeout) is int and 1 <= self.serial_timeout <= 10, "串口超时需为 1..10 秒"
+        )
+        if self.read_dt is None:
+            check(
+                self.cpu
+                and (
+                    self.serial_port
+                    or (self.mode == "simulation" and self.axis_family == "FP0R" and self.read_sd)
+                )
+                and not self.write_dt,
+                "须指定 DT 范围或启用串口 CPU 查询",
+            )
+        else:
+            lo, hi = self.read_dt
+            check(0 <= lo <= hi <= 99999, "请指定有效 DT 范围")
         if self.write_dt is not None:
             start, end = self.write_dt
-            check(lo <= start <= end <= hi, "可写 DT 区间必须包含在可读区间中")
+            check(
+                self.read_dt and self.read_dt[0] <= start <= end <= self.read_dt[1],
+                "可写 DT 区间必须包含在可读区间中",
+            )
         check(not self.udp or self.host, "UDP 须指定目标")
-        check(not (self.udp or self.serial_port) or not self.write_dt, "串口和 UDP 仅支持只读监视")
+        if self.backup_dir is not None:
+            check(
+                self.read_dt
+                and self.cpu
+                and self.mode in {"simulation", "serial"}
+                and (not self.serial_port or self.station == "EE"),
+                "DT 快照须授权 CPU 和 DT，限模拟或 PIDSX USB 直连",
+            )
+            root = Path(self.backup_dir)
+            check(
+                root.is_absolute()
+                and not root.drive.startswith("\\\\")
+                and root.is_dir()
+                and root.resolve() == root,
+                "快照目录必须是已存在的本地绝对目录，不能是链接",
+            )
+            object.__setattr__(self, "backup_dir", root)
+        if self.usb_write:
+            check(
+                self.serial_port
+                and self.station == "EE"
+                and self.cpu
+                and self.backup_dir
+                and self.usb_test_dt is None
+                and self.axis_family in (None, "FP-XH")
+                and self.write_dt
+                and self.write_dt[1] <= 32764
+                and self.write_dt[1] - self.write_dt[0] < MAX_WRITE,
+                "USB 写入仅限 FP-XH 台架单独授权的 1..8 个普通 DT 字，须指定 --backup-dir、--cpu 和 EE",
+            )
+        else:
+            check(
+                not (self.udp or self.serial_port) or not self.write_dt, "串口和 UDP 不支持 --write-dt"
+            )
+        if self.axis_family is not None:
+            check(
+                self.axis_family in ("FP0R", "FP-XH")
+                and self.cpu
+                and (self.read_sd if self.axis_family == "FP0R" else self.read_dt),
+                "轴监控需 --cpu，FP0R 需 --read-sd，FP-XH 需 --read-dt",
+            )
+        if self.usb_test_dt is not None:
+            point = self.usb_test_dt
+            check(
+                self.serial_port
+                and self.station == "EE"
+                and self.cpu
+                and type(point) is int
+                and 0 <= point <= 32764
+                and self.read_dt == (point, point)
+                and not self.read_sd
+                and not self.contacts,
+                "USB 测试只允许 EE 直连、--cpu 和单个同址 --read-dt，须先确认是空闲的非保持用户字",
+            )
         if self.read_sd is not None:
             left, right = self.read_sd
             check(0 <= left <= right <= 99999, "请指定特殊 DT 的绝对编号范围")
@@ -279,6 +394,15 @@ class Target:
                     self.write_dt[1] < left or self.write_dt[0] > right, "写入范围不能覆盖指定的特殊 DT"
                 )
         normalized = tuple(_point(label) for label in self.contacts)
+        if self.simulate_write_r:
+            allowed = [_point(p) for p in self.simulate_write_r]
+            check(
+                self.mode == "simulation"
+                and all(p.startswith("R") for p in allowed)
+                and len(allowed) == len(set(allowed))
+                and set(allowed) <= set(normalized),
+                "模拟写入仅允许 --simulate 和 --contacts 中明确列出的 R 地址",
+            )
         check(
             len(normalized) <= 256 and len(set(normalized)) == len(normalized), "触点重复或超过 256 个"
         )
@@ -314,19 +438,26 @@ class Target:
                 data_bits=self.data_bits,
                 parity=self.parity,
                 stop_bits=self.stop_bits,
+                timeout_seconds=self.serial_timeout,
             )
             if self.serial_port
             else None,
             read_sd=list(self.read_sd) if self.read_sd else None,
             contacts=list(self.contacts),
+            simulate_write_r=list(self.simulate_write_r),
             cpu=self.cpu,
             station=self.station,
+            addressing="usb_one_to_one" if self.station == "EE" else "numbered",
             host=self.host or None,
             port=self.port or None,
-            read_dt=list(self.read_dt),
+            read_dt=list(self.read_dt) if self.read_dt else None,
             write_dt=list(self.write_dt) if self.write_dt else None,
-            max_read_words=MAX_READ,
-            max_range_words=MAX_BLOCK,
+            usb_test_dt=self.usb_test_dt,
+            backup_enabled=self.backup_dir is not None,
+            usb_write=self.usb_write,
+            axis_family=self.axis_family,
+            max_read_words=MAX_READ if self.read_dt or self.read_sd else 0,
+            max_range_words=MAX_BLOCK if self.read_dt or self.read_sd else 0,
             max_write_words=MAX_WRITE if self.write_dt else 0,
         )
 
@@ -337,12 +468,16 @@ class Monitor:
         self.lock = Lock()
         self.peer = _Simulator(target.station) if target.mode == "simulation" else None
         self.pending = None
+        self._usb_plan = None
+        self._channel = None
 
     def _exchange(self, text):
         t = self.target
         frame = _frame(t.station, text)
         if self.peer:
             reply = self.peer(frame)
+        elif self._channel is not None:
+            reply = _serial_packet(self._channel, frame, t.serial_timeout)
         elif t.serial_port:
             reply = _serial(t, frame)
         else:
@@ -353,7 +488,10 @@ class Monitor:
         limits = (
             self.target.write_dt if write else self.target.read_sd if special else self.target.read_dt
         )
-        check(limits is not None, "未启用特殊 DT 监视" if special else "未启用写入")
+        check(
+            limits is not None,
+            "未启用特殊 DT 监视" if special else "未启用写入" if write else "未启用 DT 读取",
+        )
         check(
             type(start) is int
             and type(count) is int
@@ -495,14 +633,55 @@ class Monitor:
             groups.append(("RC", list(contacts.values())[i : i + 8]))
         return labels, groups
 
-    def trend(self, points, samples=3, interval_ms=500, include_csv=False):
+    def trend(
+        self,
+        points,
+        samples=3,
+        interval_ms=500,
+        include_csv=False,
+        *,
+        stop_when=None,
+        stop_on_change=None,
+        post_samples=0,
+    ):
         labels, groups = self._groups(points)
         check(type(samples) is int and type(include_csv) is bool, "采样参数错误")
         if samples != 1:
             _sample_limits(samples, interval_ms)
         check(len(groups) * samples <= 256, "总请求超过 256 帧，请减少离散点或采样次数")
+        # Validate before opening any transport. Only already selected points can trigger.
+        predicates = {}
+        if stop_when is not None:
+            check(isinstance(stop_when, dict) and stop_when, "stop_when 必须包含条件")
+            for point, value in stop_when.items():
+                name = point.upper() if isinstance(point, str) else ""
+                check(name in labels and name not in predicates, "条件点重复或未列入 points")
+                if name.startswith(("DT", "SD")):
+                    check(type(value) is int and 0 <= value <= 65535, "DT/SD 条件需为无符号字")
+                else:
+                    check(type(value) is bool, "触点条件需为布尔值")
+                predicates[name] = value
+        changes = []
+        if stop_on_change is not None:
+            check(
+                isinstance(stop_on_change, list) and stop_on_change and samples >= 2,
+                "变化触发需指定点名并至少采样两次",
+            )
+            for point in stop_on_change:
+                name = point.upper() if isinstance(point, str) else ""
+                check(name in labels and name not in changes, "变化点重复或未列入 points")
+                changes.append(name)
+        check(
+            type(post_samples) is int
+            and 0 <= post_samples < samples
+            and (post_samples == 0 or predicates or changes),
+            "触发后采样次数无效",
+        )
+        fired = None
         rows = []
-        with self.lock:
+        from .dt_snapshot import session
+
+        with self.lock, session(self):
             begin = time.monotonic()
             for i in range(samples):
                 if i:
@@ -523,6 +702,12 @@ class Monitor:
                         changed=[n for n in labels if i and rows[-1]["values"][n] != values[n]],
                     )
                 )
+                if fired is None and (predicates or changes):
+                    matched = all(values[n] == expected for n, expected in predicates.items())
+                    if matched and (not changes or any(n in changes for n in rows[-1]["changed"])):
+                        fired = i + 1
+                if fired is not None and len(rows) >= fired + post_samples:
+                    break
         summary = {}
         for label in labels:
             seq = [r["values"][label] for r in rows]
@@ -539,6 +724,17 @@ class Monitor:
             samples=rows,
             summary=summary,
         )
+        if changes or predicates:
+            result["trigger"] = dict(
+                sample=fired,
+                matched=fired is not None,
+                stop_when=predicates,
+                stop_on_change=changes,
+                post_requested=post_samples,
+                post_captured=len(rows) - fired if fired else 0,
+                sample_limit=samples,
+                plc_paused=False,
+            )
         if include_csv:
             # Labels were parsed above, so each field can contain only ASCII letters/digits.
             result["csv"] = (
@@ -566,28 +762,167 @@ class Monitor:
         check(re.fullmatch(r"\$RC[01]+", data) and len(data) == 3 + len(points), "触点应答错误")
         return {name: bit == "1" for name, bit in zip(points, data[3:], strict=True)}
 
+    def simulate_relays(self, changes, plan_id=None):
+        """Two-phase test with a fixed in-memory peer, never a wire transport."""
+        with self.lock:
+            plan, self.pending = self.pending, None
+            peer = self.peer
+            check(
+                self.target.mode == "simulation"
+                and isinstance(peer, _Simulator)
+                and self.target.simulate_write_r,
+                "未启用内部继电器模拟写入",
+            )
+            check(
+                isinstance(changes, dict)
+                and 1 <= len(changes) <= 8
+                and all(type(v) is bool for v in changes.values()),
+                "请提供 1..8 个布尔值",
+            )
+            permitted = {_point(p) for p in self.target.simulate_write_r}
+            points = {_point(name): v for name, v in changes.items()}
+            check(len(points) == len(changes) and points.keys() <= permitted, "地址重复或不在模拟许可内")
+            keys = sorted(points)
+
+            def exchange(body):
+                return _parse(self.target.station, peer(_frame(self.target.station, body)))
+
+            def read():
+                answer = exchange("#RCP" + str(len(keys)) + "".join(keys))
+                check(
+                    re.fullmatch(r"\$RC[01]+", answer) and len(answer) == len(keys) + 3,
+                    "模拟触点应答错误",
+                )
+                return dict(zip(keys, [v == "1" for v in answer[3:]], strict=True))
+
+            before = read()
+            summary = dict(
+                mode="simulation", live_verified=False, area="R", before=before, requested=points
+            )
+            if plan_id is None:
+                check(before != points, "模拟触点值未改变")
+                key = secrets.token_hex(16)
+                self.pending = (key, time.monotonic() + TTL, "R", before.copy(), points.copy())
+                return summary | dict(written=False, plan_id=key, ttl_seconds=TTL)
+            check(
+                plan
+                and (plan[0], *plan[2:]) == (plan_id, "R", before, points)
+                and time.monotonic() < plan[1],
+                "模拟写入计划无效、已过期或值已发生变化",
+            )
+            response = exchange("#WCP" + str(len(keys)) + "".join(k + str(int(points[k])) for k in keys))
+            check(response == "$WC", "模拟 WCP 应答不符")
+            actual = read()
+            return summary | dict(written=True, actual=actual, verified=actual == points)
+
     def preview(self, start, values):
         with self.lock:
-            self.pending = None
-            self._range(start, len(values), True)
-            _words(values)
-            before = self._read(start, len(values))
-            check(before != values, "目标值与当前值相同，无需写入")
-            key = secrets.token_hex(16)
-            self.pending = (key, time.monotonic() + TTL, start, tuple(before), tuple(values))
-            return dict(
-                target=self.target.info(),
-                plan_id=key,
-                ttl_seconds=TTL,
-                start=start,
-                before=before,
-                values=list(values),
-                written=False,
-            )
+            if self.target.usb_write:
+                from .dt_snapshot import prepare
+
+                return prepare(self, start, values)
+            return self._preview(start, values)
+
+    def _preview(self, start, values, restoring=None):
+        self.pending = None
+        self._range(start, len(values), True)
+        _words(values)
+        before = self._read(start, len(values))
+        check(before != values, "目标值与当前值相同，无需写入")
+        key = secrets.token_hex(16)
+        self.pending = (key, time.monotonic() + TTL, start, tuple(before), tuple(values), restoring)
+        return dict(
+            target=self.target.info(),
+            plan_id=key,
+            ttl_seconds=TTL,
+            start=start,
+            before=before,
+            values=list(values),
+            written=False,
+        )
+
+    def usb_test(self, plan_id=None):
+        """A single fixed zero/one/zero test. No generic serial writes or reconnects."""
+        with self.lock:
+            target = self.target
+            point = target.usb_test_dt
+            check(point is not None, "未启用独立 USB 测试")
+            plan, self._usb_plan = self._usb_plan, None
+            if plan_id is not None:
+                check(
+                    plan and plan_id == plan[0] and time.monotonic() < plan[1],
+                    "USB 测试计划无效、已使用或已过期",
+                )
+            area = self._range(point, 1)
+            item = _direct_adapter(target.serial_port)
+            identity = (getattr(item, "location", None), getattr(item, "serial_number", None))
+            check(any(identity), "无法核对 USB 位置或设备标识，测试已取消")
+            with _serial_connection(target) as conn:
+                attached = _direct_adapter(target.serial_port)
+                check(
+                    identity
+                    == (getattr(attached, "location", None), getattr(attached, "serial_number", None)),
+                    "USB 设备已更换",
+                )
+
+                def exchange(command):
+                    frame = _frame(target.station, command)
+                    return _parse(target.station, _serial_packet(conn, frame, target.serial_timeout))
+
+                def read_word():
+                    reply = exchange("#RDD" + area)
+                    check(reply.startswith("$RD"), "USB 测试读取应答不符")
+                    return _decode(reply[3:], 1)[0]
+
+                status = _status(exchange("#RT"))
+                check(
+                    status["model_code"] == "20"
+                    and status["capacity_code"] == "32"
+                    and not status["test_mode"]
+                    and not status["self_diagnostic_code"]
+                    and set(status["errors"]) <= {"battery", "battery_held"},
+                    "目标 CPU 代码或诊断状态不满足 FP-XH 32k 台架测试条件",
+                )
+                if plan_id is not None:
+                    check((identity, status) == plan[2:], "USB 设备、CPU 或状态已改变，未发送写入")
+                check(read_word() == 0, "仅测试预先确认空闲且原值为零的 DT，未发送写入")
+                result = dict(
+                    target=target.info(), cpu=status, dt=point, before=0, test_value=1, restore_value=0
+                )
+                if plan_id is None:
+                    key = secrets.token_hex(16)
+                    self._usb_plan = (key, time.monotonic() + TTL, identity, status)
+                    return result | dict(plan_id=key, ttl_seconds=TTL, written=False)
+                check(time.monotonic() < plan[1], "USB 测试计划已过期，未发送写入")
+                phase = "写入测试值"
+                try:
+                    check(exchange("#WDD" + area + _words([1])) == "$WD", "写入应答不符")
+                    phase = "核对测试值"
+                    actual = read_word()
+                    check(actual == 1, "测试回读值不符")
+                    # Never overwrite a third-party change detected before restoration.
+                    phase = "恢复前复核"
+                    check(read_word() == 1, "测试值已改变")
+                    phase = "恢复原值"
+                    check(exchange("#WDD" + area + _words([0])) == "$WD", "恢复应答不符")
+                    phase = "核对原值"
+                    final = read_word()
+                    check(final == 0, "恢复回读值不符")
+                except (ValueError, OSError) as exc:
+                    raise RuntimeError(
+                        f"DT{point} 在{phase}时异常，原值 0，测试值 1，恢复未确认。请先只读核对，禁止自动重试。"
+                    ) from exc
+                return result | dict(
+                    written=True, actual=actual, final=final, restored=True, verified=True
+                )
 
     def apply(self, plan_id, start, values):
         with self.lock:
             plan, self.pending = self.pending, None
+            if self.target.usb_write:
+                from .dt_snapshot import commit
+
+                return commit(self, plan, plan_id, start, values)
             check(
                 plan is not None
                 and plan[0] == plan_id
@@ -598,6 +933,13 @@ class Monitor:
             )
             area = self._range(start, len(values), True)
             text = "#WDD" + area + _words(values)
+            recovery = {}
+            if plan[5]:
+                from .dt_snapshot import _load, _origin, status
+
+                snapshot = _load(self.target, plan[5])
+                check(_origin(self.target, status(self)) == snapshot["origin"], "模拟 CPU 已变动")
+                recovery = dict(restoring=plan[5], snapshot_count=len(snapshot["words"]))
             before = self._read(start, len(values))
             check(tuple(before) == plan[3], "写入前 DT 值已变动，未发送写入")
             try:
@@ -605,6 +947,11 @@ class Monitor:
                 actual = self._read(start, len(values))
             except (ValueError, OSError) as exc:
                 raise RuntimeError(f"写入结果未确认，请先读取核对，禁止自动重试。{exc}") from exc
+            if recovery:
+                recovery.update(
+                    restored=actual == values,
+                    restored_range=[start, start + len(values) - 1] if actual == values else None,
+                )
             return dict(
                 target=self.target.info(),
                 start=start,
@@ -613,12 +960,14 @@ class Monitor:
                 actual=actual,
                 acknowledged=True,
                 verified=actual == values,
+                **recovery,
             )
 
 
 # The public FP-XH example linked in docs/mewtocol.md identifies this adapter,
 # but does not establish that a given COM interface speaks MEWTOCOL-COM.
 _PIDSX = re.compile(r"(?<![A-Z0-9])PIDSX[ _-]+PLC[ _-]+USB[ _-]*COM(?![A-Z0-9])", re.I)
+_PIDSX_SERIAL = re.compile(r"^PIDSX[ _-]+PLC[ _-]+USB +to +serial +port\b", re.I)
 _DRIVER = re.compile(r"(?<![A-Z0-9])PIDSX_PLC_USB(?![A-Z0-9_-])", re.I)
 _VENDOR = re.compile(r"松下|(?<![A-Z0-9])(?:Panasonic|PIDSX)(?![A-Z0-9])", re.I)
 _HW_ID = re.compile(r"\bVID_([0-9A-F]{4})&PID_([0-9A-F]{4})\b", re.I)
@@ -635,6 +984,9 @@ def _serial_info(item, configured):
 
     def label(name):
         value = getattr(item, name, "") or ""
+        # "serial port" is part of the driver name, but serial numbers are private.
+        if _PIDSX_SERIAL.match(value):
+            return "PIDSX PLC - USB to serial port"
         if serial:
             value = re.sub(re.escape(serial), "", value, flags=re.I)
         # Some drivers append the instance path or serial to a USB string.
@@ -649,7 +1001,9 @@ def _serial_info(item, configured):
         if match := _HW_ID.search(hardware) or _USB_ID.search(hardware):
             vid, pid = (int(token, 16) for token in match.groups())
     usb_id = f"{vid:04X}:{pid:04X}" if vid is not None and pid is not None else None
-    specific = bool(_PIDSX.search(labels) or _DRIVER.search(labels))
+    specific = bool(
+        _PIDSX.search(labels) or _DRIVER.search(labels) or "PIDSX PLC - USB to serial port" in labels
+    )
     text_match = bool(_VENDOR.search(labels))
     usb_match = usb_id == "0986:0320"
     evidence = []
@@ -713,8 +1067,23 @@ def serial_inventory(configured=""):
     )
 
 
+class _AdapterError(ValueError):
+    pass
+
+
+def _direct_adapter(port):
+    from serial.tools import list_ports
+
+    devices = [p for p in list_ports.comports() if p.device == port]
+    if len(devices) != 1 or _serial_info(devices[0], port)["adapter_match"] != "high":
+        raise _AdapterError("EE 需要指定端口同时匹配松下 PIDSX USB 驱动和 0986:0320")
+    return devices[0]
+
+
 def _probe_failure(target, exc):
     """Expose fixed messages only. Driver exceptions may include private USB identifiers."""
+    if isinstance(exc, _AdapterError):
+        return "adapter_mismatch", str(exc), "用 list_mewtocol_ports 核对指定端口。未打开串口。"
     if isinstance(exc, _ReplyError):
         actions = {
             "invalid_frame": "核对目标使用的协议及单帧格式。",
@@ -728,6 +1097,8 @@ def _probe_failure(target, exc):
     if isinstance(exc, TimeoutError) or type(exc).__name__ == "SerialTimeoutException":
         if target.serial_port:
             action = "核对站号、波特率、数据位、校验位和停止位。" + _PROTOCOL_NOTE
+            if target.station != "EE":
+                action += "若为松下 PIDSX USB 一对一直连，请核对 Pro7 主站设置，可显式选用 --station EE。未自动换站。"
         elif target.host:
             action = "核对指定地址、端口、TCP 或 UDP 模式、站号和响应时限。"
         else:
@@ -964,32 +1335,51 @@ def create_server(target):
         """仅对启动目标执行一次只读请求。优先 CPU 状态，否则读取授权区首个 DT。返回读成功标志、协议应答、耗时与失败处置，不返回读数。"""
         return probe(monitor)
 
-    @app.tool(annotations=read)
-    def read_mewtocol_dt(start: StrictInt, count: StrictInt = 1) -> dict[str, object]:
-        """从 start 对应的 DT 编号起读取连续 1 至 16 字，返回无符号、有符号和十六进制。"""
-        return monitor.read(start, count)
+    if target.read_dt:
 
-    @app.tool(annotations=read)
-    def monitor_mewtocol_dt(
-        start: StrictInt, count: StrictInt = 1, samples: StrictInt = 3, interval_ms: StrictInt = 500
-    ) -> dict[str, object]:
-        """有限次数采样，返回各次实际时间和发生变化的 DT 编号。累计间隔最多 10 秒。"""
-        return monitor.sample(start, count, samples, interval_ms)
+        @app.tool(annotations=read)
+        def read_mewtocol_dt(start: StrictInt, count: StrictInt = 1) -> dict[str, object]:
+            """从 start 对应的 DT 编号起读取连续 1 至 16 字，返回无符号、有符号和十六进制。"""
+            return monitor.read(start, count)
 
-    @app.tool(annotations=read)
-    def read_mewtocol_range(start: StrictInt, count: StrictInt, area: str = "DT") -> dict[str, object]:
-        """在已授权 DT 或 SD 绝对编号范围内分帧连续读取 1..1024 字。每帧至多 16 字，跨帧不保证同一扫描。"""
-        return monitor.read_range(start, count, area)
+        @app.tool(annotations=read)
+        def monitor_mewtocol_dt(
+            start: StrictInt, count: StrictInt = 1, samples: StrictInt = 3, interval_ms: StrictInt = 500
+        ) -> dict[str, object]:
+            """有限次数采样，返回各次实际时间和发生变化的 DT 编号。累计间隔最多 10 秒。"""
+            return monitor.sample(start, count, samples, interval_ms)
 
-    @app.tool(annotations=read)
-    def monitor_mewtocol_points(
-        points: list[str],
-        samples: StrictInt = 3,
-        interval_ms: StrictInt = 500,
-        include_csv: bool = False,
-    ) -> dict[str, object]:
-        """按同一时间轴联合采样 DT100、SD90000、R0、X0、Y10 等授权点。1..128 点、1..20 次、总计至多 256 帧。可返回 CSV 文本，含每轮开始及结束时间。非原子快照。"""
-        return monitor.trend(points, samples, interval_ms, include_csv)
+    if target.read_dt or target.read_sd:
+
+        @app.tool(annotations=read)
+        def read_mewtocol_range(
+            start: StrictInt, count: StrictInt, area: str = "DT"
+        ) -> dict[str, object]:
+            """在已授权 DT 或 SD 绝对编号范围内分帧连续读取 1..1024 字。每帧至多 16 字，跨帧不保证同一扫描。"""
+            return monitor.read_range(start, count, area)
+
+    if target.read_dt or target.read_sd or target.contacts:
+
+        @app.tool(annotations=read)
+        def monitor_mewtocol_points(
+            points: list[str],
+            samples: StrictInt = 3,
+            interval_ms: StrictInt = 500,
+            include_csv: bool = False,
+            stop_when: dict[str, StrictBool | StrictInt] | None = None,
+            stop_on_change: list[str] | None = None,
+            post_samples: StrictInt = 0,
+        ) -> dict[str, object]:
+            """联合轮询 1..128 个授权点，最多 20 次和 256 帧，可返回 CSV。可选 stop_when 如 {"DT100":1,"X0":true} 要求全部相等，stop_on_change 中任一点变化。两种条件同时给出时均须满足。命中后再采 post_samples 次，总数不超过 samples。trigger.sample 从 1 开始。只停止采样，PLC 继续运行。跨帧非原子，可能漏掉短脉冲。"""
+            return monitor.trend(
+                points,
+                samples,
+                interval_ms,
+                include_csv,
+                stop_when=stop_when,
+                stop_on_change=stop_on_change,
+                post_samples=post_samples,
+            )
 
     if target.cpu:
 
@@ -1016,6 +1406,38 @@ def create_server(target):
             """只读特殊数据寄存器。使用该机型的绝对 DT 编号和 RD 命令，单次或限次采样。"""
             return monitor.sample(start, count, samples, interval_ms, special=True)
 
+    if target.simulate_write_r:
+
+        @app.tool(
+            annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+        )
+        def preview_simulated_relays(changes: dict[str, StrictBool]) -> dict[str, object]:
+            """仅内存模拟。预览 1..8 个启动时列出的 R 地址，生成一次性计划，替代任何旧计划。"""
+            return monitor.simulate_relays(changes)
+
+        @app.tool(
+            annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+        )
+        def apply_simulated_relays(changes: dict[str, StrictBool], plan_id: str) -> dict[str, object]:
+            """仅在内存模拟器内按计划修改 R 值并回读，无串口和网络操作。"""
+            return monitor.simulate_relays(changes, plan_id)
+
+    if target.usb_test_dt is not None:
+
+        @app.tool(
+            annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
+        )
+        def preview_usb_dt_test() -> dict[str, object]:
+            """只读核对一个启动时选定的空闲非保持 DT 和 CPU 状态，生成 60 秒单次计划。原值必须为 0。"""
+            return monitor.usb_test()
+
+        @app.tool(
+            annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
+        )
+        def apply_usb_dt_test(plan_id: str) -> dict[str, object]:
+            """仅限已明确授权的隔离台架。复核设备和原值，写 1、回读、复核、恢复 0 并再读。只看 verified 和 restored，异常时禁止重试。"""
+            return monitor.usb_test(plan_id)
+
     if target.write_dt:
 
         @app.tool(
@@ -1038,6 +1460,16 @@ def create_server(target):
             """仅在用户明确同意目标和数值后执行。复查原值，发送一次并回读。以 verified 为准，禁止自动重试。"""
             return monitor.apply(plan_id, start, values)
 
+    if target.backup_dir:
+        from .dt_recovery import register as register_recovery
+        from .dt_snapshot import register
+
+        register(app, monitor, read)
+        register_recovery(app, monitor, read)
+    if target.axis_family:
+        from .axis_monitor import register as register_axis_monitor
+
+        register_axis_monitor(app, monitor, read)
     return app
 
 
@@ -1048,8 +1480,18 @@ def _interval(value):
     return int(match[1]), int(match[2])
 
 
+def _unit(value):
+    if value.upper() == "EE":
+        return "EE"
+    if re.fullmatch(r"[0-9]{1,2}", value):
+        return int(value)
+    raise argparse.ArgumentTypeError("请输入 1..32 或一对一直连地址 EE")
+
+
 def parse_target(argv=None):
-    parser = argparse.ArgumentParser(description="独立 MEWTOCOL-COM DT 会话，默认不写入")
+    parser = argparse.ArgumentParser(
+        description="独立 MEWTOCOL-COM DT 会话，默认不写入", allow_abbrev=False
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--simulate", action="store_true", help="纯内存模拟，不使用网络")
     mode.add_argument("--host", help="固定的私有 IPv4 或回环地址")
@@ -1058,17 +1500,38 @@ def parse_target(argv=None):
     parser.add_argument("--data-bits", type=int, choices=(7, 8))
     parser.add_argument("--parity", choices=("N", "E", "O"))
     parser.add_argument("--stop-bits", type=int, choices=(1, 2))
+    parser.add_argument("--serial-timeout", type=int, help="串口应答期限，1..10 秒，默认 2 秒")
     parser.add_argument("--udp", action="store_true")
     parser.add_argument("--read-sd", type=_interval, help="机型手册指定的特殊 DT 绝对编号范围")
     parser.add_argument("--contacts", nargs="+", help="仅读指定的 R、X、Y 触点")
     parser.add_argument("--cpu", action="store_true", help="允许 RT 查询")
     parser.add_argument("--port", type=int)
-    parser.add_argument("--station", type=int)
+    parser.add_argument(
+        "--station", type=_unit, help="数字站号 1..32，松下 PIDSX USB 一对一直连可明确选择 EE"
+    )
     parser.add_argument("--read-dt", type=_interval)
-    parser.add_argument("--write-dt", type=_interval)
+    write = parser.add_mutually_exclusive_group()
+    write.add_argument("--write-dt", type=_interval)
+    write.add_argument(
+        "--usb-write-dt",
+        type=_interval,
+        help="隔离台架 FP-XH 32k 专用，最多八个明确授权的 DT 字，须启用快照",
+    )
+    parser.add_argument("--backup-dir", type=Path, help="本机已有的 DT 快照目录，须为绝对路径")
+    parser.add_argument(
+        "--axis-family", choices=("FP0R", "FP-XH"), help="按机型监视已经授权的脉冲计数和反馈点"
+    )
+    parser.add_argument(
+        "--usb-test-dt", type=int, help="仅 FP-XH 32k USB 隔离台架。授权空闲非保持 DT 单字 0→1→0 测试"
+    )
+    parser.add_argument(
+        "--simulate-write-r",
+        nargs="+",
+        help="只在内存仿真中允许指定的 R 触点写入，需同时列入 --contacts",
+    )
     args = parser.parse_args(argv)
     serial_options = (args.baudrate, args.data_bits, args.parity, args.stop_bits)
-    if not args.serial and any(x is not None for x in serial_options):
+    if not args.serial and any(x is not None for x in (*serial_options, args.serial_timeout)):
         parser.error("串口参数只能用于 --serial")
     if args.serial is not None:
         if (
@@ -1076,10 +1539,10 @@ def parse_target(argv=None):
             or args.port is not None
             or args.udp
             or args.station is None
-            or not args.read_dt
+            or not (args.read_dt or args.cpu)
             or None in serial_options
         ):
-            parser.error("串口需明确指定站号、DT 范围、波特率、数据位、校验和停止位")
+            parser.error("串口需明确指定站号、波特率、数据位、校验和停止位，并授权 --read-dt 或 --cpu")
     elif args.simulate:
         if args.port is not None or args.udp:
             parser.error("模拟模式不使用端口")
@@ -1087,8 +1550,10 @@ def parse_target(argv=None):
         parser.error("TCP/UDP 模式须显式指定 --host、--port、--station 和 --read-dt")
     try:
         return Target(
-            args.read_dt or (100, 115),
-            args.write_dt,
+            (100, 115)
+            if args.simulate and not args.read_dt and args.axis_family != "FP0R"
+            else args.read_dt,
+            args.write_dt or args.usb_write_dt,
             1 if args.station is None else args.station,
             args.host or "",
             args.port or 0,
@@ -1098,8 +1563,14 @@ def parse_target(argv=None):
             data_bits=args.data_bits or 8,
             parity=args.parity or "N",
             stop_bits=args.stop_bits or 1,
+            serial_timeout=2 if args.serial_timeout is None else args.serial_timeout,
+            usb_test_dt=args.usb_test_dt,
+            usb_write=args.usb_write_dt is not None,
+            backup_dir=args.backup_dir,
+            axis_family=args.axis_family,
             read_sd=args.read_sd,
             contacts=tuple(args.contacts or ()),
+            simulate_write_r=tuple(args.simulate_write_r or ()),
             cpu=args.cpu,
         )
     except ValueError as exc:

@@ -119,7 +119,7 @@ class LayoutTests(unittest.TestCase):
             compile_layout(layout | dict(instructions=[dict(mnemonic="PSHS"), *layout["instructions"]]))
         with self.assertRaises(ValueError):
             inspect_body(
-                networks=[dict(stages=["R0"], outputs=[dict(function="F37", operands=["DT258"])])]
+                networks=[dict(stages=["R0"], outputs=[dict(function="F57", operands=["DT258"])])]
             )
 
     def test_sparse_json_without_words_or_active_spans(self):

@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from fpwin_mcp import __version__
+from fpwin_mcp import COPY_MODE_TOOLS, READ_ONLY_TOOLS, __version__
 from release import BASENAME, DEMO_SHA256, HERE
 
 # Windows embeddable package (64-bit), https://www.python.org/downloads/release/python-31411/
@@ -111,6 +111,9 @@ def stage(folder, runtime, wheel, wheels):
         "verify_v018.py",
         "verify_v019.py",
         "verify_v020.py",
+        "verify_v021.py",
+        "verify_gr7_scans.py",
+        "verify_gr7_readback.py",
         "verify_gr7_blocks.py",
         "gr7_parallel.py",
         "pro7.py",
@@ -136,8 +139,20 @@ def stage(folder, runtime, wheel, wheels):
         "offline-manual.md",
         "pmx.md",
         "mewtocol.md",
+        "v021.md",
+        "axis-control.md",
+        "gr7-readback.md",
+        "gr7-extra-ops.md",
+        "dt-recovery.md",
+        "pro-edits-extra.md",
     ):
-        shutil.copy2(HERE / "docs" / guide, folder / "docs")
+        # Tests and historical development notes stay in the source kit.
+        text = (HERE / "docs" / guide).read_text(encoding="utf-8")
+        source = f"https://github.com/AMXZzzz/FPWIN-MCP/blob/v{__version__}/"
+        text = text.replace("](../tests/", f"]({source}tests/")
+        for note in ("v021-offline.md", "v021-dev5.md"):
+            text = text.replace(f"]({note}", f"]({source}docs/{note}")
+        (folder / "docs" / guide).write_text(text, encoding="utf-8", newline="\n")
     # The guide lives in docs/ in the source tree, one level higher in the ZIP.
     guide = (HERE / "docs/portable.md").read_text(encoding="utf-8")
     (folder / "README.md").write_text(guide.replace("](./", "](docs/"), encoding="utf-8")
@@ -165,7 +180,10 @@ def verify(folder):
         if sha(folder / path) != expected:
             raise RuntimeError(f"Hash mismatch in {path}")
     engine = folder / "runtime/python.exe"
-    for mode, expected in [(["--read-only"], 65), (["--output", str(folder / "copies")], 108)]:
+    for mode, expected in [
+        (["--read-only"], READ_ONLY_TOOLS),
+        (["--output", str(folder / "copies")], COPY_MODE_TOOLS),
+    ]:
         command = [
             str(engine),
             "-I",
@@ -206,6 +224,19 @@ def verify(folder):
         print(f"{example} verified")
         for name, report in demo.get("projects", {}).items():
             print(name, report["sha256"])
+    sample = json.loads(
+        subprocess.check_output(
+            [str(engine), "-I", "-B", "-X", "utf8", "examples/verify_v021.py"], cwd=folder
+        )
+    )
+    if (
+        sample["version"] != __version__
+        or len(sample["models"]) != 6
+        or sample["connected_to_plc"]
+        or sample["started_ide"]
+    ):
+        raise RuntimeError("Unexpected v0.21 offline verification")
+    print("verify_v021 verified")
     subprocess.run(
         [
             str(engine),

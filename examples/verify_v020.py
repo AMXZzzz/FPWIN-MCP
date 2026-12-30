@@ -150,7 +150,11 @@ async def run(output, model, write, profile=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path, help="New local directory")
-    parser.add_argument("--model", choices=("FP0R_C32CTT23", "FP_XH_T"), default="FP_XH_T")
+    parser.add_argument(
+        "--model",
+        choices=("FP0R_C32CTT23", "FP_XH_T", "FP0R16", "FP0R_T32", "FP0R_C32", "FP0R_F32"),
+        default="FP_XH_T",
+    )
     parser.add_argument("--write-fpx", action="store_true", help="Use your local full-file backend")
     parser.add_argument("--fpx-profile", type=Path, help="Optional compatible owner-provided parameters")
     args = parser.parse_args()

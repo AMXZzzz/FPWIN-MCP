@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from .fpx import encoded_text, integer
+from .fpx import ZeroStartRecord, encoded_text, integer
 from .fpx_instructions import decode, matches
 from .fpx_layout import describe_layout
 from .fpx_parallel import _tree, compile_parallel, recover
@@ -12,7 +12,24 @@ from .fpx_program import _definition
 from .fpx_project import _blocks, _comment_table, _new_networks, _notes, rebuild
 from .project import check
 
-_CONTROL = {"MC", "MCE", "ED", "SUB", "CALL", "LBL", "LOOP", "RET", "JMP", "CJ", "JP", "NEXT"}
+_CONTROL = {
+    "MC",
+    "MCE",
+    "ED",
+    "SUB",
+    "CALL",
+    "LBL",
+    "LOOP",
+    "RET",
+    "JMP",
+    "CJ",
+    "JP",
+    "NEXT",
+    "SSTP",
+    "NSTL",
+    "SCLR",
+    "STPE",
+}
 
 
 def _movable(net):
@@ -35,6 +52,46 @@ def _editable(net):
         not any(op["mnemonic"] in _CONTROL or op.get("structural_only") for op in ops)
         and matches(net, ops)
         and describe_layout(net) is not None
+    )
+
+
+def redraw_retained(native, name, number, stages, outputs):
+    """Replace only the drawing of an existing disabled network. Keep its code empty."""
+    i = native.index(name)
+    net = native.select(name, number)
+    check(net.retained_drawing, "只允许重画可复原的零步保留网络")
+    blocks = _blocks(native)
+    block = blocks[i]
+    check(all(block.local[k] == bytes(32) for k in (60, 61, 63)), "保留网络存在未知局部表")
+    _, grid = compile_parallel(stages, outputs)
+    check(grid != net.image[12:], "保留网络未改变")
+    record = block.records[number - 1]
+    block.records[number - 1] = (
+        record._replace(grid=grid) if isinstance(record, ZeroStartRecord) else (b"", grid, record[2])
+    )
+    binary, updated = rebuild(native, blocks)
+    result = updated.select(name, number)
+    check(
+        not result.words
+        and result.image[:10] == net.image[:10]
+        and result.logical_start == net.logical_start
+        and result.image[12:] == grid
+        and describe_layout(result) is not None
+        and native.snapshot()["3"] == updated.snapshot()["3"]
+        and _blocks(updated) == blocks,
+        "保留网络复核失败或可执行程序发生变化",
+    )
+    return (
+        binary,
+        updated,
+        dict(
+            pb=name,
+            network=number,
+            drawing_only=True,
+            executable_changed=False,
+            rows_before=len(net.image[12:]) // 200,
+            rows_after=len(grid) // 200,
+        ),
     )
 
 
@@ -88,7 +145,8 @@ def splice(native, name, number, remove_count, networks, allow_relocation=False)
         if note is not None and j < len(added) and added[j][1] is not None:
             # Edit language 1 and keep the other two verbatim.
             end = 12 + 4 * integer(note, 10)
-            added[j] = (added[j][0], note[:10] + encoded_text(networks[j]["comment"]) + note[end:])
+            # The drawing record can carry the zero start used by an upload.
+            added[j] = (removed[j][0], note[:10] + encoded_text(networks[j]["comment"]) + note[end:])
         if fixed:
             new_record, new_note = added[j]
             check(
@@ -144,7 +202,13 @@ def transfer(native, action, name, number, count, target, position, allow_reloca
     selected = source[start : start + count]
     check(
         all(
-            note is not None or _editable(native.networks[i][start + k])
+            note is not None
+            or _editable(native.networks[i][start + k])
+            or (
+                allow_relocation
+                and not native.networks[i][start + k].count
+                and _movable(native.networks[i][start + k])
+            )
             for k, (_, note) in enumerate(selected)
         ),
         "不能移动或复制特殊绘图、控制指令或未知网络",

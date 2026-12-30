@@ -43,6 +43,25 @@ function enableChooser(group) {
 
   select(0);
   bar.hidden = false;
+  // A link to a hidden example must select its tab before the browser scrolls.
+  panels.forEach((panel, index) => {
+    const hash = "#" + panel.id;
+    const reveal = () => {
+      select(index);
+      group.scrollIntoView({ block: "start" });
+    };
+    if (location.hash === hash) reveal();
+    document.querySelectorAll('a[href="' + hash + '"]').forEach(link => {
+      link.addEventListener("click", () => select(index));
+    });
+  });
+  window.addEventListener("hashchange", () => {
+    const index = panels.findIndex(panel => "#" + panel.id === location.hash);
+    if (index !== -1) {
+      select(index);
+      group.scrollIntoView({ block: "start" });
+    }
+  });
 }
 
 const preview = document.getElementById("install-prompt");
@@ -94,6 +113,6 @@ function enableCopy(button) {
 
 document.querySelectorAll("[data-chooser]").forEach(enableChooser);
 document.querySelectorAll("[data-copy]").forEach(enableCopy);
-document.querySelector("[data-first]").addEventListener("click", () => {
+document.querySelector("[data-first]")?.addEventListener("click", () => {
   document.querySelector("#examples [role=tab]").click();
 });

@@ -1,6 +1,22 @@
 # GR7 原生 .fpx 读写与复核
 
-先看 [v0.20.0 从零创建完整工程、PB 增删改和复杂支路编辑](gr7-020.md)。
+当前版本见 [v0.21.0 工程复核与仿真](v021.md)。另见 [v0.20.0 从零创建完整工程、PB 增删改和复杂支路编辑](gr7-020.md)。使用步进和子程序时，参阅 [dev5 步进、子程序与局部仿真](v021-dev5.md)，了解已核实的 `NSTL`、空 PB 保护、定点改址和仿真边界。
+
+## 0.21.0.dev4 的 GR7 读取兼容性（历史版本）
+
+先用 `open_project` 打开普通 `.fpx` 副本，再用 `get_gr7_program` 读正文。若服务由虚拟环境启动，请核对 MCP 握手返回的版本。更新源码后，已安装的服务需要同步更新并重新连接。
+
+| 读到的内容 | AI 应怎样处理 |
+| --- | --- |
+| `padding_bytes=0` 或 `16` | 正文正好对齐时，两种文件都能读取。仍核对实际长度、补零内容、分区指针和回编码结果。 |
+| `enabled=null` 和 `enable_flags=[1,0]` | 该块的启用状态待核实。按 `#序号` 或名称查网络、指令和注释。整份工程只读，`read_only_reason` 会说明原因。不能将该块默认为停用并继续整机仿真。 |
+| `comment_records` | 总数包含普通地址注释 `address_comments` 和特殊注释 `special_comments`。用 `search_gr7_devices` 省略 `usage`，按文字或 `#类别/65535/编号` 查特殊注释。不同类别允许同号，记录键不代表物理地址。 |
+| `structural_networks` | 至少有一条指令仅核对了编码结构。查 `get_gr7_instructions` 中的 `structural_only`。这些网络不提供执行条件图或操作数编辑。 |
+| `unknown_instruction_networks` | 至少有一条指令仍保留为 `raw`。检索原始程序字时用 `get_gr7_steps`。 |
+
+dev4 补充步进起点、目标、区域结束、区间清除以及 ALT 和 NOT 的只读结构。旧标记 `NSTL/NSTP` 仅表示识别出目标编号。dev5 在原版 GR7 复核了样本中的 `NSTL`，尚未覆盖 `NSTP`。助记符含义可参照[松下指令手册第 5 章](https://mediap.industry.panasonic.eu/assets/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_fp0r_cpu_programming_pid_en.pdf#page=124)。二进制布局依据样本逐字核对。dev4 新增 I1、I2、I3、I6、I7、I8 变址 DT 及符号扩展的 16 位负 K 常量识别。
+
+可用 `python examples/verify_gr7_blocks.py "Example.fpx"` 进行只读复核。脚本将每块的图元与指令顺序重新组装，再对比程序字和网格摘要。`verified=true` 只证明各块的这两段数据可以复原，不保证完整工程可写、能编译或在 PLC 上运行。合成回归样本见 [test_fpx_variants.py](../tests/test_fpx_variants.py)。
 
 ## 独立 PB 和整段编写
 

@@ -80,13 +80,19 @@ def plan(p, libraries, owner, changes=None, variables_csv="", add_missing=False)
     check(changes is None or isinstance(changes, list), "changes 需为列表")
     items = list(changes or [])
     inserts = []
+    preserved = []
     if variables_csv:
         check(obj["kind"] == "GVL", "CSV 差异导入只适用于 GVL")
-        for row in variable_csv.read(variables_csv):
+        incoming, native = variable_csv.parse(variables_csv)
+        for row in incoming:
             if row["name"].casefold() not in rows:
                 check(add_missing, "CSV 含新变量，请确认 add_missing，改名应显式使用 new_name")
                 inserts.append(row)
             else:
+                # Pro7's CSV includes compiler allocations without marking their origin.
+                # Never turn an existing automatic address into a fixed one implicitly.
+                if native and row["address"] and not rows[row["name"].casefold()]["address"]:
+                    preserved.append(dict(name=row["name"], csv_address=row.pop("address")))
                 items.append(row)
     check(1 <= len(items) + len(inserts) <= 500, "每次 1..500 项")
     build = additions._Builder(p)
@@ -219,4 +225,6 @@ def plan(p, libraries, owner, changes=None, variables_csv="", add_missing=False)
         compiled_by_mcp=False,
         requires_full_compile=True,
     )
+    if preserved:
+        report["preserved_auto_addresses"] = preserved
     return report | {"plan_sha256": hash_json(report)}, candidate

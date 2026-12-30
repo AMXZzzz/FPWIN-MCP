@@ -36,9 +36,11 @@ async def verify(path, profile=None):
         if not status["available"]:
             raise ValueError("A supported file backend is required to open .fpx")
         await call("open_project", path=str(path))
-        doc = await call("get_gr7_program")
+        doc = await call("get_gr7_program", include_control=True)
         if doc["sha256"] != original:
             raise ValueError("Source changed before verification")
+        readiness = await call("trace_gr7_program", view="coverage", limit=1)
+        gaps = await call("trace_gr7_program", view="blockers", limit=1)
         results = []
         for program in doc["programs"]:
             key = program["object_id"]
@@ -95,13 +97,37 @@ async def verify(path, profile=None):
         "layouts",
         "instructions",
     )
+    totals = {k: sum(row[k] for row in results) for k in fields}
+    if (totals["steps"], totals["networks"], totals["with_steps"]) != (
+        doc["steps"],
+        doc["total_networks"],
+        doc["networks_with_steps"],
+    ):
+        raise ValueError("Project totals differ from paged PB totals")
+    if (
+        not any(row["unsupported"] for row in results)
+        and totals["instructions"] != doc["instruction_count"]
+    ):
+        raise ValueError("Layout instruction counts differ from project totals")
     return dict(
         version=version,
         verified=same and bool(results) and all(result["verified"] for result in results),
         file_backend=status["backend"],
         unchanged=same,
         compiled=False,
-        totals={k: sum(row[k] for row in results) for k in fields},
+        totals=totals,
+        reassembled_including_processes=doc["reassembled_including_processes"],
+        step_ladder=doc["step_ladder"],
+        controls={
+            family: sum(g["family"] == family and g["paired"] for g in doc["control"]["items"])
+            for family in ("master", "subroutine", "loop")
+        },
+        simulation=dict(
+            ready_blocks=readiness["ready_blocks"],
+            issues=gaps["total"],
+            by_category=gaps["by_category"],
+            by_mnemonic=gaps["by_mnemonic"],
+        ),
         programs=results,
     )
 

@@ -23,7 +23,10 @@ def declaration(item, comments=True):
 
 
 def fingerprint(item, text):
-    return hash_json([item.get("language"), item.get("return_type"), declaration(item), text])
+    parts = [item.get("language"), item.get("return_type"), declaration(item), text]
+    if "type_definition" in item:
+        parts.append(item["type_definition"])
+    return hash_json(parts)
 
 
 def library_fingerprint(project, obj, text):

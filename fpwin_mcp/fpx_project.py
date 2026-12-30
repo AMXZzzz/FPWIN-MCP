@@ -6,11 +6,23 @@ import struct
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from . import fpx_codec
+from . import fpx_calls, fpx_codec, fpx_motion
 from .analysis import hash_json
-from .fpx import HEADER, LAYOUTS, SIGNATURE, Native, bit_address, encoded_text, integer, read_text
+from .fpx import (
+    HEADER,
+    LAYOUTS,
+    SIGNATURE,
+    Native,
+    addr,
+    bit_address,
+    encoded_text,
+    integer,
+    pad_body,
+    read_text,
+)
 from .fpx_defaults import MODELS, defaults
-from .fpx_program import SECTION_LIMIT, _build, _compile, _definition, _read_body, _record
+from .fpx_process import PROCESS_KEYS, processes
+from .fpx_program import CONTROL_KEYS, SECTION_LIMIT, _build, _compile, _definition, _read_body, _record
 from .gr7 import SAMPLES, Gr7File
 from .project import check, digest
 
@@ -47,7 +59,7 @@ def _comment_table(entries):
     )
 
 
-def _new_networks(networks):
+def _new_networks(networks, *, allow_processes=False):
     check(isinstance(networks, list) and 1 <= len(networks) <= 256, "每块一次新建 1..256 个网络")
     records, entries = [], {}
     drawing, code = 34, 16
@@ -58,13 +70,20 @@ def _new_networks(networks):
             entries[i] = bytes(10) + _labels([label, "", ""])
             record = (b"", _compile({})[1], 0x0100)
         else:
+            check(
+                allow_processes or not isinstance(item, dict) or not item.keys() & CONTROL_KEYS,
+                "步进、子程序和循环仅允许在完整工程定义中创建",
+            )
             record = _compile(item)
         code += 16 + len(record[0])
         drawing += 20 + len(record[1])
         check(max(code, drawing) <= SECTION_LIMIT, "新建 PB 数据段超出 2 MiB")
         records.append(record)
     for i, net in enumerate(_read_body(*_build(records, 0))):
-        check(i in entries or _definition(net) is not None, f"第 {i + 1} 网无法从串并联定义复原")
+        check(
+            i in entries or _definition(net, processes=allow_processes) is not None,
+            f"第 {i + 1} 网无法从串并联定义复原",
+        )
     return records, entries
 
 
@@ -78,7 +97,7 @@ class Block:
     local: dict[int, bytes]
 
     @classmethod
-    def new(cls, spec):
+    def new(cls, spec, *, allow_processes=False):
         check(
             isinstance(spec, dict) and spec.keys() <= {"name", "enabled", "networks"},
             "PB 请提供 name、可选 enabled 和 networks",
@@ -86,7 +105,7 @@ class Block:
         names = [_name(spec.get("name"))] * 3
         enabled = spec.get("enabled", True)
         check(type(enabled) is bool, "enabled 必须是布尔值")
-        records, comments = _new_networks(spec.get("networks", [{}]))
+        records, comments = _new_networks(spec.get("networks", [{}]), allow_processes=allow_processes)
         return cls(
             names,
             _labels(names),
@@ -171,6 +190,7 @@ def network_notes(native, index):
 
 
 def _blocks(native):
+    native.require_known_flags()
     n = len(native.programs)
     a, b = native.sections[2]
     names = native.spans(a + 41, n, b, 10)
@@ -253,13 +273,16 @@ def _assemble(profile, blocks, settings, comments, source=None):
         else:
             buf.extend(settings[k])
     struct.pack_into(">I", buf, 422, len(buf) - HEADER)
-    buf.extend(bytes(16 - len(buf) % 16))
+    pad_body(buf, source)
     check(len(buf) <= fpx_codec.LIMIT, "FPX 超出文件大小上限")
     return bytes(buf)
 
 
-def _verify(data, blocks, provider):
-    prepared = Native(data, provider)
+def _verify(data, blocks, provider, *, defer_encoding=False):
+    prepared = Native(data, provider, defer_encoding=defer_encoding)
+    for block in blocks:
+        for _, grid, _ in block.records:
+            fpx_motion.check_grid(prepared.profile, grid)
     check(_blocks(prepared) == blocks, "PB 名称、程序步、网格或局部记录回读不符")
     return prepared
 
@@ -287,14 +310,15 @@ def _address_table(comments):
     )
 
 
-def plan(spec, *, provider=None, plan_sha256=None):
-    """Build and validate every byte except the external container during preview."""
+def _prepare(spec, provider=None):
+    """Build and verify the in-memory project without opening a file backend."""
     check(
-        isinstance(spec, dict) and spec.keys() <= {"model", "programs", "io_comments"},
-        "只支持 model、programs 和 io_comments",
+        isinstance(spec, dict)
+        and spec.keys() <= {"model", "programs", "io_comments", "aligned_padding"},
+        "只支持 model、programs、io_comments 和 aligned_padding",
     )
     model = spec.get("model", "FP0R_C32CTT23")
-    check(isinstance(model, str) and model in MODELS, "新建机型请选择 FP0R_C32CTT23 或 FP_XH_T")
+    check(isinstance(model, str) and model in MODELS, "新建机型请选择 " + "、".join(MODELS))
     profile = MODELS[model]
     specs = spec.get("programs", [{"name": "PB1"}])
     check(
@@ -304,14 +328,39 @@ def plan(spec, *, provider=None, plan_sha256=None):
     blocks = []
     size = 0
     for item in specs:
-        block = Block.new(item)
+        block = Block.new(item, allow_processes=True)
         size += sum(len(w) + len(g) + 36 for w, g, _ in block.records)
         check(size <= MAX_BUILD, "新建工程程序与网格总计最多 16 MiB")
         blocks.append(block)
     _check_blocks(blocks)
     comments = _address_table(spec.get("io_comments", {}))
     data = _assemble(profile, blocks, defaults(profile), comments)
+    alignment = spec.get("aligned_padding", 16)
+    check(type(alignment) is int and alignment in (0, 16), "aligned_padding 仅可选 0 或 16")
+    if alignment == 0 and len(data) - HEADER - integer(data, 422, 4) == 16:
+        data = data[:-16]
     prepared = _verify(data, blocks, provider)
+    step_info = {}
+    if any(set(row) & PROCESS_KEYS for p in specs for row in p.get("networks", [])):
+        info = processes(prepared, view="process_issues", limit=1)
+        check(
+            not info["renumber_blockers"] and info["starts"] and info["ends"],
+            f"步进区域须完整配对且启用，检查 SSTP、目标编号和 STPE {info['items']}",
+        )
+        step_info = {
+            k: info[k]
+            for k in (
+                "processes",
+                "entries",
+                "transitions",
+                "clears",
+                "ends",
+                "reachable",
+                "transition_mode",
+            )
+        }
+    if any(set(row) & fpx_calls.KEYS for p in specs for row in p.get("networks", [])):
+        step_info["branches"] = fpx_calls.validate_project(prepared)
     check(prepared.data[prepared.comment_start : prepared.comment_end] == comments, "地址注释回读不符")
     # Bind the spec and all generated bytes except wall-clock fields.
     token = hash_json([spec, digest(data[:362] + data[416:])])
@@ -321,6 +370,7 @@ def plan(spec, *, provider=None, plan_sha256=None):
         profile_code=profile,
         plc=SAMPLES[profile],
         programs=prepared.programs,
+        **step_info,
         networks=sum(len(b.records) for b in blocks),
         network_comments=sum(integer(b.local[62], 0, 4) for b in blocks),
         steps=sum(p["steps"] for p in prepared.programs),
@@ -334,9 +384,14 @@ def plan(spec, *, provider=None, plan_sha256=None):
         template_required=False,
         note="普通离线工程，使用机型默认设置，仅含指定的注释。需兼容的完整文件后端封装。请在 GR7 核对容量、执行顺序、地址与硬件配置。",
     )
+    return report, prepared, data
+
+
+def plan(spec, *, provider=None, plan_sha256=None):
+    report, prepared, data = _prepare(spec, provider)
     if plan_sha256 is None:
         return report, None
-    check(token == plan_sha256, "新建计划有变化，请重新 inspect_new_gr7_project")
+    check(report["plan_sha256"] == plan_sha256, "新建计划有变化，请重新 inspect_new_gr7_project")
     check(
         provider is None or provider.status()["backend"] != "records",
         "特定工程的离线记录不能用于从零创建工程",
@@ -346,16 +401,52 @@ def plan(spec, *, provider=None, plan_sha256=None):
     return report | dict(saved=True, sha256=p.sha256), p
 
 
+def export_spec(native, *, include_report=False):
+    """Recreate a lossless authoring spec for a project with measured default sections.
+
+    Do not silently omit translations, secondary settings, local tables or drawing data.
+    """
+    models = {code: name for name, code in MODELS.items()}
+    check(native.profile in models, "机型尚无可独立重建的默认配置")
+    programs = []
+    for i, (block, nets) in enumerate(zip(_blocks(native), native.networks, strict=True)):
+        notes = _notes(block.local[62], block.records)
+        check(len(nets) <= 256, "单块超过当前整机新建网络上限")
+        networks = []
+        for j, net in enumerate(nets):
+            if j in notes:
+                definition = dict(comment=_strings(notes[j], 10, len(notes[j]))[0][0])
+            else:
+                definition = _definition(net, processes=True)
+                check(definition is not None, f"PB{i + 1} 第 {j + 1} 网需要保留原布局")
+            networks.append(definition)
+        programs.append(dict(name=block.names[0], enabled=block.enabled, networks=networks))
+    comments = {addr(*key): value[1][0] for key, value in native.comments.items()}
+    spec = dict(model=models[native.profile], programs=programs, io_comments=comments)
+    if native.padding_bytes == 0:
+        spec["aligned_padding"] = 0
+    preview, _ = plan(spec)
+    # plan() binds the canonical spec and the complete regenerated, unwrapped file except timestamps.
+    data = native.padded_data()
+    expected = hash_json([spec, digest(data[:362] + data[416:])])
+    check(expected == preview["plan_sha256"], "项目含默认配置外的元数据、布局或注释，不能无损导出")
+    return (preview if include_report else {}) | dict(
+        spec=spec, plan_sha256=expected, matching_except_timestamps=True
+    )
+
+
 def rebuild(native, blocks):
+    native.require_known_flags()
     settings = {k: native.data[a:b] for k, (a, b) in native.sections.items() if k not in VARIABLE}
     comments = native.data[native.comment_start : native.comment_end]
     data = _assemble(native.profile, blocks, settings, comments, native)
-    new = _verify(data, blocks, native.provider)
+    new = _verify(data, blocks, native.provider, defer_encoding=native.defer_encoding)
     before, after = native.snapshot(), new.snapshot()
     delta = {int(k) for k in before if before[k] != after[k]}
     check(delta and delta <= VARIABLE, "PB 没有变化或涉及额外分区")
     check(new.data[new.comment_start : new.comment_end] == comments, "地址注释表发生变化")
-    return _encode(data, native.provider), new
+    binary = None if native.defer_encoding else _encode(data, native.provider)
+    return binary, new
 
 
 def edit_block(native, action, name, position=None, new_name=None, enabled=None, networks=None):

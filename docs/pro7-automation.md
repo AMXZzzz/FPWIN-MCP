@@ -8,7 +8,9 @@ v0.20.0 可显式调用 `get_pro7_status(probe_components=true)`。不传任务 
 
 对已打开且没有草稿的原生工程调用 `inspect_pro7_build`，可预检缺失库、未绑定程序、SFC 条件、静态 IPv4 网关与两版 Pro7 的兼容路径。`ready_for_local_build` 还受本机 IDE、读写模式和占用情况影响。预检不会启动 Pro7。`local_blockers` 区分 `read_only`、`ide_busy`、`ide_unavailable`、`older_ide` 和 `project_errors`。`component_warnings` 只提示需要核查的文件。
 
-任务运行中，调用 `get_pro7_status(job_id=…, wait_seconds=30)` 可等待新弹窗或最终结果。检测到新弹窗会提前返回。请核对实际窗口和本次任务的批处理计划。服务不会自动确认或结束进程。
+任务运行中，调用 `get_pro7_status(job_id=…, wait_seconds=30)` 可等待新弹窗或最终结果。检测到新弹窗会提前返回。请核对实际窗口和本次任务的批处理计划。默认由操作员确认。服务不会强制结束进程。
+
+从开发版 `0.21.0.dev0` 起，支持[一次性启动授权](v021-offline.md#一次性启动授权)。仅适用于用户指定操作和输入文件的临时会话。请勿把授权写进常驻客户端配置。任务状态增加当前进程的窗口归属、模态和最小化标志。`probe_components=true` 另返回 `pxmewnet`，核对本机 x86 组件能否加载和卸载。
 
 `get_pro7_status` 返回本机 IDE 的实际版本。如果工程版本更高，编译会在启动 IDE 前停止。新版 IDE 编译旧版工程时可能自动升级输出副本，请一起检查 `source_version`、`pro7_version`、`same_ide_version` 和 `output_version`。兼容交付请看[7.7.4 副本流程](pro7-775.md)。
 
@@ -19,7 +21,7 @@ v0.20.0 可显式调用 `get_pro7_status(probe_components=true)`。不传任务 
 ## 安装和执行条件
 
 - 在自己的 Windows 交互桌面安装并激活 Pro7。集成在中文界面实测，其他语言的消息格式可能不同。安装包仅含测试样本，不含松下软件、帮助文件或生产工程。
-- 先保存并关闭当前 Pro7 会话。检测到运行中的 Pro7 会拒绝新任务。服务不会关闭已有窗口，不会自动确认安全提示。
+- 先保存并关闭当前 Pro7 会话。检测到运行中的 Pro7 会拒绝新任务。服务不会关闭已有窗口。默认流程需要人工核对执行提示。
 - 在解压后的项目目录安装。示例假设工程放在 `.\demo`，输出到 `.\work\demo-copies`。
 
 ```powershell

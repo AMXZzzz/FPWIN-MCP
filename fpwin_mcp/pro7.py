@@ -433,6 +433,10 @@ def launch(job, exe, folder, base, script):
                     shell=False,
                 )
                 job.update(pid=proc.pid, batch_locked=True, ide_exe=str(exe))
+                if job.get("startup_confirmation") == "armed":
+                    from .pro7_dialog import confirm_startup
+
+                    confirm_startup(job, proc, script)
                 code = proc.wait()
             finally:
                 job["batch_locked"] = False
@@ -506,7 +510,17 @@ def _window_counts(pid):
             counts["dialogs"] += int(dialog)
             counts["disabled"] += int(not enabled)
             if len(counts["windows"]) < 16:
-                counts["windows"].append(dict(kind="dialog" if dialog else "window", enabled=enabled))
+                owner = win32gui.GetWindow(hwnd, 4)
+                owned = bool(owner and win32process.GetWindowThreadProcessId(owner)[1] == pid)
+                counts["windows"].append(
+                    dict(
+                        kind="dialog" if dialog else "window",
+                        enabled=enabled,
+                        owned=owned,
+                        modal=bool(dialog and owned and not win32gui.IsWindowEnabled(owner)),
+                        minimized=bool(win32gui.IsIconic(hwnd)),
+                    )
+                )
         return True
 
     win32gui.EnumWindows(visit, None)
@@ -601,7 +615,11 @@ def progress(info, sample=None, dialog=None):
             except Exception:
                 # A window can disappear between enumeration and reading its controls.
                 out["dialog"] = dict(kind="unverified", matched=False)
-            if out["dialog"]["matched"]:
+            if info.get("startup_confirmation") in ("armed", "checking", "attempted", "sent"):
+                out["hint"] = (
+                    "本任务有一次性启动授权，请先等待状态更新，避免重复确认。若提示仍存在，请单独核查。"
+                )
+            elif out["dialog"]["matched"]:
                 out["hint"] = "已匹配本任务的启动确认框、锁定脚本和输入摘要。请核对计划后确认。"
             else:
                 out["hint"] = "无法确认此弹窗属于本任务的启动提示，请单独检查。"
@@ -613,9 +631,65 @@ def progress(info, sample=None, dialog=None):
     return out
 
 
+def _buffer_check(p, issues, read_only=False):
+    """Report potential address reuse, independently of serial mode and runtime control flow."""
+    from . import gr7_ladder as ld
+
+    def warn(port, code, detail):
+        issues.append(dict(code=code, level="warning", port=port, detail=detail))
+
+    buffers = p.config.serial_receive_buffers(read_only)
+    active = {}
+    for port, entry in buffers.items():
+        if entry["status"] in ("unknown", "out_of_range"):
+            warn(port, "serial_buffer_unknown", f"{port} 接收缓冲区字段不可识别或超出机型 DT 范围")
+        if entry["status"] != "configured":
+            continue
+        if not entry["matching_globals"]:
+            warn(
+                port,
+                "serial_buffer_unmatched",
+                f"{port} 接收缓冲区 DT{entry['start']} 至 DT{entry['last']} 未识别到匹配的 GVL 固定地址声明",
+            )
+        entry.update(overlap_count=0, overlaps=[])
+        active[port] = entry
+    if not active:
+        return buffers
+    items = [e for e in p.entries.values() if e.get("language") == "LD_GR" and not e["library"]]
+    for item, number, text in ld.iter_networks(p, items):
+        if network_type(text) != "LD_GR":
+            continue
+        for span in ld.dt_ranges(text):
+            for entry in active.values():
+                lo = max(entry["start"], span["start"])
+                hi = min(entry["last"], span["last"])
+                if lo <= hi:
+                    entry["overlap_count"] += 1
+                    if len(entry["overlaps"]) < 20:
+                        entry["overlaps"].append(
+                            dict(
+                                name=item["name"],
+                                network=number,
+                                first_shared=lo,
+                                last_shared=hi,
+                                **span,
+                            )
+                        )
+    for port, entry in active.items():
+        if entry["overlap_count"]:
+            warn(
+                port,
+                "ld_gr_buffer_overlap",
+                f"{port} 接收缓冲区与 {entry['overlap_count']} 处 LD_GR 操作数范围相交。"
+                "请核对串口模式和用途，相交不代表运行时发生覆盖。",
+            )
+    return buffers
+
+
 def build_matrix(ws, ide):
     """Preflight a saved input. A native full build is a separate explicit operation."""
     from .analysis import validate
+    from .gr7_ladder import conversion_notes_only
     from .project import PRO775
     from .sfc import read_chart
 
@@ -623,6 +697,7 @@ def build_matrix(ws, ide):
     check(isinstance(p, Project) and not ws.dirty, "请先打开已保存且无草稿的原生 Pro7 工程")
     ws._unchanged()
     issues = validate(p, p.sources, ws.libs)
+    buffers = _buffer_check(p, issues, ws.read_only)
     if p.config.known_layout and {556, 557, 558} <= p.config.rows.keys():
         network = p.config.ethernet()
         issues.extend(
@@ -635,7 +710,12 @@ def build_matrix(ws, ide):
         )
     bound = {name.casefold() for names in p.tasks.values() for name in names}
     for e in p.entries.values():
-        if e["kind"] == "PRG" and not e["library"] and e["name"].casefold() not in bound:
+        if (
+            e["kind"] == "PRG"
+            and not e["library"]
+            and e["name"].casefold() not in bound
+            and not conversion_notes_only(p, e)
+        ):
             issues.append(dict(code="unbound_program", object=e["name"], level="warning"))
         if e.get("language") == "SFC":
             chart = read_chart(p, e, limit=1)
@@ -684,6 +764,7 @@ def build_matrix(ws, ide):
         ready_for_local_build=not local_blockers,
         local_blockers=local_blockers,
         component_warnings=ide.get("component_warnings", []),
+        serial_receive_buffers=buffers,
         issues=issues[:100],
         issue_count=len(issues),
         cached_steps=p.cached_steps(),
@@ -695,8 +776,12 @@ def build_matrix(ws, ide):
 class Jobs:
     """Keep the active workspace independent of asynchronous, file-bound IDE work."""
 
-    def __init__(self, ws):
+    def __init__(self, ws, approve_once=None):
         self.ws = ws
+        from .pro7_dialog import Approval
+
+        check(not (approve_once is not None and ws.read_only), "只读服务不能预授权批处理")
+        self.approval = Approval(approve_once) if approve_once is not None else None
         self.jobs = {}
         self._dialogs = {}
 
@@ -723,7 +808,10 @@ class Jobs:
                     notice=NOTICE,
                 )
                 if probe_components:
+                    from .components import diagnose_pxmewnet
+
                     info["load_probe"] = diagnose(exe, version, components)
+                    info["pxmewnet"] = diagnose_pxmewnet()
                 return info
             except (OSError, ImportError, ValueError, subprocess.SubprocessError) as exc:
                 return dict(enabled=False, reason=str(exc), blockers=[*blockers, "ide_unavailable"])
@@ -818,6 +906,8 @@ class Jobs:
                     batch_locked=False,
                 )
                 future = Future()
+                if self.approval and self.approval.consume(operation, expected_sha256, snap.libs):
+                    info["startup_confirmation"] = "armed"
                 self.jobs[key] = (info, future)
 
                 def run():

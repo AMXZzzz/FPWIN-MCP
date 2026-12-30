@@ -10,8 +10,17 @@ from __future__ import annotations
 
 import struct
 
-from .fpx import CELL, KINDS, STACK_HINTS, Network, integer
-from .fpx_instructions import READ_FUNCTIONS, _record, basic, decode, flow, matches, structural_parts
+from .fpx import CELL, KINDS, STACK_HINTS, Network, ZeroStartRecord, integer, zero_start_allowed
+from .fpx_instructions import (
+    STRUCTURAL,
+    _record,
+    basic,
+    decode,
+    fixed_structure,
+    flow,
+    matches,
+    structural_parts,
+)
 from .fpx_parallel import EMPTY
 from .project import check
 
@@ -42,14 +51,12 @@ def _order(ops):
 
 
 def _layout_supported(net, ops):
-    """Structural F records may round-trip only here, never through a native edit."""
+    """Structural records may round-trip only here, never through a native edit."""
     if not any(op.get("structural_only") for op in ops):
         return matches(net, ops)
-    if any(
-        op["source"] == "raw" or (op.get("structural_only") and "padding_count" not in op) for op in ops
-    ):
+    if any(op["source"] == "raw" for op in ops):
         return False
-    # Check the known stack operations without assigning semantics to opaque F records.
+    # Check the known stack operations without assigning semantics to structural records.
     # The caller separately verifies the full drawing and instruction stream byte for byte.
     try:
         flow([op for op in ops if not op.get("structural_only")])
@@ -80,6 +87,8 @@ def describe_layout(net):
     spec = dict(
         type_code=marker >> 8, flag=marker & 255, rows=rows, cells=cells, instructions=_order(ops)
     )
+    if net.logical_start is not None:
+        spec["zero_start"] = True
     try:
         words, grid, tag = compile_layout(spec)
     except ValueError:
@@ -122,7 +131,9 @@ def _assemble(cells, rows, ops):
             continue
         keys = {"mnemonic", "row", "column"}
         if op.get("structural_only") is True:
-            keys.update(("structural_only", "padding_count"))
+            keys.add("structural_only")
+            if "padding_count" in op:
+                keys.add("padding_count")
         elif name == "CMP":
             keys.add("logic")
             check(op.get("logic") in ("ST", "AN", "OR"), "比较指令需要 ST、AN 或 OR")
@@ -135,10 +146,14 @@ def _assemble(cells, rows, ops):
         occupied = set(range(i, i + width))
         check(bound.isdisjoint(occupied), "网格指令重叠")
         bound.update(occupied)
-        if op.get("structural_only"):
+        if (op.get("structural_only") and "padding_count" not in op) or name in ("ALT", "NOT"):
+            fixed = fixed_structure(cells[i : i + width])
+            check(fixed and name == fixed[0], "只读指令与图元或参数不符")
+            block = fixed[2]
+        elif op.get("structural_only"):
             parts = structural_parts(cells[i : i + width])
             check(
-                parts and head[0] in READ_FUNCTIONS and name == f"F{head[0]}",
+                parts and head[0] in STRUCTURAL and name == f"F{head[0]}",
                 "只读 F 指令的编号或参数不符",
             )
             padding = _int(op["padding_count"], 65535)
@@ -164,7 +179,8 @@ def _assemble(cells, rows, ops):
 def compile_layout(spec):
     """Build a standalone network only. These layouts are not splice permissions."""
     check(
-        isinstance(spec, dict) and set(spec) == {"type_code", "flag", "rows", "cells", "instructions"},
+        isinstance(spec, dict)
+        and set(spec) - {"zero_start"} == {"type_code", "flag", "rows", "cells", "instructions"},
         "请提供完整的 GR7 网络布局",
     )
     marker = (_int(spec["type_code"], 256) << 8) | _int(spec["flag"], 256)
@@ -172,6 +188,15 @@ def compile_layout(spec):
     check(marker in _MARKERS and rows, "未知网络类型、标志或行数")
     ops = spec["instructions"]
     check(isinstance(ops, list) and len(ops) <= 65535, "网络指令数量错误")
+    # Accept dev4's provisional spelling only on the same structural record.
+    ops = [
+        op | {"mnemonic": "NSTL"}
+        if isinstance(op, dict)
+        and op.get("mnemonic") == "NSTL/NSTP"
+        and op.get("structural_only") is True
+        else op
+        for op in ops
+    ]
     cells = _cells(spec, rows, marker)
     if marker == 0x0200:
         words = _assemble(cells, rows, ops)
@@ -183,8 +208,22 @@ def compile_layout(spec):
         header = struct.pack(">HIIH", marker, 0, len(words) // 2, rows)
         net = Network(0, 0, words, header + grid)
         decoded = decode(net)
+        # dev4 emitted structural_only even for connected NOT and ALT.
+        if len(decoded) == len(ops):
+            ops = [
+                {k: v for k, v in old.items() if k != "structural_only"}
+                if old.get("mnemonic") in ("NOT", "ALT") and not new.get("structural_only")
+                else old
+                for old, new in zip(ops, decoded, strict=True)
+            ]
         check(
             _layout_supported(net, decoded) and _order(decoded) == ops,
             "指令顺序、布局、助记符或分支栈不一致",
         )
+    if "zero_start" in spec:
+        check(
+            spec["zero_start"] is True and not words and zero_start_allowed(marker, grid),
+            "起始步占位仅限零步图形",
+        )
+        return ZeroStartRecord(words, grid, marker)
     return words, grid, marker

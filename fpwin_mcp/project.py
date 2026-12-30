@@ -182,7 +182,7 @@ def ladder_count(text, language, version=VERSION):
     for net in nets:
         kind = network_type(net[0])
         check(
-            kind == language or (kind == "ST" and version == PRO775),
+            kind == language or (kind == "ST" and version in (PRO775, None)),
             f"{version} 的 {language} 本体不支持 {kind} 网络",
         )
         body_span(net[0])
@@ -502,7 +502,13 @@ class Project(ProgramIndex):
         for key in self.body_order(changes):
             source = changes[key]
             item = self.entries[key]
-            check(item["editable"], "外部库、声明和 LD_GR 本体只读")
+            if item.get("language") == "LD_GR":
+                from .gr7_ladder import allows_device_edit, verify_device_changes
+
+                check(allows_device_edit(self, item), "不可修改此 LD_GR 本体")
+                verify_device_changes(self.sources[key], source)
+            else:
+                check(item["editable"], "外部库和声明只读")
             if item["language"] == "ST":
                 raw = source.encode("utf-16le")
                 raw = struct.pack("<I", len(raw) // 2) + raw + self.content(item["body_id"])[-1:]

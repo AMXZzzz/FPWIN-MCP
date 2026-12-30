@@ -17,6 +17,13 @@ def _chart(chart, actions, conditions, folders, names):
     nodes = {}
     links = {}
     used = set()
+    scope = chart.get("jump_scope", "backward")
+    check(scope in ("backward", "sequence", "choice"), "jump_scope 仅支持 backward、sequence、choice")
+    # Resolve after the last stage. Choice lanes are mutually exclusive.
+    # A simultaneous split, on the other hand, introduces a separate activation context per lane.
+    destinations = {}
+    pending = []
+    simultaneous = []
     stats = dict(stages=0, choice_groups=0, parallel_groups=0, max_branch_depth=0, labels=0, jumps=0)
 
     def node(kind, text="", **extra):
@@ -78,10 +85,9 @@ def _chart(chart, actions, conditions, folders, names):
                 # continues directly to the next stage or FINAL_STEP, with no merge.
                 if branch.keys() == {"jump"}:
                     key = _name(branch["jump"])
-                    check(key in labels, "回跳需要同一序列中已经定义的标签")
-                    label = labels[key]
-                    dest = nodes[label]
-                    join(entry, node(10, dest["name"], label_id=label, target=dest["target"]))
+                    if scope == "backward":
+                        check(key in labels, "回跳需要同一序列中已经定义的标签")
+                    pending.append((join(entry, node(10)), key, labels, tuple(simultaneous)))
                     stats["jumps"] += 1
                 else:
                     check(
@@ -95,7 +101,11 @@ def _chart(chart, actions, conditions, folders, names):
                 path = branch["steps"]
             else:
                 path = [branch]
+            if not choice:
+                simultaneous.append(top)
             tail = sequence(entry, path, depth, parallel=not choice)
+            if not choice:
+                simultaneous.pop()
             end = join(tail, node(14))
             if bottom:
                 join(bottom, end, True)
@@ -132,6 +142,7 @@ def _chart(chart, actions, conditions, folders, names):
                     names.add(key)
                     stats["labels"] += 1
                     labels[key] = join(tail, node(9, row["label"]))
+                    destinations[key] = labels[key], tuple(simultaneous)
                     tail = join(labels[key], step(row))
                     nodes[labels[key]]["target"] = tail
                 else:
@@ -153,6 +164,13 @@ def _chart(chart, actions, conditions, folders, names):
     links[tail][0] = 2
     tail = sequence(tail, chart.get("steps"), 0)
     join(tail, node(3))
+    for idx, key, local, lanes in pending:
+        check(key in destinations, "SFC 跳转标签未定义")
+        label, dest_lanes = destinations[key]
+        check(lanes == dest_lanes, "SFC 跳转不能进入、离开或横跨并行支路")
+        check(scope == "choice" or key in local, "SFC 跨选择支路跳转需 jump_scope=choice")
+        dest = nodes[label]
+        nodes[idx].update(name=dest["name"], label_id=label, target=dest["target"])
     stats.update(steps=len(used))
     count = len(nodes) + 3
     header = struct.pack("<15I", 0, transition_dir, 5200, 4, count, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0)
@@ -215,7 +233,8 @@ def shells(charts):
     for chart in charts:
         check(
             isinstance(chart, dict)
-            and chart.keys() <= {"name", "steps", "variables", "externals", "actions", "transitions"},
+            and chart.keys()
+            <= {"name", "steps", "variables", "externals", "actions", "transitions", "jump_scope"},
             "未知 SFC 图形字段",
         )
         _name(chart.get("name"))

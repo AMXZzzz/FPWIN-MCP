@@ -19,6 +19,7 @@ from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "save_variable_csv",
     "save_pro7_hardware",
     "create_pro7_project",
     "save_plc_migration",
@@ -36,6 +37,7 @@ EDIT = {
     "splice_gr7_networks",
     "create_gr7_project",
     "edit_gr7_program_block",
+    "edit_gr7_batch",
     "edit_gr7_network",
     "transfer_gr7_networks",
     "set_gr7_operand",
@@ -64,6 +66,12 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "compare_gr7_readback",
+    "inspect_axis_configuration",
+    "simulate_axis_motion",
+    "encode_motion_control",
+    "analyze_axis_logic",
+    "decode_motion_control",
     "inspect_pro7_build",
     "inspect_pro7_hardware",
     "inspect_new_pro7_project",
@@ -87,6 +95,9 @@ READ = {
     "get_pro7_status",
     "get_gr7_program",
     "inspect_gr7_program_body",
+    "inspect_gr7_batch",
+    "trace_gr7_program",
+    "simulate_gr7_controller",
     "inspect_new_gr7_project",
     "get_gr7_network",
     "search_gr7_devices",
@@ -165,6 +176,147 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
             yield call
 
+    async def test_gr7_batch_and_series_over_stdio(self):
+        import os
+
+        from tests.test_fpx_batch import EDITS
+        from tests.test_ldgr_series import MIXED
+
+        profile = self.root.parent / "test.fpxparam"
+        profile.write_bytes(os.urandom(32))
+        self.cli += ["--fpx-profile", str(profile)]
+        raw = native(hardware={"gr_body": MIXED})
+        (self.root / "Converted.pro").write_bytes(raw)
+        async with self.client(True) as call:
+            await call("open_project", path="Converted.pro")
+            net = await call("get_gr7_network", name="Main", number=2)
+            self.assertFalse(net["series_editable"])
+            self.assertFalse(net["redraw_editable"])
+            result = await call("inspect_new_gr7_project", spec={}, edits=EDITS, body_name="Aux")
+            trace = await call(
+                "trace_gr7_program",
+                spec=result["spec"],
+                bit_values={"R0": True, "R1": False, "R2": False, "R3": False},
+                scans=[{"X0": False}, {"X0": True}],
+            )
+            self.assertEqual(trace["plan_sha256"], result["plan_sha256"])
+            self.assertTrue(trace["final_bits"]["Y2"])
+            args = dict(
+                spec=result["spec"],
+                bit_values={"R0": True, "R1": False, "R2": False, "R3": False},
+                scans=[{"X0": False}, {"X0": True}],
+            )
+            watch = await call("trace_gr7_program", view="watch", points=["Y2"], **args)
+            self.assertEqual([i["values"]["Y2"] for i in watch["items"]], [False, True])
+            await call("trace_gr7_program", view="watch", fail=True, **args)
+            await call("trace_gr7_program", points=["Y2"], fail=True, **args)
+            self.assertFalse(self.out.exists())
+        async with self.client() as call:
+            await call("open_project", path="Converted.pro")
+            self.assertTrue((await call("get_gr7_network", name="Main", number=2))["series_editable"])
+            await call(
+                "set_gr7_rung",
+                name="Main",
+                number=2,
+                contacts=["X2", "/R4", "X3"],
+                coil="Y5",
+                expected_sha256=net["network_sha256"],
+            )
+            self.assertEqual(
+                (await call("get_gr7_network", name="Main", number=2))["series"]["coil"], "Y5"
+            )
+            await call("discard_changes")
+            self.assertEqual((self.root / "Converted.pro").read_bytes(), raw)
+            definition = dict(
+                stages=["X0", [["R1", "/R2"], ["X3"]]],
+                outputs=[dict(function="F30", operands=["DT1", "K2", "DT3"])],
+            )
+            await call(
+                "set_gr7_parallel",
+                name="Main",
+                number=2,
+                expected_sha256=net["network_sha256"],
+                **definition,
+            )
+            status = await call("get_gr7_network", name="Main", number=2)
+            self.assertTrue(status["redraw_editable"])
+            self.assertEqual(status["redraw"], definition)
+            await call(
+                "set_gr7_parallel",
+                name="Main",
+                number=2,
+                expected_sha256=net["network_sha256"],
+                fail=True,
+                **definition,
+            )
+            await call("discard_changes")
+            empty = await call("inspect_new_gr7_project", spec={})
+            copy = await call(
+                "create_gr7_project", name="Orig", spec={}, plan_sha256=empty["plan_sha256"]
+            )
+            await call("open_project", path=copy["path"])
+            check = await call("inspect_gr7_batch", edits=EDITS)
+            self.assertFalse(check["staged"])
+            await call(
+                "edit_gr7_batch",
+                edits=EDITS,
+                expected_sha256=copy["sha256"],
+                batch_sha256="0" * 64,
+                fail=True,
+            )
+            await call(
+                "edit_gr7_batch",
+                edits=EDITS,
+                expected_sha256=copy["sha256"],
+                batch_sha256=check["batch_sha256"],
+            )
+            await call("edit_gr7_batch", edits=EDITS, expected_sha256=copy["sha256"], fail=True)
+            current = await call("get_gr7_program", include_spec=True)
+            self.assertEqual(current["spec"], result["spec"])
+            actual = await call(
+                "trace_gr7_program",
+                bit_values={"R0": True, "R1": False, "R2": False, "R3": False},
+                scans=[{"X0": False}, {"X0": True}],
+            )
+            self.assertEqual(actual["items"], trace["items"])
+            loaded = await call("simulate_gr7_controller", action="load", bit_values=args["bit_values"])
+            paused = await call(
+                "simulate_gr7_controller",
+                action="run",
+                scans=args["scans"],
+                stop_when={"X0": True},
+                state_sha256=loaded["state_sha256"],
+            )
+            self.assertTrue(paused["breakpoint_hit"])
+            self.assertEqual(paused["final_bits"], actual["final_bits"])
+            await call(
+                "simulate_gr7_controller", action="reset", state_sha256=loaded["state_sha256"], fail=True
+            )
+            self.assertEqual(
+                (await call("simulate_gr7_controller", action="readback"))["spec"], current["spec"]
+            )
+            preview = await call("preview_changes")
+            saved = await call("save_project", name="Saved", diff_sha256=preview["diff_sha256"])
+            self.assertTrue((await call("verify_saved_project", path=saved["path"]))["same_program"])
+
+    async def test_iec_and_container_diagnostics_over_stdio(self):
+        from tests.test_asc_iec import GLOBALS, TYPES
+
+        (self.root / "IEC.asc").write_text(GLOBALS + TYPES, encoding="utf-8-sig")
+        (self.root / "Mixed.pro").write_bytes((ROOT / "demo/Mixed.pro").read_bytes())
+        async with self.client(True) as call:
+            info = await call("open_project", path="IEC.asc")
+            self.assertFalse(info["editable"])
+            self.assertEqual((await call("get_variables", name="GVL"))["total"], 2)
+            mode = await call("get_dut_structure", name="RunState")
+            self.assertEqual(mode["items"][2]["value"], 7)
+            text = await call(
+                "inspect_project_structure", path="Mixed.pro", view="container_strings", name="program_1"
+            )
+            self.assertEqual(text["items"][0]["value"], "Program_1")
+            self.assertEqual((await call("get_project_status"))["sha256"], info["sha256"])
+            self.assertFalse(self.out.exists())
+
     async def test_fresh_over_stdio(self):
         spec = dict(model="T", definitions=[dict(name="FirstCycle", kind="PRG", code="(* example *)")])
         async with self.client(True) as call:
@@ -209,6 +361,47 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 (await call("export_variable_csv", name="GVL"))["csv_text"],
             )
             self.assertEqual((self.root / "demo.pro").read_bytes(), data)
+
+    async def test_native_csv_files_over_stdio(self):
+        source = self.root / "Test.pro"
+        source.write_bytes((ROOT / "demo" / "Mixed.pro").read_bytes())
+        data = 'VAR_GLOBAL;Check21;%MW5.101;DT101;INT;7;"导入,测试"\r\n'
+        csv = self.root / "测试.csv"
+        csv.write_bytes(data.encode("utf-16"))
+        args = dict(owner="GVL", csv_path=csv.name, add_missing=True)
+        async with self.client(True) as call:
+            await call("open_project", path=source.name)
+            await call("open_project", path=csv.name, fail=True)
+            plan = await call("inspect_pro7_variables", **args)
+            await call("inspect_pro7_additions", csv_path=csv.name)
+            await call("inspect_pro7_variables", variables_csv=data, fail=True, **args)
+            await call("inspect_pro7_additions", csv_path=source.name, fail=True)
+            outside = self.root.parent / "outside.csv"
+            outside.write_bytes(csv.read_bytes())
+            await call("inspect_pro7_additions", csv_path=str(outside), fail=True)
+        async with self.client() as call:
+            await call("open_project", path=source.name)
+            save = dict(name="Imported", plan_sha256=plan["plan_sha256"], **args)
+            csv.write_bytes(data.encode("utf-8"))
+            await call("save_pro7_variables", fail=True, **save)
+            csv.write_bytes(data.encode("utf-16"))
+            copy = await call("save_pro7_variables", **save)
+            await call("open_project", path=copy["path"])
+            preview = await call("export_variable_csv", name="GVL", dialect="pro7")
+            opts = dict(name="Exported", owner="GVL", csv_sha256=preview["csv_sha256"])
+            await call("save_variable_csv", fail=True, **opts)
+            written = await call("save_variable_csv", dialect="pro7", **opts)
+            self.assertEqual(Path(written["path"]).read_bytes(), b"\xff\xfe" + data.encode("utf-16le"))
+            await call("save_variable_csv", fail=True, dialect="pro7", **opts)
+            await call("open_project", path=source.name)
+            plan = await call("inspect_pro7_additions", csv_path=written["path"])
+            other = await call(
+                "save_pro7_additions",
+                name="Again",
+                plan_sha256=plan["plan_sha256"],
+                csv_path=written["path"],
+            )
+            self.assertEqual(other["sha256"], copy["sha256"])
 
     async def test_copy_and_rename_over_stdio(self):
         from tests.test_native_edit import DEMO, Project, sample

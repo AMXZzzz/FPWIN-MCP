@@ -1,4 +1,4 @@
-"""Ordinary GR7 2.21 project settings measured on two empty, offline CPUs.
+"""Ordinary GR7 2.21 project settings measured on empty, offline CPUs.
 
 Only fixed numeric settings live here. No project image, user code, I/O table,
 system comment corpus, saved pathname, or file codec is part of these defaults.
@@ -6,7 +6,14 @@ system comment corpus, saved pathname, or file codec is part of these defaults.
 
 import struct
 
-MODELS = {"FP0R_C32CTT23": "00c8004a", "FP_XH_T": "006400a5"}
+MODELS = {
+    "FP0R_C32CTT23": "00c8004a",
+    "FP_XH_T": "006400a5",
+    "FP0R16": "00c80046",
+    "FP0R_C32": "00c80047",
+    "FP0R_T32": "00c80048",
+    "FP0R_F32": "00c80049",
+}
 
 
 def _fields(size, fields):
@@ -17,7 +24,7 @@ def _fields(size, fields):
     return bytes(result)
 
 
-def _system(xh):
+def _system(xh, capacity):
     return _fields(
         1024,
         {
@@ -27,6 +34,7 @@ def _system(xh):
                 if xh
                 else "00200000 00000000 000003f0 03f000f8 00000000 00000040 00000080 0001"
             ),
+            33: f"{capacity:02x}",
             83: "01" if xh else "00",
             94: "0a280fa0",
             103: "01",
@@ -67,7 +75,7 @@ def defaults(profile):
         raise ValueError("没有该 GR7 机型的新建参数")
     xh = profile == MODELS["FP_XH_T"]
     data = {
-        1: _system(xh),
+        1: _system(xh, 16 if profile == MODELS["FP0R16"] else 32),
         4: b"",
         5: bytes(2),
         6: b"",

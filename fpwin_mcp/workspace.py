@@ -99,6 +99,8 @@ def compare(left, right, kind="", shared_only=False):
             different.append("sfc")
         if declaration(x) != declaration(y):
             different.append("declarations")
+        if x.get("type_definition") != y.get("type_definition"):
+            different.append("type_definition")
         different.extend(k for k in ("language", "return_type") if x.get(k) != y.get(k))
         if x["library"] != y["library"] and left.format == right.format == "pro":
             different.append("library")
@@ -227,7 +229,7 @@ class Workspace:
     def folders(self):
         return [*self.roots, *([self.output] if self.output else [])]
 
-    def _resolve(self, filename):
+    def _resolve(self, filename, *, csv=False):
         fn = str(filename)
         p = Path(fn)
         win = PureWindowsPath(fn)
@@ -241,8 +243,8 @@ class Workspace:
                 if s != win.anchor
             )
             and not (win.drive and not win.root)
-            and p.suffix.lower() in PROJECTS,
-            "仅接受本地 .pro / .sul / .asc / .zip / .fpx 文件",
+            and (p.suffix.lower() == ".csv" if csv else p.suffix.lower() in PROJECTS),
+            "仅接受本地变量 .csv 文件" if csv else "仅接受本地 .pro / .sul / .asc / .zip / .fpx 文件",
         )
         if not p.is_absolute():
             p = self.roots[0] / p
@@ -316,6 +318,22 @@ class Workspace:
         self.path, self.libs = path, libs
         return self.status()
 
+    def container_report(self, filename, offset=0, limit=100, *, strings=False, query=""):
+        from .container_report import report
+
+        if filename:
+            path = self._resolve(filename)
+            check(path.suffix.lower() == ".pro", "底层容器报告仅适用于 .pro")
+            data = read_file(path)
+        else:
+            check(self.current.format == "pro", "底层容器报告仅适用于 .pro")
+            data = self.current.binary
+        return report(data, offset, limit, strings=strings, query=query) | dict(
+            format="pro",
+            view="container_strings" if strings else "container",
+            source="disk" if filename else "snapshot",
+        )
+
     def inspection(self, filename=""):
         """A path inspects saved bytes without replacing the current snapshot or its draft."""
         if not filename:
@@ -356,13 +374,14 @@ class Workspace:
         if self.project is None:
             return info | {"project": None}
         if isinstance(self.project, Gr7File):
+            details = self.project.public()
             return (
                 info
-                | self.project.public()
+                | details
                 | dict(
                     project=str(self.path),
                     dirty=list(self.changes),
-                    editable=self.project.decoded is not None and not self.read_only,
+                    editable=details["editable"] and not self.read_only,
                 )
             )
         p = self.current
@@ -385,6 +404,26 @@ class Workspace:
                     networks=sum(i.get("networks", 0) for i in p.entries.values()),
                 )
             )
+        if getattr(p, "configuration_only", False):
+            return info | dict(
+                project=str(self.path),
+                format=p.format,
+                version=p.version,
+                plc=p.plc,
+                sha256=p.sha256,
+                staged_sha256=p.sha256,
+                configuration_only=True,
+                inspection_only=True,
+                editable=False,
+                has_program_source=False,
+                configuration=p.export_metadata,
+                dirty=[],
+                tasks=p.tasks,
+                declared_tasks=len(p.exported_tasks),
+                libraries={},
+                counts=dict(Counter(e["kind"] for e in p.entries.values())),
+                networks=0,
+            )
         edited = list(dict.fromkeys([*self.changes, *(p.addresses[r][-1] for r in self.locations)]))
         return info | dict(
             project=str(self.path),
@@ -404,6 +443,17 @@ class Workspace:
             + sorted(self.settings)
             + (["plc_template"] if self.migration_source else []),
             migration=self.migration_info(),
+            **(
+                dict(
+                    headerless=True,
+                    inspection_only=True,
+                    editable=False,
+                    version_source="unknown",
+                    latin1_fallback=p.legacy_encodings,
+                )
+                if getattr(p, "headerless", False)
+                else {}
+            ),
         )
 
     def source(self, name):
@@ -562,7 +612,13 @@ class Workspace:
 
     def _stage(self, item, text):
         self._writable()
-        check(item["editable"], "外部库只读，不能通过修改工程缓存来修改 .sul")
+        check(not getattr(self.current, "headerless", False), "无文件头 ASC 只读，不能修改")
+        from .gr7_ladder import allows_device_edit
+
+        check(
+            item["editable"] or allows_device_edit(self.current, item),
+            "外部库只读，不能通过修改工程缓存来修改 .sul",
+        )
         check(
             text.strip() and "\0" not in text and len(text.encode("utf-16le")) < MAX_DATA,
             "正文为空、越界或含空字符",
@@ -595,6 +651,31 @@ class Workspace:
         if self.current.format != "pro" and not text.endswith("\n"):
             text += eol("\n", current)
         return self._stage(item, text)
+
+    def set_ld_gr_device(self, name, number, row, column, address, expected_sha256):
+        from .gr7_ladder import replace_device
+
+        return self._edit_ld_gr(name, number, expected_sha256, replace_device, row, column, address)
+
+    def set_ld_gr_rung(self, name, number, contacts, coil, expected_sha256):
+        from .gr7_ladder import replace_series
+
+        return self._edit_ld_gr(name, number, expected_sha256, replace_series, contacts, coil)
+
+    def set_ld_gr_parallel(self, name, number, stages, outputs, expected_sha256):
+        from .ld_gr_redraw import replace
+
+        return self._edit_ld_gr(name, number, expected_sha256, replace, stages, outputs)
+
+    def _edit_ld_gr(self, name, number, expected_sha256, edit, *args):
+        from .gr7_ladder import allows_device_edit
+
+        item, source, net = self.network(name, number)
+        check(allows_device_edit(self.current, item), "请选择原生 .pro 中的 LD_GR 用户程序")
+        check(sha(net[0]) == expected_sha256, "网络摘要已变化，请重新读取")
+        value = edit(net[0], *args)
+        result = self._stage(item, source[: net.start()] + value + source[net.end() :])
+        return result | dict(network=number, network_sha256=sha(value), requires_full_compile=True)
 
     def set_network(self, name, number, content, expected_sha256):
         item, src, old = self.network(name, number)
@@ -683,6 +764,7 @@ class Workspace:
 
     def set_address(self, name, variable, new_address, expected_address):
         self._writable()
+        check(not getattr(self.current, "headerless", False), "无文件头 ASC 只读，不能修改")
         item = self.current.find(name)
         check(
             self.current.format in {"asc", "zip"} and item["kind"] == "GVL",
@@ -785,12 +867,33 @@ class Workspace:
         check(isinstance(self.opened, Gr7File), "请先打开原生 .fpx 工程")
         return self.opened.native()
 
+    def inspect_fpx_batch(self, edits, spec=None, **kwargs):
+        from .fpx_batch import inspect_batch
+
+        if spec is not None:
+            from .fpx_project import _prepare
+
+            plan, native, _ = _prepare(spec)
+            key = plan["plan_sha256"]
+            source = dict(source="spec", source_plan_sha256=key)
+        else:
+            native = self.fpx()
+            self._unchanged()
+            key = self.opened.sha256
+            source = dict(source="project", sha256=key)
+        return inspect_batch(native, key, edits, **kwargs) | source
+
     def stage_fpx(self, expected_sha256, operation, **args):
         self._writable()
         check(self.opened.sha256 == expected_sha256, "FPX 工程摘要已变化，请获取当前 sha256")
         self._unchanged()
         native = self.fpx()
-        binary, prepared, change = native.edit(operation, **args)
+        if operation == "batch":
+            from .fpx_batch import stage
+
+            binary, prepared, change = stage(native, source_sha256=expected_sha256, **args)
+        else:
+            binary, prepared, change = native.edit(operation, **args)
         edited = Gr7File(binary, self.fpx_provider)
         check(edited.native().data == prepared.data, "FPX 回读与暂存的正文不一致")
         self.changes[f"{len(self.changes) + 1}.{operation}"] = change
@@ -921,6 +1024,7 @@ class Workspace:
     def review_copy(self, name, expected_sha256):
         self._writable()
         p = self.opened
+        check(not getattr(p, "configuration_only", False), "纯配置 ASC 仅读取")
         check(not self.dirty, "有暂存修改，请先保存或撤销")
         check(expected_sha256 == p.sha256, "工程摘要不匹配，请重新 open_project")
         return self._publish(
@@ -957,13 +1061,62 @@ class Workspace:
         fresh = Workspace(self.roots, self.output)
         return fresh._publish(name, project, report)
 
+    def _csv_input(self, filename):
+        path = self._resolve(filename, csv=True)
+        data = read_file(path, 1024004)
+        return data, dict(name=path.name, sha256=digest(data))
+
+    def _csv_plan(self, plan, csv_path="", **items):
+        from .asc import encoding
+
+        project = self.current
+        self._unchanged()
+        if not csv_path:
+            return plan(project, self.libs, **items)
+        check(
+            project.format == "pro" and not items.get("variables_csv"),
+            "仅 .pro 支持 CSV 文件，路径和文本只能传一项",
+        )
+        data, source = self._csv_input(csv_path)
+        bom, codec = encoding(data)
+        try:
+            items["variables_csv"] = data[len(bom) :].decode(codec)
+        except UnicodeDecodeError:
+            raise ValueError("请使用 UTF-8 或带 BOM 的 UTF-16 变量 CSV") from None
+        check(items["variables_csv"], "CSV 文件为空")
+        report, candidate = plan(project, self.libs, **items)
+        report.pop("plan_sha256")
+        report["csv_file"] = source
+        return report | dict(plan_sha256=hash_json(report)), candidate
+
+    def save_csv(self, name, owner, csv_sha256, **opts):
+        from .variable_csv import export, file_bytes
+
+        self._writable()
+        check(not self.dirty and self.path is not None, "请先打开已保存、无草稿的工程")
+        self._unchanged()
+        report = export(self.current, owner, **opts)
+        check(report["count"], "没有可保存的变量")
+        check(report["csv_sha256"] == csv_sha256, "CSV 内容已变，请重新 export_variable_csv")
+        data = file_bytes(report["csv_text"], report["format"] == "pro7.global")
+        dest = self._new_folder(name)
+        with tempfile.TemporaryDirectory(prefix=".staging-", dir=self.output) as tmp:
+            filename = name + ".csv"
+            out = Path(tmp) / filename
+            out.write_bytes(data)
+            check(digest(read_file(out, 1024004)) == csv_sha256, "变量 CSV 磁盘回读不一致")
+            self._unchanged()
+            check(not dest.exists() and not dest.is_symlink(), "目标已存在")
+            Path(tmp).rename(dest)
+        return {k: v for k, v in report.items() if k not in ("csv_text", "file_base64")} | dict(
+            path=str(dest / filename), verified=True, saved=True
+        )
+
     def additions_plan(self, **items):
         from .additions import plan
 
         check(not self.dirty, "请先保存或撤销草稿，再新增原生对象")
-        project = self.current
-        self._unchanged()
-        return plan(project, self.libs, **items)
+        return self._csv_plan(plan, **items)
 
     def save_additions(self, name, plan_sha256, **items):
         self._writable()
@@ -1020,9 +1173,7 @@ class Workspace:
         from .variable_edits import plan
 
         check(not self.dirty, "请先保存或撤销草稿，再修改声明")
-        project = self.current
-        self._unchanged()
-        return plan(project, self.libs, **items)
+        return self._csv_plan(plan, **items)
 
     def save_variables(self, name, plan_sha256, **items):
         self._writable()
@@ -1098,12 +1249,20 @@ class Workspace:
             converted,
         )
 
-    def _publish(self, name, p, result, converted=None, *, dependency=None, exported=None):
+    def _new_folder(self, name):
         self._writable()
         check(
             re.fullmatch(r"[\w-]{1,64}", name) and not DEVICE.fullmatch(name),
             "副本名仅允许 1 至 64 个汉字、字母、数字、下划线或短横线，无扩展名",
         )
+        check(self.output.resolve() == self.output, "输出目录已变化")
+        self.output.mkdir(parents=True, exist_ok=True)
+        dest = self.output / name
+        check(not dest.exists() and not dest.is_symlink(), "副本目录已存在，请换名")
+        return dest
+
+    def _publish(self, name, p, result, converted=None, *, dependency=None, exported=None):
+        self._writable()
         fresh = result.get("operation") in ("create_pro7_project", "create_gr7_project")
         if fresh:
             check(
@@ -1112,10 +1271,7 @@ class Workspace:
             )
         else:
             self._unchanged()
-        check(self.output.resolve() == self.output, "输出目录已变化")
-        self.output.mkdir(parents=True, exist_ok=True)
-        dest = self.output / name
-        check(not dest.exists() and not dest.is_symlink(), "副本目录已存在，请换名")
+        dest = self._new_folder(name)
         filename = name + "." + p.format
         result = result | dict(path=str(dest / filename))
         with tempfile.TemporaryDirectory(prefix=".staging-", dir=self.output) as tmp:

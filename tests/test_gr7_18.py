@@ -133,7 +133,7 @@ class BranchTests(unittest.TestCase):
             ([CMP, CMP32, "R0"], [ADD]),
             (["R0"], [dict(MOVE, operands=["K12", "K13"])]),
             (["R0"], [dict(MOVE, operands=["K1"])]),
-            (["R0"], [dict(function="F37", operands=["DT1"])]),
+            (["R0"], [dict(function="F57", operands=["DT1"])]),
             (["R0"], [dict(TIMER, timer="T1024")]),
             (["R0"], [dict(TIMER, mode="unknown")]),
             (["R0"], [dict(TIMER, preset="H2")]),

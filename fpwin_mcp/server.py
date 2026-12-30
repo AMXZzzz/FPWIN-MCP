@@ -14,6 +14,7 @@ from pydantic import StrictBool, StrictInt
 
 from . import fpx_codec, gr7_ladder, structure, sul_codec, variable_csv, versioned_server
 from .analysis import calls, declaration, inventory, validate
+from .axis_control import register as register_axis_control
 from .compatibility import check_project
 from .compile_report import DEFAULT_LOG
 from .configuration import (
@@ -23,6 +24,7 @@ from .configuration import (
     require_config,
     retention_changes,
 )
+from .gr7_simulator import Controller
 from .manual import index_status, manual, normalize_model, page
 from .manual_index import MATRICES, default_index
 from .pmx import AXIS, CHANNELS, PULSE_FIELDS, TABLE, TABLES, group_name, require_pmx
@@ -33,15 +35,17 @@ from .sfc import read_chart
 from .workspace import describe, diff, diff_slice, eol, sha
 
 
-def create_server(ws, manual_index=None):
+def create_server(ws, manual_index=None, *, approve_once=None):
     db_path = Path(manual_index) if manual_index else default_index()
-    jobs = Jobs(ws)
+    jobs = Jobs(ws, approve_once)
+    controller = Controller()
     app = versioned_server(
         "fpwin",
         log_level="WARNING",
         instructions=(
             "FPWIN Pro 7.7.4 / 7.7.5 离线 .pro/.sul/.asc/.zip。每条连接独立。只读模式只能查阅。可写时按 open_project、读取、修改、preview_changes、"
-            "save_project 的顺序调用。只另存副本。没有 .fpx 也可用 inspect_gr7_program_body 编解码 GR7 程序块。直接读 .fpx 用 get_gr7_program、get_gr7_network。splice_gr7_networks 和 set_gr7_* 仅暂存原生工程。"
+            "save_project 的顺序调用。只另存副本。没有 .fpx 也可用 inspect_gr7_program_body 编解码 GR7 程序块。直接读 .fpx 用 get_gr7_program、get_gr7_network。已导入的 LD_GR 用 set_gr7_device 修改标为 device_editable 的元件，redraw_editable 才能用 set_gr7_parallel 重画。"
+            "用 simulate_gr7_controller 在内存单步、断点暂停、回放 GR7 程序，不访问实机。"
             "用户库用 open_project 打开独立 .sul 或 create_sul_library 新建。get_sul_object 读取定义，edit_sul_object 修改。工程中缓存的库对象只读。"
             "安装用户库前先调用 check_sul_install。action=skip 时跳过安装，不打开安装窗口。只有 should_install=true 才进入安装步骤。"
             "保存 .pro 沿用旧编译缓存。明确要求编译时使用 compile_project，显式转换 .fpx 到 .pro 时用 import_gr7_project。"
@@ -76,6 +80,8 @@ def create_server(ws, manual_index=None):
             return app.tool(annotations=annotation)(run)
 
         return register
+
+    register_axis_control(tool, read, ws)
 
     @tool(read)
     def list_projects(offset: int = 0, limit: int = 200) -> dict[str, object]:
@@ -140,7 +146,7 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def inspect_pro7_build() -> dict[str, object]:
-        """检查已保存 .pro 的声明、任务、配置和 SFC，列出 7.7.4、7.7.5 本机编译或升降版副本路径。不会启动 IDE。"""
+        """检查已保存 .pro 的声明、任务、配置和 SFC，列出 7.7.4、7.7.5 编译路径。serial_receive_buffers 核对 FP0R 接收区与 LD_GR 直接 DT/DDT 地址，最多展示每口前 20 处交集，不推断实际占用。不会启动 IDE。"""
         from .pro7 import build_matrix
 
         return build_matrix(ws, jobs.status())
@@ -152,7 +158,7 @@ def create_server(ws, manual_index=None):
         diagnostic_offset: StrictInt = 0,
         probe_components: StrictBool = False,
     ) -> dict[str, object]:
-        """不传 job_id 时检查 Pro7 和组件版本。可选 probe_components=true 用独立 x86 子进程逐个加载已核验组件。有 ID 时等待至多 30 秒，新对话框提前返回。progress.dialog 仅识别本任务的启动确认框。核对日志、batch_path、batch_sha256、batch_locked 和实际提示，MCP 不点击弹窗。诊断每页 40 条，用 next_diagnostic_offset 翻页。成功后另行打开 path。"""
+        """不传 job_id 检查 Pro7 和组件版本。probe_components=true 用独立 x86 子进程诊断已核验组件和 PxMEWNET。传 ID 等待至多 30 秒，新对话框提前返回。仅启动时用户明确授予的一次性任务可确认首个匹配提示，其他情况核对日志、batch_path、batch_sha256、batch_locked 和实际提示。startup_confirmation=sent 仅表示发出请求。诊断每页 40 条。成功后另行打开 path。"""
         return jobs.status(job_id, wait_seconds, diagnostic_offset, probe_components)
 
     @tool(edit)
@@ -185,13 +191,76 @@ def create_server(ws, manual_index=None):
         )
 
     @tool(read)
-    def inspect_new_gr7_project(spec: dict[str, object]) -> dict[str, object]:
-        """不读模板且不需要 DLL 的整份 .fpx 预检。spec={} 创建 FP0R_C32CTT23 空项目，也可选 model=FP_XH_T。
+    def inspect_new_gr7_project(
+        spec: dict[str, object],
+        edits: list[dict[str, object]] | None = None,
+        body_name: str = "",
+    ) -> dict[str, object]:
+        """不读模板且不需要 DLL 的整份 .fpx 预检。spec={} 默认 FP0R_C32CTT23。可用机型见 get_gr7_native_status 的 project_models，另有 FP0R16、FP0R_C32、FP0R_T32、FP0R_F32 和 FP_XH_T。
         programs 是按执行顺序排列的 PB 数组，每块有 name、可选 enabled 和 networks（同 splice_gr7_networks）。可用 io_comments 传 X/Y/R 地址到注释的映射。
+        FP_XH_T 可用 {"stages":["X0"],"outputs":[{"function":"F384","operands":["H301","K2","K2","DT20"]}]}。还支持 F380、F381、F382、F385 的固定通道形式。请以 trace_gr7_program 的 positioning 和 position_sites 检查轴配置及定位字。新建默认配置未启用脉冲轴。
+        FP0R16 可用 F171、F172、F173 的直接 DT 与 K 通道，例如 {"stages":["X0"],"outputs":[{"function":"F172","operands":["DT300","K1"]}]}。仅做请求级跟踪。
+        整机定义还可用 {"stages":["X0"],"next_process":12}、{"process":12,"coil":"R12"}、{"stages":["X1"],"clear_processes":[12,13]} 和 {"end_processes":true}。NSTL 为电平型，未支持 NSTP。aligned_padding=0 可保留对齐时无尾部填充的格式。
+        子程序与循环可用 {"stages":["X0"],"call":5}、{"end_main":true}、{"sub":5}、{"label":7}、{"stages":["R9010"],"loop":7,"counter":"DT310"}、{"return":true}。须完整提供调用及返回结构。子程序最多 5 层，LOOP 仅接受直接 DT。
+        可选 edits 按顺序在内存执行最多 64 项修改，如 [{"operation":"program","action":"rename","name":"PB1","new_name":"Main"}]。操作包括 program、splice、branches、transfer、copy、device、operand、rung、parallel、comment。返回的 spec 与 plan_sha256 一起用于创建。body_name 可导出指定块的独立 body 交给 inspect_gr7_program_body，不需要文件后端。
         例 {"programs":[{"name":"Main","networks":[{"comment":"启动"},{"stages":["X0"],"outputs":[{"coil":"Y0"}]},{}]}]}。"""
-        from .fpx_project import plan
+        from .fpx_batch import preview
 
-        return plan(spec)[0]
+        return preview(spec, edits, body_name)
+
+    @tool(read)
+    def inspect_gr7_batch(
+        edits: list[dict[str, object]],
+        spec: dict[str, object] | None = None,
+        points: list[str] | None = None,
+        bit_values: dict[str, StrictBool] | None = None,
+        dt_values: dict[str, StrictInt] | None = None,
+        scans: list[dict[str, StrictBool]] | None = None,
+        edge_memory: dict[str, StrictBool] | None = None,
+        after_edge_memory: dict[str, StrictBool] | None = None,
+        zero_timer_mode: Literal["strict", "immediate"] = "strict",
+        position_state: dict[str, object] | None = None,
+        position_inputs: list[dict[str, StrictInt]] | None = None,
+        elapsed_ms: list[StrictInt] | None = None,
+        programs: list[str] | None = None,
+        offset: StrictInt = 0,
+        limit: StrictInt = 100,
+    ) -> dict[str, object]:
+        """预检 1..64 项 GR7 edits，不暂存。默认用打开的 .fpx，可传 spec 在内存预检。例 [{"operation":"program","action":"rename","name":"PB1","new_name":"Main"}]。现有工程可将 sha256、batch_sha256 与同一 edits 用于 edit_gr7_batch。
+        可选 points 和 bit_values 比较修改前后指定点位的末值和实际写入次数。scans、dt_values、elapsed_ms、programs 同 trace_gr7_program。选定的 PB 名称和顺序须保持一致。定时器从复位状态开始。含边沿时分别传修改前 edge_memory 和修改后 after_edge_memory。"""
+        return ws.inspect_fpx_batch(
+            edits,
+            spec,
+            points=points,
+            bit_values=bit_values,
+            dt_values=dt_values,
+            scans=scans,
+            edge_memory=edge_memory,
+            after_edge_memory=after_edge_memory,
+            zero_timer_mode=zero_timer_mode,
+            position_state=position_state,
+            position_inputs=position_inputs,
+            programs=programs,
+            elapsed_ms=elapsed_ms,
+            offset=offset,
+            limit=limit,
+        )
+
+    @tool(edit)
+    def edit_gr7_batch(
+        edits: list[dict[str, object]], expected_sha256: str, batch_sha256: str | None = None
+    ) -> dict[str, object]:
+        """向当前 .fpx 一次暂存 1..64 项修改，全部成功才改变草稿。各项按前一项完成后的块名和位置操作。
+        推荐先用 inspect_gr7_batch 在当前工程预检，传回 batch_sha256 核对操作顺序、内容及生成结果。spec 预检不能代替现有文件预检。
+        每项含 operation 和对应单项工具的参数，省略 expected_sha256。program 对应 edit_gr7_program_block，branches 对应 edit_gr7_network，splice、transfer、copy 用网络工具，device、drawing_device、operand、linked_control、rung、parallel、comment 用相应 set 工具。不得嵌套批次。
+        operation=control_map 可同时互换多组 MC/MCE、CALL/SUB 或 LBL/LOOP 编号，mapping 为 [{"family":"master","before":1,"after":2},{"family":"master","before":2,"after":1}]。子程序用 subroutine，循环用 loop。仅处理 get_gr7_program(include_control=true) 中 can_renumber 的完整组。
+        operation=step_map 联动改 SSTP 和全部步进转换的编号，mapping 为 [{"before":12,"after":13},{"before":13,"after":12}]。先查 trace_gr7_program(view="processes")。保留 SCLR 覆盖范围，不改带特殊注释或保留步进绘图的编号。
+        operation=step_links 仅改变指定 NSTL 的目标，mapping 为 [{"key":"1/1/1","before":12,"after":13}]。key 取自 transitions。支持同时改向，不能自跳转、指向未定义段或使原有可达段失去入口。
+        operation=fixed_device 只在 get_gr7_program 返回 preserved_empty_pbs 非空时可用。对其他已启用块传 name、number、row、column、address 做同类等长改址，需传 inspect_gr7_batch 返回的 batch_sha256。保留空块及原标志。
+        operation=move_mce 传 name、独立 MCE 网络号 number 和最终网络号 position，调整同一 PB 的 MC 控制范围，只跨过可重建的普通网络。
+        operation=redraw_retained 传 name、number、stages、outputs，仅重画 retained_drawing=true 的零步保留图，保持零步、原标记、起始步和 PB 使能状态。
+        例 [{"operation":"program","action":"rename","name":"PB1","new_name":"Main"},{"operation":"splice","name":"Main","number":1,"remove_count":1,"networks":[{"contacts":["R1"],"coil":"R2"}]}]。最后预览、另存并复核。"""
+        return ws.stage_fpx(expected_sha256, "batch", edits=edits, batch_sha256=batch_sha256)
 
     @tool(edit)
     def create_gr7_project(name: str, plan_sha256: str, spec: dict[str, object]) -> dict[str, object]:
@@ -221,6 +290,227 @@ def create_server(ws, manual_index=None):
             networks=networks,
         )
 
+    @tool(session)
+    def simulate_gr7_controller(
+        action: Literal[
+            "load",
+            "status",
+            "readback",
+            "step",
+            "run",
+            "trace",
+            "reset",
+            "unload",
+            "checkpoint",
+            "validate",
+            "restore",
+        ],
+        checkpoint: dict[str, object] | None = None,
+        spec: dict[str, object] | None = None,
+        bit_values: dict[str, StrictBool] | None = None,
+        dt_values: dict[str, StrictInt] | None = None,
+        edge_memory: dict[str, StrictBool] | None = None,
+        timer_state: dict[str, dict[str, object]] | None = None,
+        process_state: dict[str, list[StrictInt]] | None = None,
+        scan_state: dict[str, StrictInt] | None = None,
+        zero_timer_mode: Literal["strict", "immediate"] | None = None,
+        position_state: dict[str, object] | None = None,
+        position_inputs: list[dict[str, StrictInt]] | None = None,
+        programs: list[str] | None = None,
+        subroutine: StrictInt | None = None,
+        state_sha256: str | None = None,
+        scans: list[dict[str, StrictBool]] | None = None,
+        elapsed_ms: list[StrictInt] | None = None,
+        points: list[str] | None = None,
+        stop_when: dict[str, StrictBool | StrictInt] | None = None,
+        offset: StrictInt = 0,
+        limit: StrictInt = 100,
+    ) -> dict[str, object]:
+        """会话内 GR7 虚拟控制器，绝不连接 PLC 或写文件。load 传 spec 或复制当前 .fpx 草稿，提供 bit_values、dt_values、edge_memory 初值。之后修改状态须带上次返回的 state_sha256。
+        load 支持 programs 单独选择启用的 PB、subroutine 指定无嵌套调用的 SUB、process_state 步进快照和 scan_state 首扫与时钟进度，续跑时由控制器保存。
+        load 可传 position_state 和 zero_timer_mode。只有显式 immediate 才按当次接通假设模拟 TMX K0。step/run 传 position_inputs，规则同 trace_gr7_program。
+        checkpoint 导出可重建程序和扫描状态。validate 传回 checkpoint 对象校验和复演，restore 另传当前会话 state_sha256 恢复，均不接受文件路径。
+        step 单次扫描，run 最多连续 256 次，scans 是 X 位增量，定时器需逐次 elapsed_ms。可传 points 观察，stop_when 如 {"T1":true,"DT10":2}，每次扫描完成后全部匹配则暂停。错误整批回滚。
+        status 查看状态。trace 回放上一批逐指令事件，cycle 从 1 起，start_cycle 是本批首个累计扫描号。readback 导出当前初值 image 和可重建时的 spec。load 可传回 image 中各项及 timer_state，扫描序号重新计数。reset 回到装载初值。unload 释放副本。"""
+        return controller.call(
+            ws,
+            action,
+            checkpoint=checkpoint,
+            spec=spec,
+            bit_values=bit_values,
+            dt_values=dt_values,
+            edge_memory=edge_memory,
+            timer_state=timer_state,
+            process_state=process_state,
+            scan_state=scan_state,
+            zero_timer_mode=zero_timer_mode,
+            position_state=position_state,
+            position_inputs=position_inputs,
+            programs=programs,
+            subroutine=subroutine,
+            state_sha256=state_sha256,
+            scans=scans,
+            elapsed_ms=elapsed_ms,
+            points=points,
+            stop_when=stop_when,
+            offset=offset,
+            limit=limit,
+        )
+
+    @tool(read)
+    def trace_gr7_program(
+        bit_values: dict[str, StrictBool] | None = None,
+        spec: dict[str, object] | None = None,
+        scans: list[dict[str, StrictBool]] | None = None,
+        dt_values: dict[str, StrictInt] | None = None,
+        edge_memory: dict[str, StrictBool] | None = None,
+        view: Literal[
+            "trace",
+            "requirements",
+            "watch",
+            "coverage",
+            "blockers",
+            "positioning",
+            "position_sites",
+            "processes",
+            "transitions",
+            "process_issues",
+        ] = "trace",
+        programs: list[str] | None = None,
+        subroutine: StrictInt | None = None,
+        process: StrictInt | None = None,
+        include_conditions: StrictBool = False,
+        elapsed_ms: list[StrictInt] | None = None,
+        timer_state: dict[str, dict[str, object]] | None = None,
+        process_state: dict[str, list[StrictInt]] | None = None,
+        scan_state: dict[str, StrictInt] | None = None,
+        zero_timer_mode: Literal["strict", "immediate"] = "strict",
+        position_state: dict[str, object] | None = None,
+        position_inputs: list[dict[str, StrictInt]] | None = None,
+        points: list[str] | None = None,
+        offset: StrictInt = 0,
+        limit: StrictInt = 100,
+    ) -> dict[str, object]:
+        """按工程顺序离线模拟已启用的 GR7 PB。传 spec 可脱离 DLL，省略时使用当前 .fpx 草稿。先用 view=requirements 列出位、DT、边沿初值需求和多处写入，无需初值。
+        view=coverage 按 PB 预检。blockers 分页列出所有已启用 PB 的指令或操作数缺口。blockers、requirements、trace 和 watch 可用 programs=["#2","Main"] 单独检查所选启用块，按工程顺序执行并保留原 PB 号，外部写入须作为初值提供。
+        view=positioning 读取 FP-XH 文件内六个通道槽位的轴参数和定位表，不含当前值。F384/F385 在 DT 与定位字之间传送。position_state.words 如 {"PM3.1.2":-1,"PM3.1.3":-1} 为 CH3 区域1 偏移2和3，低字在前。position_inputs 与 scans 等长，逐扫补入区域1或 PM0.0.7 反馈。续跑传回 position_state。
+        view=position_sites 分页列出定位指令、PB、网络号、通道、读写方向、定位字字段和启动值。可传 include_conditions=true。默认包含停用和状态未知的块。
+        position_state.mode 默认 requests，F380/381/382 记录请求。linear 按 elapsed_ms 近似计算单次单轴 E 点与点动，需给起始坐标。H6 按数据设定回原，其余回原方式需外部反馈。zero_timer_mode 默认 strict，显式 immediate 才假设 TMX K0 同扫描接通。external_timers 里未绑定的 T 触点须放在 bit_values。均未实机验证。
+        view=blockers 传 include_conditions=true 可查看已确认的所在步进段 process 和本网输出的左侧条件图 local_condition。无可核实条件时返回空值。未计算 MC、子程序调用或硬件状态。
+        若 coverage 列出同一 PB 内无嵌套调用的 SUB，可用 programs=["#2"] 和 subroutine=0 只检查该子程序。每次扫描视为调用一次，保留原网络号，忽略调用处的使能条件，外部状态须另给。
+        view=processes 查看步进段，transitions 查看 NSTL 转换和区间清除的上游条件，均可按 process 编号筛选。process_issues 列出断链、保留绘图和未核实网络。ALT 要传原线圈值及上次使能，首次 RUN 时请用当前使能作为上次值。
+        步进仿真默认从无活动段开始。续跑需传回 process_state，含活动、待清除、待首次执行的段号。R9010 固定接通，步进区内 R9015 是首次扫描脉冲。仅作离线时序预演。
+        虚拟 R9011 常断，R9012 从首扫接通开始交替，R9013 首扫接通，R9014 相反。R9018 至 R901E 需 elapsed_ms，从虚拟时刻 0 开始每周期前半段接通，扫描时按累积时间取样。续跑请传回 scan_state，省略从首扫开始。
+        dt_values 还可提供 I0..I9 及 WR0..WR255 的有符号 16 位初值。WR 映射至 16 个 R 位，不可重复赋初值，返回的 final_bits 保留 R 位。变址单字 I0DT100 表示 DT(100+I0)，只支持已核验的索引，动态目标见 indexed_addresses。
+        支持 ED 后的 SUB、RET 和条件 CALL，未调用时保持输出。LOOP 按直接 DT 正计数减一，非零时转到同一区域 LBL。循环和调用展开的累计程序步与 DT 访问分别受限，超过上限即报错。
+        view=trace 返回逐指令事件。view=watch 需 points，如 ["X0","R0","DT10","DT11"]，返回每次扫描结束时的值、与上次扫描的变化和程序实际写入次数。最多 64 个点。F11 跟踪最多 256 个连续 DT。F30 写两个字，F31 写四个字并返回精确十进制 after_decimal，F33 事件另列 remainder，F39 写两个字。
+        两种模拟均需 bit_values。scans 为 1..256 次扫描的 X 位变化列表，省略时仅扫描一次。每条边沿指令上次输入放入 edge_memory，键为 PB序号/网络号/网络内字偏移。dt_values 是有符号 16 位字，低字在前。支持 F311/312/313/326/328/332。TMX/TMY/TMR 须按扫描逐项传 elapsed_ms（虚拟毫秒），默认复位，续跑可传上次 timer_state。T 位由计时器产生。分页不改变最终值。不连接 PLC，不模拟硬件中断、特殊标志或溢出。"""
+        from .fpx_motion import describe
+        from .fpx_process import processes
+        from .fpx_project import _prepare
+        from .fpx_trace import blockers, coverage, position_sites, requirements, trace_project
+
+        check((view == "watch") == (points is not None), "仅 view=watch 时需要传入 points")
+        if spec is None:
+            native = ws.fpx()
+            source = dict(source="project", sha256=ws.opened.sha256)
+        else:
+            report, native, _ = _prepare(spec)
+            source = dict(source="spec", plan_sha256=report["plan_sha256"])
+        check(process is None or view in ("processes", "transitions"), "当前视图不接受 process")
+        check(
+            not include_conditions or view in ("blockers", "position_sites"),
+            "仅 blockers 和 position_sites 支持 include_conditions",
+        )
+        check(
+            subroutine is None or view in ("requirements", "trace", "watch"), "当前视图不接受 subroutine"
+        )
+        check(
+            programs is None or view in ("requirements", "trace", "watch", "blockers", "position_sites"),
+            "当前视图不接受 programs",
+        )
+        if view not in ("trace", "watch"):
+            check(
+                all(
+                    x is None
+                    for x in (
+                        bit_values,
+                        dt_values,
+                        scans,
+                        edge_memory,
+                        elapsed_ms,
+                        timer_state,
+                        process_state,
+                        scan_state,
+                        position_state,
+                        position_inputs,
+                    )
+                ),
+                "初值清单无需传入模拟数据，静态视图也请省略",
+            )
+            if view == "coverage":
+                return coverage(native, offset, limit, zero_timer_mode=zero_timer_mode) | source
+            if view == "blockers":
+                return (
+                    blockers(
+                        native,
+                        offset,
+                        limit,
+                        programs=programs,
+                        include_conditions=include_conditions,
+                        zero_timer_mode=zero_timer_mode,
+                    )
+                    | source
+                )
+            if view == "requirements":
+                return (
+                    requirements(
+                        native,
+                        offset,
+                        limit,
+                        programs=programs,
+                        subroutine=subroutine,
+                        zero_timer_mode=zero_timer_mode,
+                    )
+                    | source
+                )
+            check(zero_timer_mode == "strict", "此视图不接收定时器模型")
+            if view == "positioning":
+                return describe(native, offset, limit) | source
+            if view == "position_sites":
+                return (
+                    position_sites(
+                        native, offset, limit, programs=programs, include_conditions=include_conditions
+                    )
+                    | source
+                )
+            return (
+                processes(native, view, process, offset, limit, read_only=spec is None and ws.read_only)
+                | source
+            )
+        return (
+            trace_project(
+                native,
+                bit_values,
+                offset,
+                limit,
+                dt_values,
+                scans,
+                edge_memory,
+                points,
+                elapsed_ms,
+                timer_state,
+                programs=programs,
+                subroutine=subroutine,
+                process_state=process_state,
+                scan_state=scan_state,
+                zero_timer_mode=zero_timer_mode,
+                position_state=position_state,
+                position_inputs=position_inputs,
+            )
+            | source
+        )
+
     @tool(read)
     def inspect_gr7_program_body(
         networks: list[dict[str, object]] | None = None,
@@ -229,12 +519,24 @@ def create_server(ws, manual_index=None):
         include_bytes: StrictBool = False,
         offset: StrictInt = 0,
         limit: StrictInt = 20,
-        view: Literal["networks", "layouts", "instructions", "steps", "cells"] = "networks",
+        view: Literal["networks", "layouts", "instructions", "steps", "cells", "trace"] = "networks",
         number: StrictInt | None = None,
         include_flow: StrictBool = False,
         layouts: list[dict[str, object]] | None = None,
+        elapsed_ms: list[StrictInt] | None = None,
+        timer_state: dict[str, dict[str, object]] | None = None,
+        process_state: dict[str, list[StrictInt]] | None = None,
+        scan_state: dict[str, StrictInt] | None = None,
+        zero_timer_mode: Literal["strict", "immediate"] = "strict",
+        position_state: dict[str, object] | None = None,
+        position_inputs: list[dict[str, StrictInt]] | None = None,
+        bit_values: dict[str, StrictBool] | None = None,
+        dt_values: dict[str, StrictInt] | None = None,
+        scans: list[dict[str, StrictBool]] | None = None,
+        edge_memory: dict[str, StrictBool] | None = None,
     ) -> dict[str, object]:
-        """用 networks 编写 GR7 PB，或用 body 读程序和网格，或用 layouts 复原复杂布线，均无需 DLL。只传 name 可读已打开 .fpx。include_bytes=true 返回明文 body，drawing 基址 0，不包含工程注释表。默认列出网络，definition 可用于 splice_gr7_networks。view=layouts 分页输出布局，可传回 layouts。仅能重建为普通串并联定义的布局可写入工程。structural_only 只确认字节，保留 padding_count，不能推断指令效果。指定网络号 number（从 1 起）后用 view=instructions 查指令（可选 include_flow），steps 查程序字，cells 查元件。"""
+        """用 networks 编写 GR7 PB，或用 body 读程序和网格，或用 layouts 复原复杂布线，均无需 DLL。只传 name 可读已打开 .fpx。include_bytes=true 返回明文 body，drawing 基址 0，不包含工程注释表。默认列出网络，definition 可用于 splice_gr7_networks。view=layouts 分页输出布局，可传回 layouts。仅能重建为普通串并联定义的布局可写入工程。structural_only 只确认字节，保留 padding_count，不能推断指令效果。指定网络号 number（从 1 起）后用 view=instructions 查指令（可选 include_flow），steps 查程序字，cells 查元件。
+        view=trace 时省略 number，传 bit_values 显式位初值，scans 可选 1..256 组 X 位变化。edge_memory 用 1/网络号/网络内字偏移 给出上一输入。dt_values 是有符号 16 位字，可跟踪比较、整数与浮点运算。定时器传 elapsed_ms 和可选 timer_state，步进续跑传回 process_state，规则同 trace_gr7_program。"""
         from .fpx_program import inspect_body
 
         return inspect_body(
@@ -247,37 +549,99 @@ def create_server(ws, manual_index=None):
             view=view,
             number=number,
             include_flow=include_flow,
+            bit_values=bit_values,
+            dt_values=dt_values,
+            scans=scans,
+            edge_memory=edge_memory,
+            elapsed_ms=elapsed_ms,
+            timer_state=timer_state,
+            process_state=process_state,
+            scan_state=scan_state,
+            zero_timer_mode=zero_timer_mode,
+            position_state=position_state,
+            position_inputs=position_inputs,
             offset=offset,
             limit=limit,
         )
 
     @tool(read)
-    def get_gr7_program() -> dict[str, object]:
-        """直接读取 .fpx 的原生程序块、网络、步数和注释统计，无需转换。已转换 .pro 则读取 LD_GR。两种编号不可混用。"""
+    def compare_gr7_readback(
+        reference_path: str,
+        readback_path: str,
+        offset: StrictInt = 0,
+        limit: StrictInt = 100,
+        alignment_offset: StrictInt | None = None,
+    ) -> dict[str, object]:
+        """只读比较两份已保存的 .fpx，按 PB 顺序和网络定位程序字与绘图差异。传 alignment_offset=0 另查插删、移动及不可唯一配对的网络，按 alignment.next_offset 继续。需要已配置的文件后端。不连接 PLC，不能据此证明文件来源或可恢复性。"""
+        from .gr7_readback import compare
+
+        return compare(ws, reference_path, readback_path, offset, limit, alignment_offset)
+
+    @tool(read)
+    def get_gr7_program(
+        include_control: StrictBool = False, include_spec: StrictBool = False
+    ) -> dict[str, object]:
+        """读取 .fpx 的 PB、网络、步数和注释统计。steps 为 PB 内程序字之和，不能直接替代 IDE 总步数。zero_start_networks 是读回件中存储起始步为零但实际位置非零的零步图形数。enabled 为空时见 enable_flags 及 read_only_reason，不能假定该块启用或停用。structural_networks 仅确认结构。include_control 检查跨网控制组。include_spec 导出可直接重建的整机 spec，除时间戳外所有分区须逐字节一致。已转换 .pro 则读取 LD_GR，两种编号不可混用。"""
         if ws.opened.format == "fpx":
-            return ws.fpx().summary() | dict(sha256=ws.opened.sha256, editable=not ws.read_only)
-        return gr7_ladder.program(ws.current)
+            native = ws.fpx()
+            result = native.summary() | dict(
+                sha256=ws.opened.sha256, editable=native.editable and not ws.read_only
+            )
+            result["fixed_device_available"] = bool(result["preserved_empty_pbs"]) and not ws.read_only
+            if include_spec:
+                from .fpx_project import export_spec
+
+                result.update(export_spec(native))
+            if include_control:
+                from .fpx_control import groups
+                from .fpx_process import processes
+
+                result["control"] = groups(native)
+                summary = processes(native, limit=1, read_only=ws.read_only)
+                result["step_ladder"] = {
+                    k: v for k, v in summary.items() if k not in ("items", "next_offset", "total")
+                }
+                if ws.read_only:
+                    for group in result["control"]["items"]:
+                        group["can_renumber"] = False
+            return result
+        check(not include_control and not include_spec, "控制组检查和整机 spec 仅适用于原生 .fpx")
+        summary = gr7_ladder.program(ws.current)
+        summary["device_edit_supported"] = not ws.read_only and any(
+            gr7_ladder.allows_device_edit(ws.current, obj) for obj in ws.current.entries.values()
+        )
+        return summary
 
     @tool(read)
     def get_gr7_network(
         name: str, number: StrictInt, include_wires: bool = True, offset: int = 0, limit: int = 100
     ) -> dict[str, object]:
-        """按原生 PB 名称或 #序号读 .fpx 网格及元件，序号从 1 起。series 是简单串联，topology 是可精确复原的结构，redraw_topology 仅保证原程序字一致，重画时布线会变。注释行见 network_comments。也可读转换后的 LD_GR 网络。"""
+        """按原生 PB 名称或 #序号读 .fpx 网格及元件，序号从 1 起。series 是简单串联，topology 是可精确复原的结构，redraw_topology 仅保证原程序字一致，重画时布线会变。注释行见 network_comments。转换后的 .pro 可读 LD_GR 网络，series_editable 对应 set_gr7_rung，redraw_editable 对应 set_gr7_parallel，redraw 给出 stages 和 outputs，需传回 network_sha256。"""
         if ws.opened.format == "fpx":
             meta, rows = ws.fpx().network(name, number, include_wires)
             if ws.read_only:
                 for row in rows:
                     row["editable"] = False
+                    if "drawing_editable" in row:
+                        row["drawing_editable"] = False
             return page(rows, offset, limit) | meta | dict(project_sha256=ws.opened.sha256)
         item, _, net = ws.network(name, number)
         meta, rows = gr7_ladder.network(ws.current, item, number, net[0], include_wires)
+        if ws.read_only:
+            meta["series_editable"] = False
+            meta["redraw_editable"] = False
+            for row in rows:
+                if "device_editable" in row:
+                    row["device_editable"] = False
+        meta["network_sha256"] = sha(net[0])
+        meta["editable_devices"] = sum(bool(r.get("device_editable")) for r in rows)
         return page(rows, offset, limit) | meta
 
     @tool(read)
     def search_gr7_devices(
         query: str = "", usage: str = "", offset: int = 0, limit: int = 100
     ) -> dict[str, object]:
-        """按地址、操作数或注释查显式引用。用途选 contact、coil、unreferenced，原生 .fpx 另有 argument，转换稿另有 input、output、inout。"""
+        """按地址、操作数或注释查显式引用。用途选 contact、coil、unreferenced，原生 .fpx 另有 argument，转换稿另有 input、output、inout。省略 usage 还可按文字或 #类别/65535/编号 查原生特殊注释。comment_key 是记录键，不代表物理地址。"""
         if ws.opened.format == "fpx":
             return page(ws.fpx().devices(query, usage), offset, limit)
         return page(gr7_ladder.devices(ws.current, query, usage), offset, limit)
@@ -306,7 +670,9 @@ def create_server(ws, manual_index=None):
             offset,
             limit,
             include_flow=include_flow,
-            editable=not ws.read_only and native.programs[native.index(name)]["enabled"],
+            editable=not ws.read_only
+            and native.editable
+            and native.programs[native.index(name)]["enabled"],
         )
         return result | net.meta(number) | dict(project_sha256=ws.opened.sha256)
 
@@ -392,7 +758,11 @@ def create_server(ws, manual_index=None):
         outputs: list[dict[str, object]],
         expected_sha256: str,
     ) -> dict[str, object]:
-        """暂存原生串并联网络。stages 支持 ["R0",[["R1","/R2"],["R3"]]]、嵌套并联、{"edge":"DF"} 或 DF/、比较条件 {"compare":">=","bits":16,"left":"DT1","right":"K5"}。outputs 可含 {"coil":"R4","contacts":["R5"]}、{"timer":"T5","mode":"TMX","preset":"K10"} 或 {"function":"F0","operands":["K1","DT2"]}。coil 选 R、Y 或普通 L，mode 可选 OT、SET 或 RST。嵌套输出用 contacts 和 branches。"""
+        """暂存原生串并联网络。stages 支持 ["R0",[["R1","/R2"],["R3"]]]、嵌套并联、{"edge":"DF"} 或 DF/、比较条件 {"compare":">=","bits":16,"left":"DT1","right":"K5"}。outputs 可含 {"coil":"R4","contacts":["R5"]}、{"timer":"T5","mode":"TMX","preset":"K10"} 或 {"function":"F0","operands":["K1","DT2"]}。coil 选 R、Y 或普通 L，mode 可选 OT、SET 或 RST。嵌套输出用 contacts 和 branches。
+        .pro 的 LD_GR 须有 redraw_editable 并传 network_sha256。支持直接触点、并联支路、比较、DF/DFN、线圈、TMX/TMY/TMR、部分 F 指令及紧凑混合输出。按 get_gr7_network 返回的 redraw 结构编辑，以 DT 表示双字首地址。
+        独立多行为 stages=[{"rows":[{"stages":...,"outputs":...},...]}] 且 outputs=[]，每次仅改一行。保留 SSTP 步号和定位框顺序。若 stages[0] 含 fixed_graph，请沿用完整结构及空 outputs，仅改一个 cells[i].editable 指明的值，保留步号与连线。另存后需全编译。"""
+        if ws.opened.format != "fpx":
+            return ws.set_ld_gr_parallel(name, number, stages, outputs, expected_sha256)
         return ws.stage_fpx(
             expected_sha256, "parallel", name=name, number=number, stages=stages, outputs=outputs
         )
@@ -405,11 +775,12 @@ def create_server(ws, manual_index=None):
         index: StrictInt,
         operand: str,
         expected_sha256: str,
+        linked_control: StrictBool = False,
     ) -> dict[str, object]:
-        """按 get_gr7_instructions 的 offset 和 editable_operands 序号，暂存同类同宽 DT、I0DT、I5DT、WR、WY、I、K、H、T 号或 float_bits: 十六进制位值，复核程序与网格。"""
+        """按 get_gr7_instructions 的 offset 和 editable_operands 序号，暂存同类同宽 DT、I0DT、I5DT、WR、WY、I、K、H、T 号或 float_bits: 十六进制位值。另可先查 get_gr7_program(include_control=true)，对 can_renumber 组传 linked_control=true、index=1，同步改整组 MC/MCE 或 CALL/SUB 的编号。"""
         return ws.stage_fpx(
             expected_sha256,
-            "operand",
+            "linked_control" if linked_control else "operand",
             name=name,
             number=number,
             offset=offset,
@@ -421,7 +792,9 @@ def create_server(ws, manual_index=None):
     def set_gr7_rung(
         name: str, number: StrictInt, contacts: list[str], coil: str, expected_sha256: str
     ) -> dict[str, object]:
-        """在 .fpx 普通空行或完全匹配的 R 串联行中暂存 1 至 9 个触点和普通 R 线圈。例 ["R1","/R2"] 和 "R3"。传当前整个文件的 sha256。"""
+        """在 .fpx 空行或可重建的 R 串联行中暂存 1..9 个触点和普通 R 线圈，传整个文件 sha256。导入后的 .pro 仅限 get_gr7_network 标记 series_editable 的 LD_GR 网络，传 network_sha256，可用 X、Y、R、L 触点和普通 Y、R、L 线圈。例 ["X1","/R2"] 和 "Y3"。需全编译复核。"""
+        if ws.opened.format != "fpx":
+            return ws.set_ld_gr_rung(name, number, contacts, coil, expected_sha256)
         return ws.stage_fpx(
             expected_sha256, "rung", name=name, number=number, contacts=contacts, coil=coil
         )
@@ -434,10 +807,20 @@ def create_server(ws, manual_index=None):
         column: StrictInt,
         address: str,
         expected_sha256: str,
+        drawing_only: StrictBool = False,
     ) -> dict[str, object]:
-        """原生 .fpx 按行列替换标为可编辑的同类 X/Y/R/L/T 地址。传当前整个文件 sha256。变长修改要求整网可重建，并同步后续程序步偏移。"""
+        """原生 .fpx 按行列替换标为可编辑的同类 X/Y/R/L/T 地址，传当前整个文件 sha256。仅零步保留绘图的 drawing_editable 元件可用 drawing_only=true 改同类地址。导入后的 .pro 仅支持 LD_GR 中 device_editable 的 X/Y/R/L 触点和线圈，使用 get_gr7_network 的 row、column、network_sha256，保留布线和注释。"""
+        if ws.opened.format == "pro":
+            check(not drawing_only, "保留绘图仅用于原生 .fpx")
+            return ws.set_ld_gr_device(name, number, row, column, address, expected_sha256)
         return ws.stage_fpx(
-            expected_sha256, "device", name=name, number=number, row=row, column=column, address=address
+            expected_sha256,
+            "drawing_device" if drawing_only else "device",
+            name=name,
+            number=number,
+            row=row,
+            column=column,
+            address=address,
         )
 
     @tool(edit)
@@ -447,7 +830,7 @@ def create_server(ws, manual_index=None):
 
     @tool(session)
     def open_project(path: str) -> dict[str, object]:
-        """打开 .pro、独立用户库 .sul、.asc、.zip 或 GR7 .fpx 快照。用 get_gr7_program 加载原生正文。含未保存修改时拒绝切换。"""
+        """打开 .pro、独立用户库 .sul、.asc、.zip 或 GR7 .fpx 快照。无文件头的 ASC 片段仅供只读分析，版本和机型未知。用 get_gr7_program 加载原生正文。含未保存修改时拒绝切换。"""
         return ws.load(path)
 
     @tool(read)
@@ -463,14 +846,18 @@ def create_server(ws, manual_index=None):
         offset: StrictInt = 0,
         limit: StrictInt = 100,
     ) -> dict[str, object]:
-        """工程结构。view 选 overview、tree、tasks、objects、variables 或 source。传 path 直接读盘（含 6.00.00、SFC、试验性 7.5.x 和 7.2.3.0/7.6.0.0 旧目录只读视图），留空用当前草稿。旧目录的 plc 未知时返回 null。source 按名称或 #对象号取代码行，也可用 SFC 动作或条件的 #body_id。"""
+        """工程结构。view 选 overview、tree、tasks、objects、variables、source、configuration（ASC 配置树）、container（.pro 底层表和索引诊断）或 container_strings（16 字节头和已核对的元数据、表名、对象名及字节位置，用 name 筛选）。传 path 直接读盘，留空用当前草稿。无头 ASC 支持独立 VAR_GLOBAL、枚举与别名，latin1_fallback 列出推测为 Latin-1 的成员。无头片段、纯配置和旧版 7.5.x 仅供检查。source 按名称或 #对象号取代码行，也可用 SFC 动作或条件的 #body_id。"""
+        if view in ("container", "container_strings"):
+            return ws.container_report(
+                path, offset, limit, strings=view == "container_strings", query=name
+            )
         return structure.inspect(ws.inspection(path), view, name, offset, limit)
 
     @tool(read)
     def get_dut_structure(
         name: str, path: str = "", depth: StrictInt = 6, offset: StrictInt = 0, limit: StrictInt = 100
     ) -> dict[str, object]:
-        """按名称或 #编号递归展开结构体，保留数组上下界和字段路径，标注循环、重名与深度限制。path 留空时读当前草稿。"""
+        """按名称或 #编号展开结构体、数组及无头 ASC 的别名或枚举，标注循环、重名与深度限制。枚举 value 为 null 表示未显式赋值。path 留空时读当前草稿。"""
         return structure.dut(ws.inspection(path), name, depth, offset, limit)
 
     @tool(read)
@@ -503,9 +890,10 @@ def create_server(ws, manual_index=None):
     @tool(read)
     def inspect_pro7_sfc(chart: str, changes: list[dict[str, object]]) -> dict[str, object]:
         """预检已打开 .pro 的 SFC 图形修改。先 get_sfc_chart 核对 id。changes 每项含 op 和元素 id。
+        reorder_branches 传分支组 id 和包含全部分支入口 id 的新顺序 order。
         rename_step 用 name，不影响独立标签。rename_label 用标签 id 和 name，同步所有引用。set_actions 用已有动作名数组 actions，set_condition 用 BOOL、常量或位地址 condition，
-        redirect_jump 用带已有标签的目标步 target，不能使旧标签失去全部引用。swap_branches 用相邻入口 other，insert_pair 用 name、condition 和可选 actions，
-        remove_pair 指定转移 id，set_body 用关联的 body_id 和完整 code。检查连线后仅另存副本。"""
+        redirect_jump 用带已有标签的目标步 target，不能使旧标签失去全部引用。jump_scope 默认 backward，sequence 可同序列前跳，choice 允许跨互斥选择支路，均禁止跨并行支路。swap_branches 用相邻入口 other，insert_pair 用 name、condition 和可选 actions，
+        move_pair 传入转移 id 和 after_step，将转移及下一步整体移至同一段目标步后。remove_pair 指定转移 id，set_body 用关联的 body_id 和完整 code。检查连线后仅另存副本。"""
         return ws.sfc_plan(chart, changes)[0]
 
     @tool(edit)
@@ -636,10 +1024,29 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def export_variable_csv(
-        name: str, offset: StrictInt = 0, limit: StrictInt = 250
+        name: str,
+        offset: StrictInt = 0,
+        limit: StrictInt = 250,
+        dialect: str = "mcp",
+        delimiter: str = "",
     ) -> dict[str, object]:
-        """导出当前对象声明的 UTF-8 CSV 文本。每页含表头；VAR_GLOBAL 可通过 inspect_pro7_variables 对照更新，或用 inspect_pro7_additions 新增。"""
-        return variable_csv.export(ws.current, name, offset, limit)
+        """默认输出六列 UTF-8 CSV。dialect=pro7 输出松下全局变量七列无表头 CSV，默认分号，可指定 delimiter 为逗号，file_base64 含 UTF-16LE BOM。两种 csv_text 均可传 inspect_pro7_variables 或 inspect_pro7_additions。用 csv_sha256 另存当前页。"""
+        return variable_csv.export(ws.current, name, offset, limit, dialect, delimiter)
+
+    @tool(edit)
+    def save_variable_csv(
+        name: str,
+        owner: str,
+        csv_sha256: str,
+        offset: StrictInt = 0,
+        limit: StrictInt = 250,
+        dialect: str = "mcp",
+        delimiter: str = "",
+    ) -> dict[str, object]:
+        """将 export_variable_csv 预览过的一页另存到新目录 name/name.csv。owner 是导出时的变量表名，分页、方言和分隔符与预览相同。不会启动 IDE。"""
+        return ws.save_csv(
+            name, owner, csv_sha256, offset=offset, limit=limit, dialect=dialect, delimiter=delimiter
+        )
 
     @tool(read)
     def inspect_pro7_hardware(
@@ -661,8 +1068,8 @@ def create_server(ws, manual_index=None):
         """无需源文件预检新 .pro。spec={} 创建空白 FP-XH 32k ET。model 可选 ET、T、FP0R16（C10/C14/C16）、FP0R_C32、FP0R_T32、FP0R_F32、FP0H_T、FP0H_ET，version 可选 7.7.5.0/7.7.4.0。
         definitions、global_variables、bindings 见 inspect_pro7_additions。省略 bindings 时所有 PRG 按定义顺序加入 Programs，[] 则全不绑定。
         charts 每项 name、steps，每步 name、condition 和可选 actions 名称列表。图的 actions、transitions 为名称到 ST 正文的映射。
-        parallel 并行组用统一 condition。choices 分支含 when，可用单步或 steps 多步，支持嵌套。用 label 标记目标步，choices 用 {when,jump} 与 {when,continue:true} 表示条件回跳和继续。
-        三系列可传 serial={"COM1":{"station":12,"baud_rate":9600,"protocol":"Modbus RTU","data_bits":8,"parity":"even","stop_bits":1}}。FP0R 支持 TOOL、COM1，FP0H 支持 COM0..COM2，FP-XH 支持 COM0..COM3、channels={"0":true} 和 settings={"system:107":"32450"}。ET 和 FP0H_ET 可用 ethernet 按 network、system1、user1..user9 分组设置。输入 210..217、240..247 仅按可写字段设置，绑定任务不会自动启用输入。不启动 IDE。"""
+        parallel 并行组用统一 condition。choices 分支含 when，可用单步或 steps 多步，支持嵌套。label 与 {when,jump} 和 {when,continue:true} 配对。图级 jump_scope 默认 backward，sequence 允许前跳，choice 还允许跨选择支路。禁止跨并行支路。
+        三系列可传 serial={"COM1":{"station":12,"baud_rate":9600,"protocol":"Modbus RTU","data_bits":8,"parity":"even","stop_bits":1}}，可另传同一端口的 buffer_start 和 buffer_words 设置接收区。FP0R 支持 TOOL、COM1，FP0H 支持 COM0..COM2，FP-XH 支持 COM0..COM3、channels={"0":true} 和 settings={"system:107":"32450"}。ET 和 FP0H_ET 可用 ethernet 按 network、system1、user1..user9 分组设置。输入 210..217、240..247 仅按可写字段设置，绑定任务不会自动启用输入。不启动 IDE。"""
         from .new_project import plan
 
         return plan(spec)[0]
@@ -681,12 +1088,13 @@ def create_server(ws, manual_index=None):
         variables_csv: str = "",
         external_variables: dict[str, list[str]] | None = None,
         definitions: list[dict[str, object]] | None = None,
+        csv_path: str = "",
     ) -> dict[str, object]:
         """只读预检 .pro 新增。definitions 每项 name、kind (DUT/FB/FUN/PRG)、variables 数组 (name/type/scope/initial/comment)。
         除 DUT 外传 language (ST/LD/FBD) 与 code (ST 正文或含网络的完整 BODY)，FUN 必须传 return_type。FB、FUN 的 enable 为 on 或 off，默认 off。
         programs 每项 name、code (ST 正文)、可选 externals (全局变量名数组)。
         global_variables 每项 name、type，可选 initial、address、comment。或传变量 CSV 文本 variables_csv，
-        表头 name,type,initial,address,comment,scope，scope 固定 VAR_GLOBAL。bindings 每项 task、program。
+        或用 csv_path 读允许目录内的 .csv，支持 MCP 六列和 Pro7 七列全局变量。bindings 每项 task、program。
         external_variables 为已有程序名到新增外部变量名数组的映射。新增后须另存并编译。未指定绑定的程序不会自动加入任务。"""
         report, _ = ws.additions_plan(
             programs=programs,
@@ -696,6 +1104,7 @@ def create_server(ws, manual_index=None):
             variables_csv=variables_csv,
             external_variables=external_variables,
             definitions=definitions,
+            csv_path=csv_path,
         )
         return report
 
@@ -710,6 +1119,7 @@ def create_server(ws, manual_index=None):
         variables_csv: str = "",
         external_variables: dict[str, list[str]] | None = None,
         definitions: list[dict[str, object]] | None = None,
+        csv_path: str = "",
     ) -> dict[str, object]:
         """用 inspect_pro7_additions 的原参数和计划摘要，另存新增对象的 .pro 副本。name 是无扩展名的副本名。原工程保持打开。"""
         return ws.save_additions(
@@ -722,6 +1132,7 @@ def create_server(ws, manual_index=None):
             variables_csv=variables_csv,
             external_variables=external_variables,
             definitions=definitions,
+            csv_path=csv_path,
         )
 
     @tool(read)
@@ -745,11 +1156,16 @@ def create_server(ws, manual_index=None):
         changes: list[dict[str, str]] | None = None,
         variables_csv: str = "",
         add_missing: bool = False,
+        csv_path: str = "",
     ) -> dict[str, object]:
         """预检原生声明差异。owner 是 GVL、POU 或 DUT 名。changes 每项 name，选填 new_name、type、initial、address、comment。
-        GVL 可传导出的 variables_csv 按名更新，add_missing=true 才添加新行，缺行不删除。检查外部声明、改名引用和地址冲突。"""
+        GVL 可用 variables_csv 文本或 csv_path 文件（UTF-8 或带 BOM 的 UTF-16）按名更新，add_missing=true 才添加新行，缺行不删除。七列 CSV 更新已有自动分配地址时保留自动分配，见 preserved_auto_addresses，固定地址请另用 changes 明示。检查外部声明、改名引用和地址冲突。"""
         report, _ = ws.variable_plan(
-            owner=owner, changes=changes, variables_csv=variables_csv, add_missing=add_missing
+            owner=owner,
+            changes=changes,
+            variables_csv=variables_csv,
+            add_missing=add_missing,
+            csv_path=csv_path,
         )
         return report
 
@@ -761,6 +1177,7 @@ def create_server(ws, manual_index=None):
         changes: list[dict[str, str]] | None = None,
         variables_csv: str = "",
         add_missing: bool = False,
+        csv_path: str = "",
     ) -> dict[str, object]:
         """用 inspect_pro7_variables 的原参数和摘要写入 name 副本，保留原件，另行全编译。"""
         return ws.save_variables(
@@ -770,6 +1187,7 @@ def create_server(ws, manual_index=None):
             changes=changes,
             variables_csv=variables_csv,
             add_missing=add_missing,
+            csv_path=csv_path,
         )
 
     @tool(edit)
@@ -909,6 +1327,11 @@ def create_server(ws, manual_index=None):
                         "language": obj.get("language"),
                         "return_type": obj.get("return_type"),
                         "variables": declaration(obj),
+                        **(
+                            {"type_definition": obj["type_definition"]}
+                            if "type_definition" in obj
+                            else {}
+                        ),
                     },
                     ensure_ascii=False,
                     indent=2,
@@ -1049,7 +1472,7 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def get_plc_ethernet(group: str = "network") -> dict[str, object]:
-        """按名称读取 PLC 侧以太网参数。group 选 network、system1、user1..user9，与电脑连接参数分开。"""
+        """按名称读取 PLC 侧以太网参数。group 选 network、system1、user1..user9。all 按工程编号汇总全部已识别以太网字段、可写数和只读编号。"""
         return require_config(ws.current).ethernet(group, ws.read_only)
 
     @tool(edit)
@@ -1149,7 +1572,7 @@ def create_server(ws, manual_index=None):
 
     @tool(read)
     def get_plc_serial_ports() -> dict[str, object]:
-        """读取 PLC 侧 FP-XH COM0..COM3、FP0H COM0..COM2 或 FP0R TOOL/COM1 的站号、协议、波特率、数据位、校验和停止位。返回原值、各机型的可写选项和配置摘要。"""
+        """读取 PLC 侧 FP-XH COM0..COM3、FP0H COM0..COM2 或 FP0R TOOL/COM1 的站号、协议、波特率、数据位、校验和停止位。返回原值、各机型的可写选项和配置摘要。receive_buffers 另列已识别的接收区及匹配的固定地址声明。"""
         return require_config(ws.current).serial_ports(ws.read_only)
 
     @tool(edit)
@@ -1162,8 +1585,10 @@ def create_server(ws, manual_index=None):
         data_bits: StrictInt | None = None,
         parity: Literal["none", "odd", "even"] | None = None,
         stop_bits: StrictInt | None = None,
+        buffer_start: StrictInt | None = None,
+        buffer_words: StrictInt | None = None,
     ) -> dict[str, object]:
-        """按 get_plc_serial_ports 的选项和 config_sha256 暂存 PLC 侧串口参数。Modbus RTU 需 8 数据位，FP0R TOOL 仅支持设为 MEWTOCOL-COM。不会修改电脑连接或连接 PLC。"""
+        """按 get_plc_serial_ports 的选项和 config_sha256 暂存 PLC 侧串口参数。Modbus RTU 需 8 数据位，FP0R TOOL 仅支持设为 MEWTOCOL-COM。接收区可编辑时成对指定 DT 起始字号 buffer_start 和字数 buffer_words（0..2048），检查串口间及与已启用的以太网模式 #2 接收区重叠。不会自动建立 GVL 或切换协议。不会修改电脑连接或连接 PLC。"""
         cfg = require_config(ws.current)
         port = port.upper()
         updates = cfg.serial_changes(
@@ -1174,9 +1599,14 @@ def create_server(ws, manual_index=None):
             data_bits=data_bits,
             parity=parity,
             stop_bits=stop_bits,
+            buffer_start=buffer_start,
+            buffer_words=buffer_words,
         )
         result = ws.set_settings("system", updates, expected_sha256)
-        return result | dict(port=port, settings=ws.current.config.serial_ports()["ports"][port])
+        ports = ws.current.config.serial_ports()
+        return result | dict(
+            port=port, settings=ports["ports"][port], receive_buffers=ports["receive_buffers"]
+        )
 
     @tool(read)
     def compare_plc_configuration(

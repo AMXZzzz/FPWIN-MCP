@@ -18,6 +18,7 @@ PARTITIONS = {
 }
 DT_LAST = 12314
 DT_LIMITS = {MODEL: DT_LAST, C32: 32764, T32: 32764, F32: 32764}
+RECEIVE_BASE = {"TOOL": 319, "COM1": 339}
 PORTS = {
     "TOOL": dict(station=310, protocol=311, baud_rate=318, data_bits=313, parity=314, stop_bits=315),
     "COM1": dict(station=330, protocol=331, baud_rate=338, data_bits=333, parity=334, stop_bits=335),

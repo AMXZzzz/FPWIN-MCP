@@ -1,11 +1,12 @@
 """Synthetic compiler transcripts and GR ladders. These tests never start an IDE."""
 
+import sys
 import tempfile
 import unittest
 from concurrent.futures import Future
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fpwin_mcp import gr7_ladder as gr
 from fpwin_mcp import pro7
@@ -351,6 +352,61 @@ class BatchTests(unittest.TestCase):
         self.assertFalse(pro7.LOCK.locked())
         self.assertFalse(list(self.root.glob(".staging-*")))
         self.assertFalse(list(self.ws.output.iterdir()))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows batch paths")
+    def test_single_grant_through_job_and_publication_virtual_ide(self):
+        """Stub only the OS, IDE and transcript. Run the actual job and source checks."""
+        from fpwin_mcp import pro7_dialog
+
+        self.prepare()
+        event = Mock(WAIT_OBJECT_0=0)
+        event.WaitForSingleObject.return_value = 0
+        question = Mock()
+
+        def launch(argv, *, cwd, **kwargs):
+            self.assertEqual(argv[1], "/batch")
+            question.return_value = f"Do you really want to execute batch file '{argv[2]}' ?"
+
+            def finish():
+                for name in ("run.log", "results.txt", "_err_box.log", "T_.out"):
+                    (cwd / name).write_bytes((self.root / name).read_bytes())
+                return 0
+
+            proc = Mock(pid=91)
+            proc.wait.side_effect = finish
+            proc.poll.return_value = None
+            return proc
+
+        def observation(info):
+            if not info.get("batch_locked"):
+                return dict(phase="waiting_for_log"), None
+            return dict(phase="dialog_before_log"), ("dialog_before_log", 1, (23,))
+
+        tools = pro7.Jobs(self.ws, "compile:" + self.source.sha256)
+        with (
+            patch.dict(sys.modules, win32event=event, win32con=Mock(), win32file=Mock()),
+            patch.object(pro7, "locate", return_value=("FakeIDE", "7.7.4.0")),
+            patch.object(pro7, "idle", return_value=True),
+            patch.object(pro7, "staging", return_value=self.root),
+            patch.object(pro7, "commands", return_value=self.script),
+            patch.object(pro7, "subprocess") as env,
+            patch.object(pro7, "_sample_progress", side_effect=observation),
+            patch.object(pro7_dialog, "_question", question),
+            patch.object(pro7_dialog, "_answer", return_value=True) as confirm,
+        ):
+            env.Popen.side_effect = launch
+            for authorized in (True, False):
+                job = tools.start("compile", self.source.sha256)
+                tools.jobs[job["job_id"]][1].result(timeout=5)
+                final = tools.status(job["job_id"])
+                self.assertEqual(final["state"], "compiled", final.get("reason"))
+                self.assertEqual(final.get("startup_confirmation"), "sent" if authorized else None)
+                self.assertFalse(final["batch_locked"])
+                self.assertEqual(Path(final["path"]).read_bytes(), self.source.binary)
+            self.assertEqual(confirm.call_count, 1)
+            self.assertEqual(env.Popen.call_count, 2)
+            self.assertEqual(self.path.read_bytes(), self.source.binary)
+            self.assertFalse(list(self.root.glob(".staging-*")))
 
     def test_paged_diagnostics(self):
         future = Future()

@@ -1,5 +1,74 @@
 # 独立的 MEWTOCOL-COM 监视与读写
 
+## DT 快照与恢复
+
+从 `0.21.0.dev8` 起支持模拟器和已指定的 PIDSX USB 直连。先用下列 PowerShell 命令建立纯内存练习环境。将最后一行作为客户端的启动命令，目录须已存在，且使用位于本机的绝对路径。
+
+```powershell
+$dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+python -m fpwin_mcp.mewtocol --simulate --cpu --read-dt 100:131 --write-dt 100:101 --backup-dir $dir.FullName
+```
+
+| 步骤 | MCP 调用 | 核对依据 |
+| --- | --- | --- |
+| 采集 | `backup_mewtocol_dt(start=100, count=32)` | 两次整段读取及前后 CPU 状态一致后保存，返回 `backup_id`。跨帧结果非原子 |
+| 演练 | `rehearse_mewtocol_restore(backup_id=…)` | 只用内存替身，初值逐位取反，每批至多 8 字，最终整段复查。此步不打开串口 |
+| 模拟变化 | `preview_mewtocol_write(start=100, values=[1])` | 确认 `target.mode=simulation`。把一次性 `plan_id` 和相同起点、数值传给 `apply_mewtocol_write` |
+| 找差异 | `compare_mewtocol_dt_backup(backup_id=…)` | 列出同址变化，分页会重新读取。演练示例应只有 DT100 从 0 变为 1 |
+| 两份文件离线对比 | [`inspect_mewtocol_recovery(backup_id=…, observed_id=…)`](dt-recovery.md) | dev9 新增。再次采集同范围取得第二份摘要。比较时仅读文件，报告变化分组及当前授权写区，不访问设备 |
+| 恢复预览 | `preview_mewtocol_restore(backup_id=…, start=100, count=1)` | 只允许快照原地址和已授权写区的交集，核对 `before`、`values`、目标及范围 |
+| 执行与复核 | `apply_mewtocol_write(plan_id=…, start=100, values=[0])` | `restored_range` 只指本次回读相符的子段，再用 compare 核对整份快照 |
+
+**数据保管**　快照是含原值的明文 JSON。文件名为内容 SHA-256，摘要只用于发现内容变动。请选择本机私有目录，避免同步到公共仓库。快照不包含程序、PLC 系统设置、触点或其他存储区。区间限 DT0～32764 和启动时声明的 `--read-dt`，不能跨入声明的特殊 DT。调用者须按机型、项目及现场用途进一步缩小范围。两次读取一致也无法排除采样之间变化。
+
+**USB 台架**　在下文的 CPU 直连配置上追加 `--read-dt` 和 `--backup-dir` 可开放采集、差异核对与演练。写入需另加 `--usb-write-dt`，仅限经核对的 FP-XH 32k 独立台架和 1～8 个连续的已授权用户字。不能与 `--usb-test-dt` 或 `--write-dt` 合用。快照记录端口、站号、机型代码、版本及驱动提供的 USB 标识摘要。若 `binding_source=port_only`，只能核对物理端口位置。USB 适配器标识也不能唯一识别 CPU 或其中的程序。缺少绑定信息的早期快照只能演练。
+
+预览 USB 写入会读取原值两次，先保存并重读原值快照，返回 `rollback_id`。执行前再次核对设备、CPU 状态、原值及快照完整性。计划 60 秒内单次有效。失败、超时或 `verified=false` 时禁止自动重试，先只读复核。回滚同样需要重新预览。不要用模型自动循环执行大范围恢复。
+
+## 条件采样
+
+用 `monitor_mewtocol_points` 观察若干点，例如在已授权 DT100、X0 的会话中传入以下参数。
+
+```json
+{"points":["DT100","X0"],"samples":15,"interval_ms":200,"stop_when":{"X0":true},"stop_on_change":["DT100"],"post_samples":2,"include_csv":true}
+```
+
+当 X0 为真且 DT100 相对上一轮变化时，继续采两次，最多共 15 次。相等条件全部成立、变化点任一变化。两组可单独使用。查看 `trigger.sample`、`post_captured` 及 CSV 实际时间。只结束本次读取，不暂停 PLC。轮询可能错过扫描间的瞬时变化。轴经过值另见[轴状态采样](axis-control.md#独立-mewtocol-服务的轴状态采样)。
+
+## FP-XH USB 直连
+
+开发版 `0.21.0.dev7` 在一台 FP-XH 32k 上实测通过。先在 Pro7 查看“在线 → 通信设置”和“在线 → 网络参数”，记录 COM(USB) 对应的设备、通信条件和是否直连主站，再让 Pro7 离线释放端口。电脑的 COM 号、Pro7 的主站 0、PLC 各物理通信口的站号分别表示不同的设置。
+
+按[松下 FP-XH 通信手册第 11.2 节](https://industry.panasonic.eu/storage/download-files/import/mn_fpxh_communication_user_pid_en.pdf)，`EE` 让一对一连接的设备响应，不能用来推断其数字站号。本次 USB 连接用 `01` 超时、用 `EE` 成功，Pro7 上载的 PLC 串口配置仍为站号 1。请勿将这一结果套用到其他机型或总线。
+
+只读 CPU 的 MCP 客户端配置示例，先用自己的 Python 路径、端口与通信参数替换示例值。
+
+```toml
+[mcp_servers.fpwin_usb_status]
+command = "C:/Tools/FPWIN-MCP/.venv/Scripts/python.exe"
+args = ["-I", "-X", "utf8", "-m", "fpwin_mcp.mewtocol", "--serial", "COM4", "--station", "EE", "--baudrate", "9600", "--data-bits", "8", "--parity", "O", "--stop-bits", "1", "--serial-timeout", "5", "--cpu"]
+```
+
+> 核对 get_mewtocol_status 和 list_mewtocol_ports，确认目标端口匹配且没有授权读写 DT。仅调用一次 read_mewtocol_cpu，分别报告运行模式、版本码、错误位和自诊断码。超时就停止，不更换站号。
+
+此配置仅注册 5 个工具。启动、查询配置和枚举端口均不发报。`--serial-timeout` 是整帧应答期限，可选 1 至 10 秒，默认 2 秒。数字站号不会自动改用 `EE`。只有指定串口同时匹配 PIDSX 专用驱动标签和 USB 标识时才允许 `EE` 实机访问。应答必须回显同一地址并通过 BCC 校验。驱动、型号代码和 USB 位置都不能唯一识别一台 PLC，操作前仍需核对物理连接。
+
+### 隔离台架的单字测试
+
+只在已授权的隔离台架使用。先在 Pro7 上载配置并检查程序引用、索引访问、批量指令、接收缓冲区、保持区和系统区，排除其他设备使用该字的可能。确认某个非保持用户 DT 字空闲且值为 0 后，在上面的启动参数中追加 `--read-dt N:N --usb-test-dt N`，三处 N 换成同一个编号。没有通用的空闲地址。服务不会自动选择或分析工程地址。
+
+1. `preview_usb_dt_test` 读取 CPU 和原值，返回 60 秒有效的单次计划。向操作人展示目标、诊断、地址和 0 → 1 → 0 测试过程，确认已获授权。
+2. `apply_usb_dt_test(plan_id=...)` 复核 USB 设备信息、CPU 状态及原值。同一次打开串口期间写 1、回读、再次核对、恢复为 0 并回读。仅当 `verified` 和 `restored` 均为真时才算成功。另用 `read_mewtocol_dt` 独立核实最终值。
+3. 通讯中断、应答异常或其他写入可能使测试字停在中间值。先只读核对原地址，禁止自动重试。多帧操作不具备原子性。
+
+该测试仅开放一个固定字和固定值，要求 CPU 代码 `20`、容量代码 `32`、无测试模式或自诊断错误。电池标志会原样报告。它独立于 `--write-dt`，不提供任意串口写入、切换模式、下载程序或强制 I/O。程序上载与配置核对由 Pro7 完成。
+
+## 模拟继电器
+
+从开发版 `0.21.0.dev0` 起，可在内存内演练内部继电器写入。用 `python -m fpwin_mcp.mewtocol --simulate --contacts R0 R1 --simulate-write-r R0 R1` 启动独立服务。先调 `preview_simulated_relays(changes={"R0":false,"R1":true})`，60 秒内用相同的 `changes` 和一次性 `plan_id` 调 `apply_simulated_relays`，再用 `monitor_mewtocol_contacts` 查看结果。一次可指定 1 至 8 个 R 位，原值变化、计划过期或重复使用会中止。
+
+模拟帧采用 [松下 MEWTOCOL 手册第 1.3.5 节](https://mediap.industry.panasonic.eu/assets/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_all_plcs_mewtocol_user_pidsx_en.pdf#page=15) 的 WCP 格式。上述两项写入工具只在显式配置的模拟会话中注册。串口和网络连接不接受 `--simulate-write-r`。
+
 ## 离线判断通讯协议
 
 基础查询增至 8 个。在模拟模式下调用 `identify_panasonic_protocol`，输入已记录的读请求及应答。JSON 中的 `\r` 表示一个 CR。
@@ -39,7 +108,7 @@
 
 ## 版本范围
 
-常规 `fpwin_mcp` 服务只处理文件和本机 IDE。可选的 `fpwin_mcp.mewtocol` 使用单独的 stdio 会话，不读取工程文件、不从工程提取连接地址。0.20.0 提供 8 个基本查询、3 个按需开启的监视工具和 2 个可选 DT 写工具。v0.14.0 仅提供 3 个基本查询和 2 个 DT 写工具。
+常规 `fpwin_mcp` 服务只处理文件和本机 IDE。可选的 `fpwin_mcp.mewtocol` 使用单独的 stdio 会话，不读取工程文件、不从工程提取连接地址。v0.21.0 新增 DT 快照、离线核对、恢复演练、轴监视和指定 USB 台架的单字或小范围 DT 写入。工具数量取决于启动参数。0.20.0 提供 8 个基本查询、3 个按需开启的监视工具和 2 个可选 DT 写工具。v0.14.0 仅提供 3 个基本查询和 2 个 DT 写工具。
 
 ## 用模拟器试用
 
@@ -81,7 +150,7 @@ args = ["-I", "-X", "utf8", "-m", "fpwin_mcp.mewtocol", "--simulate", "--write-d
 
 | 匹配等级 | 依据 |
 | --- | --- |
-| `high` | USB 标识 `0986:0320` 和 `PIDSX PLC USB-COM` 或 `PIDSX_PLC_USB` 专用标签同时匹配 |
+| `high` | USB 标识 `0986:0320` 和 `PIDSX PLC USB-COM`、`PIDSX_PLC_USB` 或 `PIDSX PLC - USB to serial port` 专用标签同时匹配 |
 | `medium` | 仅匹配上述 USB 标识或专用标签其中一项 |
 | `low` | 仅有 Panasonic、松下、PIDSX 等通用厂商标记 |
 | `none` | 未找到上述证据，普通转换器也可能落入此类 |
@@ -94,6 +163,7 @@ args = ["-I", "-X", "utf8", "-m", "fpwin_mcp.mewtocol", "--simulate", "--write-d
 | --- | --- |
 | `station_error` | 目标返回了校验通过的错误帧。此时 `responded=false` 表示读取失败，`protocol_reply=true` 表示已收到有效的协议应答。按机型手册核对 `station_error_code` |
 | `port_missing`、`port_access`、`serial_io` | 核对端口号、驱动、占用和访问权限。不会返回驱动异常原文 |
+| `adapter_mismatch` | 指定的 EE 端口缺失、重复或驱动与 USB 标识未同时匹配，尚未打开串口 |
 | `timeout` | 核对站号、通信参数和接口协议。单次超时不能判定 PLC 离线或仅支持 C-NET |
 | `wrong_station`、`bcc_mismatch`、`invalid_frame`、`invalid_reply` | 依次检查站号、校验、帧格式和应答内容。检查建议见 `action` |
 | `connection_refused`、`connection_lost`、`io_error` | 核对目标服务、指定端口与传输模式 |
@@ -131,17 +201,19 @@ TCP 需要在客户端启动参数中明确指定 `--host`、`--port`、`--stati
 -m fpwin_mcp.mewtocol --host 127.0.0.1 --port 12001 --station 1 --read-dt 100:115
 ```
 
-同一回环测试对端支持 UDP 时可加 `--udp`。串口模式使用 pySerial 3.5，必须显式选择本地端口、站号、DT 区间、波特率、数据位、校验和停止位。以下只展示参数，COM4 是占位示例。串口与 UDP 始终只读，指定 `--write-dt` 会拒绝启动。
+同一回环测试对端支持 UDP 时可加 `--udp`。串口模式使用 pySerial 3.5，必须显式选择本地端口、站号、波特率、数据位、校验和停止位，并授权 DT 区间或 CPU 查询。以下只展示参数，COM4 是占位示例。UDP 与普通串口只读，指定 `--write-dt` 会拒绝启动。开发版另有[USB 单字测试](#隔离台架的单字测试)。
 
 ```text
 -m fpwin_mcp.mewtocol --host 127.0.0.1 --port 12001 --udp --station 1 --read-dt 100:115 --cpu
 -m fpwin_mcp.mewtocol --serial COM4 --station 1 --read-dt 100:115 --baudrate 9600 --data-bits 7 --parity E --stop-bits 2
 ```
 
-默认不注册写工具。只有模拟器及 TCP 明确指定可读区间内的 `--write-dt` 时，才会出现预检和写入。任何客户端调用都不能修改连接目标或授权区间。只连接经授权的隔离测试环境，勿将现场动作、联锁、控制命令或安全相关地址开放给模型。未实现原始报文透传、批量下载、运行模式切换或强制 I/O。
+默认不注册写工具。`--write-dt` 只适用于模拟器及 TCP。开发版的 USB 台架使用上文的专用选项。任何客户端调用都不能修改连接目标或授权区间。只连接经授权的隔离测试环境，勿将现场动作、联锁、控制命令或安全相关地址开放给模型。未实现原始报文透传、批量下载、运行模式切换或强制 I/O。
 
 报文编码依据松下 [MEWTOCOL Communication User’s Manual，WUME-MEWCP-03](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_all_plcs_mewtocol_user_pid_en.pdf#page=16) 第 1 章。采用 `%` 单帧，支持 [RCS/RCP](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_all_plcs_mewtocol_user_pid_en.pdf#page=13)、RD/WD 及 [RT](https://industry.panasonic.eu/storage/custom-upload/Factory%20%26%20Automation/PLC/Manuals/mn_all_plcs_mewtocol_user_pid_en.pdf#page=26)。校验帧头、站号、响应类型、BCC、字数和结束符。TCP 模式每次交换单独建立连接。
 
 ## 验证
 
-`tests/test_mewtocol.py` 使用内存模拟、独立的本机回环对端和 stdio 客户端，覆盖读写、分段接收、错误码、错站、错误 BCC、越界、过期、重复执行、丢失应答和回读差异。`tests/test_monitor.py` 增加了 CPU、触点、特殊 DT、UDP 回环和模拟串口测试。`tests/test_discovery18.py` 只用模拟串口信息、模拟应答和异常，核对匹配分级、配置端口缺失、隐私字段过滤及单次读取诊断。未连接实体串口或 PLC，也未验证具体 CPU、通信插件、TCP 连接策略或现场网络时序。
+`tests/test_mewtocol.py` 使用内存模拟、独立的本机回环对端和 stdio 客户端，覆盖读写、分段接收、错误码、错站、错误 BCC、越界、过期、重复执行、丢失应答和回读差异。`tests/test_monitor.py` 增加了 CPU、触点、特殊 DT、UDP 回环和模拟串口测试。`tests/test_discovery18.py` 核对设备匹配和隐私字段过滤。`tests/test_mewtocol_usb.py` 使用模拟 USB 串口验证 EE、授权范围、计划失效、错站、通讯中断和恢复前的值变化。这些自动测试不访问 PLC。
+
+独立实机验收在一台未接机构的 FP-XH 32k 上进行。Pro7 显示版本 1.6、RUN，RT 版本码为 `16`，两者电池标志一致。一个经核对的空闲非保持字通过 0 → 1 → 0 和独立复读。未测试其他型号、共享总线、程序下载或执行机构。

@@ -1,6 +1,10 @@
 """Panasonic FPWIN Pro offline MCP server."""
 
-__version__ = "0.20.0"
+__version__ = "0.21.0"
+
+# Independent of the optional communications server and its point permissions.
+READ_ONLY_TOOLS = 74
+COPY_MODE_TOOLS = 119
 
 
 def versioned_server(*args, **kwargs):

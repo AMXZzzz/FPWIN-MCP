@@ -13,10 +13,19 @@ HEADER_SIZE = 448
 # GR7 2.21, empty projects. These are observations, not a universal CPU enumeration.
 SAMPLES = {
     "00c8004a": "FP0R C32CTT23",
+    "00c80046": "FP0R C10, C14, C16",
+    "00c80047": "FP0R C32",
+    "00c80048": "FP0R T32",
+    "00c80049": "FP0R F32",
     "006400a5": "FP-XH C30T, 40T, 60T",
     "006400ae": "FP-XH C40ET, C60ET",
 }
 LIMIT = "当前为 .fpx 文件头快照。调用 get_gr7_program 直接读取原生 PB，或 import_gr7_project 单独转换至 .pro。"
+
+
+def valid_payload_size(stored, declared):
+    # Aligned GR7 bodies occur both with and without a final full block of zeros.
+    return stored % 16 == 0 and 0 < declared <= stored and stored - declared <= 16
 
 
 def _timestamp(raw):
@@ -44,9 +53,7 @@ class Gr7File:
         check(start == HEADER_SIZE, "不支持该 GR7 文件头长度")
         size = struct.unpack_from(">I", data, 422)[0]
         stored = len(data) - start
-        check(
-            stored % 16 == 0 and 0 < size <= stored and stored - size <= 16, "GR7 正文长度与文件头不符"
-        )
+        check(valid_payload_size(stored, size), "GR7 正文长度与文件头不符")
         times = [_timestamp(data[i : i + 18]) for i in (362, 380, 398)]
         check(any(times), "GR7 文件头缺少有效时间")
         self.binary = data
@@ -81,7 +88,8 @@ class Gr7File:
             sha256=self.sha256,
             **self.header,
             program_decoded=self.decoded is not None,
-            editable=self.decoded is not None,
+            editable=self.decoded is not None and self.decoded.editable,
+            read_only_reason=self.decoded.read_only_reason if self.decoded is not None else None,
             note=LIMIT
             if self.decoded is None
             else "已读取 FPX 原生程序，请用 get_gr7_network 查询网络。",

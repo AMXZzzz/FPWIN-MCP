@@ -11,7 +11,7 @@ import sys
 import venv
 from pathlib import Path
 
-from fpwin_mcp import __version__
+from fpwin_mcp import COPY_MODE_TOOLS, READ_ONLY_TOOLS, __version__
 
 HERE = Path(__file__).resolve().parent
 
@@ -99,7 +99,7 @@ def main():
                 options.extend([flag, str(folder.expanduser().resolve())])
         invoke("--build-index", *(options or ["--if-present"]))
     info = json.loads(invoke("--doctor"))
-    expected_count = 65 if args.read_only else 108
+    expected_count = READ_ONLY_TOOLS if args.read_only else COPY_MODE_TOOLS
     if info["version"] != __version__ or len(info["tools"]) != expected_count:
         raise SystemExit("Unexpected version or incomplete tool list")
     print(f"FPWIN-MCP {info['version']} | {info['status']['mode']} | {len(info['tools'])} tools")

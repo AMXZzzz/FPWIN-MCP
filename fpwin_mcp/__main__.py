@@ -86,6 +86,11 @@ def main():
     parser.add_argument("--if-present", action="store_true", help="自动建库时若未安装 Pro7 则跳过")
     parser.add_argument("--output", type=Path, help="副本输出目录，写入模式必需")
     parser.add_argument("--read-only", action="store_true", help="隐藏所有修改和保存工具")
+    parser.add_argument(
+        "--approve-pro7-once",
+        metavar="OPERATION:SHA256",
+        help="仅供用户临时启动，一次性授权首个匹配的无外部库离线任务确认启动弹窗，5 分钟内有效。勿写入常驻配置",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--demo",
@@ -103,6 +108,22 @@ def main():
         "--doctor", action="store_true", help="启动已安装的 stdio 子进程，验证握手和工具列表"
     )
     args = parser.parse_args()
+    if args.approve_pro7_once is not None:
+        if (
+            args.read_only
+            or args.demo
+            or args.config
+            or args.doctor
+            or args.build_index
+            or args.index_status
+        ):
+            parser.error("一次性授权只适用于副本模式的临时 stdio 会话")
+        from .pro7_dialog import Approval
+
+        try:
+            Approval(args.approve_pro7_once)
+        except ValueError as exc:
+            parser.error(str(exc))
     path = args.manual_index.expanduser().absolute()
     if not args.build_index and (args.help_dir or args.gr7_dir or args.if_present):
         parser.error("--help-dir、--gr7-dir 和 --if-present 仅用于 --build-index")
@@ -136,7 +157,7 @@ def main():
     elif args.doctor:
         print(json.dumps(asyncio.run(doctor(config)), indent=2, ensure_ascii=False))
     else:
-        create_server(ws, path).run(transport="stdio")
+        create_server(ws, path, approve_once=args.approve_pro7_once).run(transport="stdio")
 
 
 if __name__ == "__main__":

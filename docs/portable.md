@@ -1,6 +1,8 @@
-# FPWIN-MCP 0.20.0 Windows x64 免安装包
+# FPWIN-MCP 0.21.0 Windows x64 免安装包
 
 解压完整目录，在含有 `runtime` 的目录打开 PowerShell。无需单独安装 Python，也不会改动系统 PATH、注册表或 AI 客户端配置。
+
+[v0.21.0 更新和验证范围](./v021.md) · [GR7 读回件核对](./gr7-readback.md) · [DT 快照核对](./dt-recovery.md)
 
 ## 第一次使用
 
@@ -11,7 +13,7 @@
 .\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --config toml
 ```
 
-让 AI 打开 `Mixed.pro`，列出 `Program_1` 的内嵌 ST 网络。只读模式应有 65 个工具。若要编辑副本，请指定自己的工程目录和一个独立输出目录。换位置后重新生成配置。
+让 AI 打开 `Mixed.pro`，列出 `Program_1` 的内嵌 ST 网络。只读模式应有 74 个工具。若要编辑副本，请指定自己的工程目录和一个独立输出目录。换位置后重新生成配置。
 
 ```powershell
 .\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --output .\copies --config json
@@ -20,11 +22,12 @@
 .\runtime\python.exe -I -X utf8 .\examples\verify_v018.py --output .\trial-fp0r
 .\runtime\python.exe -I -X utf8 .\examples\verify_v019.py --output .\trial-mixed
 .\runtime\python.exe -I -X utf8 .\examples\verify_v020.py --output .\trial-plan
+.\runtime\python.exe -I -X utf8 .\examples\verify_v021.py
 ```
 
 `verify_v020.py` 默认仅做新建预检。有整文件后端时，传 `--write-fpx` 并指定新的输出目录，验证无模板创建、PB 调整、跨块移动和分支修改。[操作和限制](./gr7-020.md)。
 
-副本模式提供 108 个工程工具。`native_copy.py` 使用随包样本。`new_project.py` 通过真实 MCP 连接[从空目录生成六份工程](./new-projects.md)，重复运行请选择新的输出目录。`verify_v018.py` 创建 FP0R 的两个文件版本，回读串口站号与[嵌套 SFC 的条件回跳](./sfc-creation.md#条件回跳)。`verify_v019.py` 复核 47 步 GR7 程序块、创建 T32 及其 FP0H ET 换型副本，另建 FP0H T 三串口工程和包含中断输入、时钟及接收缓冲区的 FP0H ET 工程。`verify_gr7_blocks.py` 可配合本机文件后端只读复核所有 PB。所有示例均不启动 IDE。批处理编译和完整工程导出仍需本机 Pro7。手册索引按需从自己的松下离线帮助生成。安装包不包含松下软件、项目私有资料、授权数据或预制手册索引。
+副本模式提供 119 个工程工具。`native_copy.py` 使用随包样本。`new_project.py` 通过真实 MCP 连接[从空目录生成六份工程](./new-projects.md)，重复运行请选择新的输出目录。`verify_v018.py` 创建 FP0R 的两个文件版本，回读串口站号与[嵌套 SFC 的条件回跳](./sfc-creation.md#条件回跳)。`verify_v019.py` 复核 47 步 GR7 程序块、创建 T32 及其 FP0H ET 换型副本，另建 FP0H T 三串口工程和包含中断输入、时钟及接收缓冲区的 FP0H ET 工程。`verify_gr7_blocks.py` 可配合本机文件后端只读复核所有 PB。所有示例均不启动 IDE。批处理编译和完整工程导出仍需本机 Pro7。手册索引按需从自己的松下离线帮助生成。安装包不包含松下软件、项目私有资料、授权数据或预制手册索引。
 
 如已安装支持的松下文件组件，可额外运行下面的示例。它将 `Parallel.fpx` 另存为带有 47 步混合网络的 `Process.fpx`，回读并与样本核对。没有本机组件时，仍可执行上方的独立程序块示例。
 
@@ -32,7 +35,7 @@
 .\runtime\python.exe -I -X utf8 .\examples\verify_v019.py --output .\trial-gr7 --write-fpx
 ```
 
-查阅[逐项验收和原版 IDE 编译结果](./offline-validation.md)、[GR7 程序块](./gr7-native.md)与[硬件参数设置](./plc-configuration.md)。
+查阅[上版逐项验收和原版 IDE 编译结果](./offline-validation.md)、[GR7 程序块](./gr7-native.md)与[硬件参数设置](./plc-configuration.md)。
 
 ## 联合采样模拟
 
@@ -48,6 +51,6 @@
 
 ```powershell
 python -m pip wheel --no-deps . -w dist
-python -m pip download --only-binary=:all: --platform win_amd64 --implementation cp --python-version 3.14 --abi cp314 --dest wheels .\dist\fpwin_mcp-0.20.0-py3-none-any.whl
-python portable.py --runtime .\python-3.14.11-embed-amd64.zip --wheel .\dist\fpwin_mcp-0.20.0-py3-none-any.whl --wheels .\wheels
+python -m pip download --only-binary=:all: --platform win_amd64 --implementation cp --python-version 3.14 --abi cp314 --dest wheels .\dist\fpwin_mcp-0.21.0-py3-none-any.whl
+python portable.py --runtime .\python-3.14.11-embed-amd64.zip --wheel .\dist\fpwin_mcp-0.21.0-py3-none-any.whl --wheels .\wheels
 ```

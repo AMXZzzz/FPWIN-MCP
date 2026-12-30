@@ -37,6 +37,52 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class MonitorTests(unittest.TestCase):
+    def test_bounded_trigger_and_post_samples(self):
+        m = Monitor(Target((100, 102), **OPTIONS))
+
+        def tick(_):
+            word = m.peer.words.get(100, 0) + 1
+            m.peer.words[100] = word
+            m.peer.contacts["X0000"] = word >= 2
+
+        with patch("time.sleep", side_effect=tick):
+            result = m.trend(
+                ["DT100", "x0"],
+                10,
+                100,
+                True,
+                stop_when={"x0": True, "DT100": 2},
+                stop_on_change=["DT100"],
+                post_samples=2,
+            )
+            self.assertEqual(result["trigger"]["sample"], 3)
+            self.assertFalse(result["trigger"]["plc_paused"])
+            self.assertEqual(result["trigger"]["post_captured"], 2)
+            self.assertEqual(len(result["csv"].splitlines()), 6)
+            self.assertEqual(result["summary"]["DT100"]["last"], 4)
+            clipped = m.trend(["DT100"], 2, 100, stop_when={"dt100": 5}, post_samples=1)
+            self.assertEqual(clipped["trigger"]["post_captured"], 0)
+            missed = m.trend(["X0"], 3, 100, stop_on_change=["X0"])
+            self.assertIsNone(missed["trigger"]["sample"])
+            self.assertEqual(len(missed["samples"]), 3)
+
+    def test_invalid_triggers_send_nothing(self):
+        m = Monitor(Target((100, 102), **OPTIONS))
+        with patch.object(m, "_exchange", side_effect=AssertionError):
+            for args in (
+                dict(stop_when={"DT100": True}),
+                dict(stop_when={"X0": 1}),
+                dict(stop_when={"DT101": 0}),
+                dict(stop_on_change=["R0"]),
+                dict(stop_when={}),
+                dict(stop_on_change=["X0", "x0"]),
+                dict(post_samples=1),
+                dict(stop_when={"X0": False}, post_samples=3),
+            ):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    m.trend(["X0", "DT100"], **args)
+        self.assertEqual(len(m.trend(["X0"], 3, 100, stop_when={"X0": False})["samples"]), 1)
+
     def test_range_and_trend(self):
         m = Monitor(Target((100, 1123), **OPTIONS))
         m.peer.words.update({100: 65535, 116: 23, 1123: 1, 90001: 7})

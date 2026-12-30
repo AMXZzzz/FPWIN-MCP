@@ -61,7 +61,7 @@ class FP0RSerialTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({int(r["id"]) for r in group["items"]}, set(range(310, 321)))
             self.assertEqual(
                 {r["id"] for r in group["items"] if r["editable"]},
-                {"310", "311", "313", "314", "315", "318"},
+                {"310", "311", "313", "314", "315", "318", "319", "320"},
             )
             self.assertEqual(group["config_sha256"], serial["config_sha256"])
             for invalid in (True, "42", 3.0, 0, 100):
@@ -80,6 +80,10 @@ class FP0RSerialTests(unittest.IsolatedAsyncioTestCase):
                 dict(stop_bits=True),
                 dict(parity="mark"),
                 dict(protocol="Modbus RTU", data_bits=7),
+                dict(buffer_start=20),
+                dict(buffer_words=16),
+                dict(buffer_start=True, buffer_words=16),
+                dict(buffer_start=20, buffer_words=2049),
             ):
                 await call(
                     "set_plc_serial_port",
@@ -90,6 +94,32 @@ class FP0RSerialTests(unittest.IsolatedAsyncioTestCase):
                 )
             self.assertEqual(await call("get_project_status"), opened)
             self.assertEqual(await call("get_plc_serial_ports"), serial)
+            result = await call(
+                "set_plc_serial_port",
+                port="TOOL",
+                expected_sha256=serial["config_sha256"],
+                buffer_start=2048,
+                buffer_words=12,
+            )
+            self.assertEqual(result["receive_buffers"]["TOOL"]["last"], 2059)
+            await call(
+                "set_system_registers",
+                changes={"339": "2059", "340": "24"},
+                expected_sha256=result["config_sha256"],
+                fail=True,
+            )
+            await call(
+                "set_plc_serial_port",
+                port="COM1",
+                expected_sha256=result["config_sha256"],
+                buffer_start=2060,
+                buffer_words=24,
+            )
+            diff = await call("preview_changes")
+            saved = await call("save_project", name="SerialCopy", diff_sha256=diff["diff_sha256"])
+            await call("open_project", path=saved["path"])
+            buffers = (await call("get_plc_serial_ports"))["receive_buffers"]
+            self.assertEqual((buffers["TOOL"]["start"], buffers["COM1"]["last"]), (2048, 2083))
 
     async def test_xh_baud_rate_requires_a_json_integer(self):
         async with self.project({"model": "ET"}) as (call, opened):

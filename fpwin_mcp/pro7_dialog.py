@@ -1,13 +1,33 @@
-"""Observe only a known Pro7 job's startup question. Do not send UI input."""
+"""Validate the Pro7 startup question. Only a single explicitly approved job may answer it."""
 
 from __future__ import annotations
 
 import ctypes
 import hashlib
+import re
+import time
 from ctypes import wintypes
 from pathlib import Path
 
 from .project import check, digest
+
+
+class Approval:
+    """A short-lived, host-provided grant, never accepted from tool arguments."""
+
+    def __init__(self, value):
+        check(
+            isinstance(value, str)
+            and re.fullmatch(r"(?:compile|import_gr7|export|snapshot):[a-f0-9]{64}", value),
+            "一次性确认应为操作名称、冒号和输入文件的小写 SHA-256",
+        )
+        self.value = value
+        self.expires = time.monotonic() + 300
+
+    def consume(self, operation, sha, libs):
+        # Called inside the per-process job lock. A different first job cancels the grant.
+        value, self.value = self.value, None
+        return bool(not libs and time.monotonic() < self.expires and value == f"{operation}:{sha}")
 
 
 def _matches(question, path):
@@ -71,18 +91,20 @@ def _question(pid, hwnd, exe):
         return True
 
     win32gui.EnumChildWindows(hwnd, child, None)
-    buttons = set()
+    buttons = []
     questions = []
     for h in controls:
         kind = win32gui.GetClassName(h)
         cid = win32gui.GetDlgCtrlID(h)
         if kind == "Button" and win32gui.IsWindowEnabled(h):
-            buttons.add(cid)
+            buttons.append(cid)
         elif kind == "Static" and cid in (-1, 65535):
             questions.append(_read_text(h))
         else:
             check(kind == "Static" and cid == 20, "非标准控件")
-    check(buttons == {6, 7} and len(questions) == 1 and len(controls) in (3, 4), "按钮或文本不符")
+    check(
+        sorted(buttons) == [6, 7] and len(questions) == 1 and len(controls) in (3, 4), "按钮或文本不符"
+    )
     return questions[0]
 
 
@@ -111,3 +133,91 @@ def classify(info, dialog_ids, script):
     if not _matches(_question(info["pid"], dialog_ids[0], info["ide_exe"]), info["batch_path"]):
         return unknown
     return dict(kind="batch_confirmation", matched=True, requires_confirmation=True)
+
+
+def _answer(info, hwnd):
+    """Target the standard IDYES child of the verified job. Never send keystrokes."""
+    import win32gui
+    import win32process
+
+    button = win32gui.GetDlgItem(hwnd, 6)
+    check(
+        button
+        and win32gui.GetParent(button) == hwnd
+        and win32gui.GetClassName(button) == "Button"
+        and win32gui.GetDlgCtrlID(button) == 6
+        and win32gui.IsWindowEnabled(button)
+        and win32gui.IsWindowVisible(button)
+        and win32process.GetWindowThreadProcessId(button)[1] == info["pid"]
+        and _matches(_question(info["pid"], hwnd, info["ide_exe"]), info["batch_path"]),
+        "确认按钮已变化",
+    )
+    send = ctypes.WinDLL("user32", use_last_error=True).SendMessageTimeoutW
+    send.argtypes = (
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+        wintypes.UINT,
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_size_t),
+    )
+    send.restype = wintypes.LPARAM
+    result = ctypes.c_size_t()
+    # BM_CLICK, SMTO_ABORTIFHUNG. A timeout must never trigger a second attempt.
+    return bool(send(button, 0x00F5, 0, 0, 2, 1200, ctypes.byref(result)))
+
+
+def confirm_startup(info, proc, script):
+    """One attempt from the launching thread while its batch lock is still held."""
+    from .pro7 import _sample_progress, commands
+
+    if info.get("startup_confirmation") != "armed":
+        return
+    info["startup_confirmation"] = "checking"
+    try:
+        deadline = time.monotonic() + 15
+        batch = Path(info["batch_path"])
+        check(
+            info["pid"] == proc.pid
+            and info["batch_locked"]
+            and batch.parent.name.startswith(".staging-pro7-")
+            and batch.name == "test.scb"
+            and commands(info["operation"], str(batch.parent)) == script,
+            "任务不匹配",
+        )
+        while proc.poll() is None and time.monotonic() < deadline:
+            sample, dialog = _sample_progress(info)
+            check(
+                "log_idle_seconds" not in sample and not sample.get("log_unavailable"),
+                "已有日志或不可读",
+            )
+            if sample["phase"] == "waiting_for_log" and not sample.get("window_state_unavailable"):
+                time.sleep(0.1)
+                continue
+            check(
+                sample["phase"] == "dialog_before_log" and dialog and len(dialog[2]) == 1,
+                "非启动确认阶段",
+            )
+            check(classify(info, dialog[2], script)["matched"], "确认内容未通过核对")
+            again, now = _sample_progress(info)
+            check(
+                now == dialog
+                and again["phase"] == "dialog_before_log"
+                and "log_idle_seconds" not in again
+                and not again.get("log_unavailable")
+                and proc.poll() is None
+                and info["batch_locked"]
+                and time.monotonic() < deadline,
+                "窗口或阶段变化",
+            )
+            info["startup_confirmation"] = "attempted"
+            if _answer(info, dialog[2][0]):
+                info["startup_confirmation"] = "sent"
+            return
+    except Exception:
+        # Process exit, stale handles, unsupported language or hung dialog: keep normal IDE workflow.
+        pass
+    finally:
+        if info["startup_confirmation"] == "checking":
+            info["startup_confirmation"] = "manual"

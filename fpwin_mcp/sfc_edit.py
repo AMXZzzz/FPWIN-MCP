@@ -24,7 +24,9 @@ OPS = {
     "set_condition": (8,),
     "redirect_jump": (9, 10),
     "swap_branches": (13,),
+    "reorder_branches": (11,),
     "insert_pair": (2, 6),
+    "move_pair": (8,),
     "remove_pair": (8,),
     "set_body": (2, 6, 8),
 }
@@ -161,7 +163,101 @@ def _check_graph(nodes):
         check(any(n["type_code"] == 3 for n in nodes.values()), "含跳转的 SFC 必须保留终步")
 
 
-def _check_redirect(nodes, jump):
+def _lane_paths(nodes, groups=None):
+    """Recover structured lanes from the wires, independently of row numbering.
+
+    A choice with jump exits has only one onward edge, so that edge stays in
+    its parent sequence. All other splits must reach the same merge bus.
+    """
+    starts = [k for k, n in nodes.items() if n["type_code"] == 1]
+    check(len(starts) == 1, "SFC 起点不唯一")
+    paths = {}
+
+    def kind(i):
+        return nodes[i]["type_code"] if i in nodes else None
+
+    def take(i, path):
+        check(i in nodes and i not in paths, "SFC 路径有环、重复入口或悬空连线")
+        paths[i] = path
+        return nodes[i]["next"]
+
+    def walk(i, path):
+        check(len(path) <= 32, "SFC 结构嵌套过深")
+        while kind(i) not in (3, 14):
+            if kind(i) != 11:
+                check(kind(i) in (1, 2, 6, 8, 9), "无法确认 SFC 所在支路")
+                i = take(i, path)
+                continue
+            split = i
+            check(not take(split, path), "分支总线同时含直连出口")
+            lane = nodes[split]["right"]
+            entries = {}
+            while lane:
+                check(kind(lane) == 13, "SFC 分支入口类型错误")
+                entries[lane] = take(lane, path)
+                lane = nodes[lane]["right"]
+            kinds = {kind(j) for j in entries.values()}
+            choice = kinds == {8}
+            check(len(entries) > 1 and (choice or kinds <= {6, 11}), "分支类型不一致")
+            jumps = [j for j in entries.values() if choice and kind(nodes[j]["next"]) == 10]
+            if jumps:
+                check(len(jumps) + 1 == len(entries), "跳转组应保留唯一顺序出口")
+                for j in jumps:
+                    take(take(j, path), path)
+                i = next(j for j in entries.values() if j not in jumps)
+                continue
+            tails = set()
+            paired = {}
+            for lane, j in entries.items():
+                tail = walk(j, path + ((split, lane, choice),))
+                check(kind(tail) == 14 and tail not in tails, "分支未在同一组闭合")
+                tails.add(tail)
+                paired[lane] = tail
+                check(not take(tail, path), "分支终点有多余出口")
+            first = [k for k in tails if not nodes[k]["left"]]
+            check(len(first) == 1, "分支汇合总线起点不唯一")
+            k = first[0]
+            while k in tails:
+                tails.remove(k)
+                k = nodes[k]["right"]
+            check(not tails and kind(k) == 12 and not nodes[k]["right"], "分支汇合总线不完整")
+            if groups is not None:
+                groups[split] = paired
+            i = take(k, path)
+        return i
+
+    end = walk(starts[0], ())
+    check(
+        kind(end) == 3 and not take(end, ()) and paths.keys() == nodes.keys(), "SFC 终点或图元范围异常"
+    )
+    return paths
+
+
+def _reorder_branches(nodes, split, order):
+    """Move both ends of each lane while preserving bus slots and nested paths."""
+    groups = {}
+    _lane_paths(nodes, groups)
+    check(split in groups, "只能排序完整汇合的选择或并行组")
+    pairs = groups[split]
+    check(
+        isinstance(order, list)
+        and len(order) == len(pairs)
+        and all(type(k) is int for k in order)
+        and set(order) == pairs.keys()
+        and order != list(pairs),
+        "order 须为该组所有入口编号的新排列",
+    )
+    heads = {lane: nodes[lane]["next"] for lane in pairs}
+    ends = {lane: nodes[tail]["previous"] for lane, tail in pairs.items()}
+    for (lane, tail), src in zip(pairs.items(), order, strict=True):
+        head, end = heads[src], ends[src]
+        nodes[lane]["next"], nodes[head]["previous"] = head, lane
+        nodes[tail]["previous"], nodes[end]["next"] = end, tail
+    _lane_paths(nodes)
+    return dict(order=order.copy(), before=list(heads.values()), after=[heads[k] for k in order])
+
+
+def _check_redirect(nodes, jump, scope="backward"):
     """A backward jump must neither enter nor leave a sibling path.
 
     On the forward graph (ignoring jumps), every route to the source must
@@ -173,6 +269,16 @@ def _check_redirect(nodes, jump):
     ends = {k for k, n in nodes.items() if n["type_code"] == 3}
     check(len(sources) == len(starts) == 1, "无法确认回跳所在序列")
     source, target = sources[0], jump["target"]
+    if scope != "backward":
+        paths = _lane_paths(nodes)
+        a, b = paths[source], paths[target]
+        check(paths[jump["id"]] == a, "无法确认跳转入口")
+        check(
+            tuple(k for k in a if not k[2]) == tuple(k for k in b if not k[2]),
+            "SFC 跳转不能进入、离开或横跨并行支路",
+        )
+        check(scope == "choice" or a == b, "SFC 跨选择支路跳转需 jump_scope=choice")
+        return
 
     def forward(start, skip=None):
         stack = [start]
@@ -286,12 +392,14 @@ def graph(p, e, changes):
         allowed = {"op", "id"} | {
             "rename_step": {"name"},
             "rename_label": {"name"},
-            "redirect_jump": {"target"},
+            "redirect_jump": {"target", "jump_scope"},
             "set_actions": {"actions"},
             "set_condition": {"condition"},
             "insert_pair": {"name", "condition", "actions"},
+            "move_pair": {"after_step"},
             "remove_pair": set(),
             "swap_branches": {"other"},
+            "reorder_branches": {"order"},
             "set_body": {"body_id", "code"},
         }[op]
         check(item.keys() <= allowed, "SFC 操作含未知参数")
@@ -314,6 +422,13 @@ def graph(p, e, changes):
             node["name"] = new
         elif op == "redirect_jump":
             target = item.get("target")
+            scope = item.get("jump_scope", "backward")
+            check(
+                scope in ("backward", "sequence", "choice"),
+                "jump_scope 仅允许 backward、sequence、choice",
+            )
+            check(scope == "backward" or node["type_code"] == 10, "前跳需要已有标签跳转")
+            detail["jump_scope"] = scope
             check(
                 type(target) is int and target in nodes and nodes[target]["type_code"] in (2, 6),
                 "跳转目标必须是步",
@@ -338,6 +453,8 @@ def graph(p, e, changes):
             actions = _actions(p, body, item.get("actions"))
             detail.update(before=node.get("actions", []), after=actions)
             node["actions"] = actions
+        elif op == "reorder_branches":
+            detail.update(_reorder_branches(nodes, i, item.get("order")))
         elif op == "swap_branches":
             j = item.get("other")
             check(
@@ -386,6 +503,51 @@ def graph(p, e, changes):
                 actions=_actions(p, body, item.get("actions", [])),
             )
             detail.update(transition=a, step=b, after=name, condition=nodes[a]["name"])
+        elif op == "move_pair":
+            # Transport an incoming transition and its step as one unit. Do not
+            # detach labels, parallel paths, branches or jump destinations.
+            a, b = node["previous"], node["next"]
+            dest = item.get("after_step")
+            check(
+                type(dest) is int
+                and dest in nodes
+                and dest not in (a, b)
+                and a in nodes
+                and b in nodes
+                and nodes[b]["type_code"] == 6
+                and nodes[a]["type_code"] in (2, 6)
+                and nodes[dest]["type_code"] in (2, 6),
+                "请选直线段内的转移和不同的目标步",
+            )
+            nxt = nodes[b]["next"]
+            tail = nodes[dest]["next"]
+            check(
+                all(j in nodes and nodes[j]["type_code"] == 8 for j in (nxt, tail)),
+                "移动前后都要保留后续转移",
+            )
+            cursor = a
+            visited = set()
+            while cursor != dest:
+                check(cursor not in visited, "SFC 连线存在环路")
+                visited.add(cursor)
+                cursor = nodes[cursor]["previous"]
+                if cursor not in nodes or nodes[cursor]["type_code"] not in (2, 6, 8):
+                    break
+            if cursor != dest:
+                cursor = b
+                visited.clear()
+                while cursor != dest:
+                    check(cursor not in visited, "SFC 连线存在环路")
+                    visited.add(cursor)
+                    cursor = nodes[cursor]["next"]
+                    check(
+                        cursor in nodes and nodes[cursor]["type_code"] in (2, 6, 8),
+                        "不能跨过分支、标签、跳转或序列边界",
+                    )
+            nodes[a]["next"], nodes[nxt]["previous"] = nxt, a
+            nodes[dest]["next"], node["previous"] = i, dest
+            nodes[b]["next"], nodes[tail]["previous"] = tail, b
+            detail.update(step=b, previous_step=a, after_step=dest)
         elif op == "remove_pair":
             a, b = node["previous"], node["next"]
             check(
@@ -427,9 +589,10 @@ def graph(p, e, changes):
     output = _chart(raw, nodes, spans)
     actual, _ = sfc.decode(output)
     _check_graph(actual)
-    for i in {e["id"] for e in edits if e["op"] == "redirect_jump"}:
+    scopes = {e["id"]: e["jump_scope"] for e in edits if e["op"] == "redirect_jump"}
+    for i, scope in scopes.items():
         if actual[i]["type_code"] == 10:
-            _check_redirect(actual, actual[i])
+            _check_redirect(actual, actual[i], scope)
     if output != raw:
         updates[body] = output
     check(any(p.content(k) != data for k, data in updates.items()), "没有图形或子程序变化")

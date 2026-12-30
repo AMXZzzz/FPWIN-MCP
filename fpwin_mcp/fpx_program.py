@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import struct
+from copy import deepcopy
 
-from .fpx import CELL, integer, read_networks, rung
+from . import fpx_calls
+from .fpx import CELL, ZeroStartRecord, integer, read_networks, rung, zero_start_allowed
 from .fpx_layout import compile_layout, describe_layout
 from .fpx_parallel import EMPTY, compile_parallel, recover
+from .fpx_process import PROCESS_KEYS, compile_process, process_definition
 from .project import check, digest
 
 SECTION_LIMIT = 2 * 1024 * 1024
 MAX_NETWORKS = SECTION_LIMIT // (8 + 12 + 200)
+CONTROL_KEYS = PROCESS_KEYS | fpx_calls.KEYS
 
 
 def _compile(item):
     if isinstance(item, dict) and set(item) == {"layout"}:
-        words, grid, marker = compile_layout(item["layout"])
+        record = compile_layout(item["layout"])
+        check(not isinstance(record, ZeroStartRecord), "起始步占位仅可在 layouts 中复原")
+        words, grid, marker = record
         check(marker == 0x0200, "仅支持普通活动网络布局")
         net = _read_body(*_build([(words, grid, marker)], 0))[0]
         check(_definition(net) is not None, "布局必须能从受支持的串并联定义逐字重建")
@@ -25,6 +31,10 @@ def _compile(item):
 
 def _compile_ladder(item):
     check(isinstance(item, dict), "每个网络应为一个对象")
+    if item.keys() & PROCESS_KEYS:
+        return compile_process(item)
+    if item.keys() & fpx_calls.KEYS:
+        return fpx_calls.compile_branch(item)
     if not item:
         return b"", CELL.pack(*EMPTY) * 10
     if set(item) == {"contacts", "coil"}:
@@ -44,6 +54,8 @@ def _compile_ladder(item):
 
 
 def _record(net):
+    if net.logical_start is not None:
+        return ZeroStartRecord(net.words, net.image[12:], integer(net.image, 0))
     return net.words, net.image[12:], integer(net.image, 0)
 
 
@@ -54,11 +66,15 @@ def _build(records, grid_start):
     header = bytearray(struct.pack(">B31xH", 10, count))
     drawings = bytearray()
     step = 0
-    for words, grid, marker in records:
+    for record in records:
+        words, grid, marker = record
+        zero = isinstance(record, ZeroStartRecord)
+        if zero:
+            check(not words and zero_start_allowed(marker, grid), "起始步占位仅限零步图形")
         size = len(words) // 2
         code.extend(struct.pack(">I12x", size) + words)
         header.extend(struct.pack(">Q", grid_start + 34 + count * 8 + len(drawings)))
-        drawings.extend(struct.pack(">HIIH", marker, step, size, len(grid) // 200) + grid)
+        drawings.extend(struct.pack(">HIIH", marker, 0 if zero else step, size, len(grid) // 200) + grid)
         step += size
     return bytes(code), bytes(header + drawings)
 
@@ -80,10 +96,18 @@ def _read_body(code, drawing):
     return read_networks(buf, len(drawing), len(buf), 0, len(drawing), spans)
 
 
-def _definition(net):
+def _definition(net, *, processes=False):
+    if net.logical_start is not None:
+        return None
     if not net.count:
         return {} if net.series() is not None else None
-    return (net.series() or recover(net)) if net.count <= 65535 else None
+    if net.count > 65535:
+        return None
+    return (
+        net.series()
+        or recover(net)
+        or ((process_definition(net) or fpx_calls.definition(net)) if processes else None)
+    )
 
 
 def _compile_layouts(items):
@@ -91,13 +115,34 @@ def _compile_layouts(items):
     records = []
     drawing = 34 + 8 * len(items)
     code = 16 + 16 * len(items)
+    has_steps = False
     for item in items:
-        words, grid, marker = compile_layout(item)
+        record = compile_layout(item)
+        check(has_steps or not isinstance(record, ZeroStartRecord), "起始步占位之前须有实际程序步")
+        words, grid, _ = record
+        has_steps = has_steps or bool(words)
         drawing += len(grid) + 12
         code += len(words)
         check(max(code, drawing) <= SECTION_LIMIT, "单个 PB 数据段超出 2 MiB")
-        records.append((words, grid, marker))
+        records.append(record)
     return records
+
+
+def _analyze(code, drawing, full):
+    nets = _read_body(code, drawing)
+    definitions = [_definition(net, processes=True) for net in nets]
+    diagrams = [
+        describe_layout(net) if full or d is None or d.keys() & CONTROL_KEYS else None
+        for net, d in zip(nets, definitions, strict=True)
+    ]
+    exact = all(d is not None or s is not None for d, s in zip(definitions, diagrams, strict=True))
+    if exact:
+        restored = [
+            compile_layout(s) if s is not None else _compile(d)
+            for d, s in zip(definitions, diagrams, strict=True)
+        ]
+        check(_build(restored, 0) == (code, drawing), "PB 复原字节不一致")
+    return nets, definitions, diagrams, exact
 
 
 def inspect_body(
@@ -113,16 +158,49 @@ def inspect_body(
     view="networks",
     number=None,
     include_flow=False,
+    bit_values=None,
+    dt_values=None,
+    scans=None,
+    edge_memory=None,
+    elapsed_ms=None,
+    timer_state=None,
+    process_state=None,
+    scan_state=None,
+    zero_timer_mode="strict",
+    position_state=None,
+    position_inputs=None,
 ):
     """Pure PB compiler, decoder, or export from an already opened native file."""
     from .fpx_instructions import instruction_page
     from .manual import page
 
-    check(view in ("networks", "layouts", "instructions", "steps", "cells"), "未知 PB 视图")
+    check(view in ("networks", "layouts", "instructions", "steps", "cells", "trace"), "未知 PB 视图")
+    check((view == "trace") == (bit_values is not None), "仅 trace 视图需要 bit_values")
+    check(
+        view == "trace"
+        or zero_timer_mode == "strict"
+        and all(
+            v is None
+            for v in (
+                dt_values,
+                scans,
+                edge_memory,
+                elapsed_ms,
+                timer_state,
+                process_state,
+                scan_state,
+                position_state,
+                position_inputs,
+            )
+        ),
+        "扫描、计时、步进和定位参数仅适用于 trace 视图",
+    )
     check(not include_flow or view == "instructions", "仅 instructions 视图支持条件关系")
     check(
-        number is None if view in ("networks", "layouts") else type(number) is int and number >= 1,
-        "networks 或 layouts 视图请省略 number，其余视图需要从 1 开始的网络号",
+        number is None
+        if view in ("networks", "layouts", "trace")
+        else type(number) is int and number >= 1,
+        "networks、layouts 或 trace 请省略 number，其余视图需要从 1 开始的网络号",
     )
     check(
         sum((networks is not None, layouts is not None, body is not None, bool(name))) == 1,
@@ -155,25 +233,43 @@ def inspect_body(
             origin = "networks"
         code, drawing = _build(records, 0)
         check(max(len(code), len(drawing)) <= SECTION_LIMIT, "单个 PB 数据段超出 2 MiB")
-    nets = _read_body(code, drawing)
-    definitions = [_definition(net) for net in nets]
+    # Page through large PBs without re-validating the same 2 MiB on every
+    # request. Retain one result on this open file only. Both byte streams
+    # must match and no mutable cached row may escape to the caller.
+    key = (code, drawing)
+    cached = getattr(native, "_last_pb_check", None) if origin == "project" else None
+    if cached is not None and cached[0] == key:
+        analysis = cached[1]
+    else:
+        analysis = _analyze(code, drawing, origin in ("project", "layouts") or view == "layouts")
+    nets, definitions, diagrams, exact = analysis
     simple = all(d is not None for d in definitions)
-    diagrams = [
-        describe_layout(net) if d is None or view == "layouts" or origin == "layouts" else None
-        for net, d in zip(nets, definitions, strict=True)
-    ]
-    exact = all(d is not None or s is not None for d, s in zip(definitions, diagrams, strict=True))
-    if exact:
-        restored = [
-            compile_layout(s) if s is not None else _compile(d)
-            for d, s in zip(definitions, diagrams, strict=True)
-        ]
-        check(_build(restored, 0) == (code, drawing), "PB 复原字节不一致")
     check(origin != "networks" or simple, "无法逐字复原此网络定义")
     check(origin != "layouts" or all(diagrams), "无法独立复原网格及指令")
     if origin == "project":
         check([net.sha for net in original] == [net.sha for net in nets], "PB 导出与原工程不符")
-    if view == "layouts":
+        native._last_pb_check = (key, analysis)
+    if view == "trace":
+        from .fpx_trace import trace
+
+        result = trace(
+            nets,
+            bit_values,
+            offset,
+            limit,
+            dt_values,
+            scans,
+            edge_memory,
+            elapsed_ms,
+            timer_state,
+            process_state,
+            scan_state,
+            zero_timer_mode,
+            position_state,
+            position_inputs,
+            native if origin == "project" else None,
+        )
+    elif view == "layouts":
         result = page([dict(number=i, layout=spec) for i, spec in enumerate(diagrams, 1)], offset, limit)
     elif view == "networks":
         result = page(
@@ -199,10 +295,13 @@ def inspect_body(
             for cell in result["items"]:
                 cell["editable"] = False
         result["network"] = net.meta(number)
+    if origin == "project" and view in ("networks", "layouts"):
+        result["items"] = deepcopy(result["items"])
     result.update(
         view=view,
         source=origin,
         steps=sum(n.count for n in nets),
+        zero_start_networks=sum(net.logical_start is not None for net in nets),
         reassembled=exact,
         simple_networks=sum(d is not None for d in definitions),
         layout_networks=sum(

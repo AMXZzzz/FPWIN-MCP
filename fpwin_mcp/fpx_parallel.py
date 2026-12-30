@@ -9,12 +9,15 @@ from __future__ import annotations
 import re
 import struct
 
+from . import fpx_motion
 from .fpx import CELL, STACK_HINTS, device_address
 from .fpx_instructions import (
     COMPARE,
     FUNCTIONS,
     TIMERS,
+    _record,
     decode,
+    fixed_structure,
     instruction_cells,
     matches,
     writable_basic,
@@ -29,19 +32,37 @@ CONTACTS = {verb + s for verb in ("ST", "AN", "OR") for s in ("", "/", "↑", "�
 TIMER_CODES = {label: device for device, (label, _) in TIMERS.items()}
 # Only measured instructions with one DT destination and homogeneous inputs.
 WRITE_BITS = {0: 16, 1: 32, 20: 16, 22: 16, 23: 32, 25: 16, 27: 16, 28: 32, 35: 16, 36: 32}
+WRITE_BITS.update(dict.fromkeys((2, 17, 32, 34, 37, 65, 66, 67, 68, 84, 85, 87), 16))
+WRITE_BITS.update(dict.fromkeys((3, 21, 26, 38, 86, 88), 32))
 # Measured operand combinations, independent of a particular CPU's instruction set.
 PRODUCTS = {30: 16, 31: 32, 33: 32, 39: 32}
-FLOAT_DT = (311, 312, 313, 326, 328, 332)
+FLOAT_DT = (310, 311, 312, 313, 326, 328, 332)
 EDGES = {"DF": 0, "DF/": 1}
 
 
 def _argument(text, mode, bits, allowed=("DT", "K", "H")):
     check(isinstance(text, str), "指令操作数需要字符串")
-    token = re.fullmatch(r"(DT|WR|K|H)([0-9A-F]{1,10})", text.upper())
+    if bits == 16 and "I" in allowed and (r := re.fullmatch(r"I([0-9])", text.upper())):
+        return int(r[1]), mode, 29, 0
+    if (
+        bits == 16
+        and "IDT" in allowed
+        and (r := re.fullmatch(r"I([0-35-8])DT(0|[1-9][0-9]{0,4})", text.upper()))
+    ):
+        check(int(r[2]) <= 65535, "变址 DT 超出范围")
+        return int(r[2]), mode, 21, 0x100 + 16 * int(r[1])
+    if bits == 16 and "K" in allowed and re.fullmatch(r"[kK]-[1-9][0-9]{0,4}", text):
+        value = int(text[1:])
+        check(value >= -32768, "常量超出 16 位范围")
+        return value % (1 << 64), mode, 40, 0x2000
+    token = re.fullmatch(r"(DT|WR|WY|K|H)([0-9A-F]{1,10})", text.upper())
     check(token and token[1] in allowed, "操作数类型仅支持 " + "、".join(allowed))
     prefix = token[1]
     check(prefix == "H" or token[2].isdecimal(), "DT 和 K 使用十进制")
     number = int(token[2], 16 if prefix == "H" else 10)
+    if prefix == "WY":
+        check(number <= 99, "WY 应在已支持的 Y 位范围 WY0..WY99")
+        return number, mode, 17, 0
     if prefix == "WR":
         check(number <= 255, "WR 地址超出已核对的范围")
         return number, mode, 18, 0
@@ -60,7 +81,12 @@ def _comparison(stage):
     operator = stage["compare"]
     check(type(bits) is int and bits in (16, 32) and operator in COMPARE, "比较位宽或运算符错误")
     return [
-        _argument(stage["left"], 0, bits),
+        _argument(
+            stage["left"],
+            0,
+            bits,
+            ("DT", "K", "H", "I", "IDT") if bits == 16 else ("DT", "K", "H", "WR"),
+        ),
         (0, 16 if bits == 16 else 20, COMPARE.index(operator), 0),
         _argument(stage["right"], 0, bits),
     ]
@@ -76,18 +102,27 @@ def _output_fields(branch):
             device == 4 and isinstance(mode, str) and mode in TIMER_CODES,
             "定时器需要 T 地址和 TMX、TMY 或 TMR 模式",
         )
-        return 11, [(number, 0, TIMER_CODES[mode], 3), _argument(branch["preset"], 0, 16, ("DT", "K"))]
+        preset = _argument(branch["preset"], 0, 16, ("DT", "K"))
+        check(preset[0] <= 65535, "定时器预置值不能为负")
+        return 11, [(number, 0, TIMER_CODES[mode], 3), preset]
     check(keys == {"function", "operands"}, "F 指令需要 function 和 operands")
     name, args = branch["function"], branch["operands"]
     check(isinstance(name, str) and re.fullmatch(r"F(?:0|[1-9][0-9]{0,2})", name), "F 指令编号错误")
     code = int(name[1:])
     check(
-        code in WRITE_BITS or code in PRODUCTS or code in FLOAT_DT or code == 11,
+        code in WRITE_BITS
+        or code in PRODUCTS
+        or code in FLOAT_DT
+        or code == 11
+        or name in fpx_motion.MOTION,
         "该 F 指令尚不支持新建",
     )
     check(isinstance(args, list) and len(args) == FUNCTIONS[code][1], "F 指令操作数数量错误")
     parts = [(code, 32, 31, 0)]
-    if code == 11:
+    if name in fpx_motion.MOTION:
+        fpx_motion.layout(name, args)
+        parts.extend(_argument(text, 32, 16) for text in args)
+    elif code == 11:
         parts.append(_argument(args[0], 32, 16, ("K",)))
         start, end = [_argument(arg, 32, 16, ("DT", "WR")) for arg in args[1:]]
         check(start[2] == end[2] and start[0] <= end[0], "F11 目标应为同类且起点不大于终点")
@@ -99,16 +134,32 @@ def _output_fields(branch):
         check(code != 33 or right[2] != 40 or right[0], "F33 常量除数不能为零")
         parts.append(right)
         parts.append(_argument(args[2], 32, bits, ("DT",)))
+    elif code == 326:
+        parts.append(_argument(args[0], 32, 32, ("DT", "K")))
+        parts.append(_argument(args[1], 32, 32, ("DT",)))
     elif code in FLOAT_DT:
         parts.extend(_argument(text, 32, 32, ("DT",)) for text in args)
     else:
-        parts.extend(_argument(text, 32, WRITE_BITS[code]) for text in args[:-1])
-        destinations = ("DT", "WR") if code == 0 and parts[1][2] == 40 else ("DT",)
+        allowed = ("DT", "K", "H", "I") if code == 0 else ("DT", "K", "H")
+        parts.extend(_argument(text, 32, WRITE_BITS[code], allowed) for text in args[:-1])
+        if code == 32:
+            check(parts[2][2] == 21 or parts[2][0] != 0, "F32 常量除数不能为零")
+        destinations = ("DT",)
+        if code == 0 and parts[1][2] in (21, 40):
+            destinations = ("DT", "WR", "I", "IDT") if parts[1][2] == 40 else ("DT", "I", "WY")
+        elif code in (20, 25) and parts[1][2] == 21:
+            destinations = ("DT", "I")
+        elif code == 1 and parts[1][2] == 40:
+            destinations = ("DT", "WR")
         parts.append(_argument(args[-1], 32, WRITE_BITS[code], destinations))
+        if code == 0 and parts[-1][2] == 21 and parts[-1][3]:
+            check(parts[1][0] <= 65535, "变址写入暂不使用负 K 值")
+        if code == 1 and parts[-1][2] == 18:
+            check(parts[-1][0] < 255, "双字 WR 需要连续两个已核实的字")
     return 9, parts
 
 
-def compile_parallel(stages, outputs):
+def compile_parallel(stages, outputs, *, process_output=None):
     """Strings are series contacts. A group is a list of parallel series paths."""
     check(isinstance(stages, list) and 1 <= len(stages) <= 9, "需要 1 至 9 个条件段")
     check(isinstance(outputs, list) and 1 <= len(outputs) <= LIMIT, "输出分支数超出范围")
@@ -159,12 +210,20 @@ def compile_parallel(stages, outputs):
                 x += 1
                 continue
             if isinstance(stage, dict):
-                if set(stage) == {"edge"}:
+                if set(stage) == {"not"}:
+                    check(op == "AN" and stage["not"] is True, "NOT 需要左侧条件和布尔值 true")
+                    group = [(0, 7, 0, 127, 1, 0, 0x1111, 1, len(words))]
+                    block = fixed_structure(group)[2]
+                elif set(stage) == {"edge"}:
                     edge = stage["edge"]
                     check(
                         op == "AN" and isinstance(edge, str) and edge in EDGES, "DF 或 DF/ 需要左侧条件"
                     )
                     group, block = instruction_cells(10, [(0, EDGES[edge], 17, 0)], len(words))
+                elif set(stage) == {"timer", "mode", "preset"}:
+                    check(op == "AN", "串联定时器需要左侧条件")
+                    kind, parts = _output_fields(stage)
+                    group, block = instruction_cells(kind, parts, len(words))
                 else:
                     group, block = instruction_cells(12, _comparison(stage), len(words), op)
                 check(x + len(group) <= 9, "条件超过 9 列")
@@ -205,6 +264,18 @@ def compile_parallel(stages, outputs):
         return x, height
 
     def output(b, y, x):
+        if process_output is not None:
+            check(len(outputs) == 1 and not b and y == 0, "控制指令必须为独立输出")
+            group = process_output
+            left = 10 - len(group)
+            check(x <= left, "控制输出和条件超过 10 列")
+            fixed = fixed_structure(group)
+            block = fixed[2] if fixed else _record(group)
+            check(block, "无法生成控制指令")
+            grid[y][x:left] = [WIRE] * (left - x)
+            grid[y][left:] = [(*group[0][:7], len(block), len(words)), *group[1:]]
+            words.extend(block)
+            return
         if "timer" in b or "function" in b:
             kind, parts = _output_fields(b)
             group, block = instruction_cells(kind, parts, len(words))
@@ -217,11 +288,12 @@ def compile_parallel(stages, outputs):
         check(set(b) <= {"coil", "contacts", "mode"}, "线圈参数错误")
         dev, v = device_address(b.get("coil"))
         mode = b.get("mode", "OT")
-        check(mode in ("OT", "SET", "RST"), "输出模式仅支持 OT、SET 和 RST")
+        check(mode in ("OT", "SET", "RST", "ALT"), "输出模式仅支持 OT、SET、RST 和 ALT")
         check(dev in (1, 2) or (dev == 3 and mode == "OT"), "输出仅支持 R、Y 及普通 L 线圈")
         check(dev != 2 or v < 8192, "输出 R 字编号范围为 0 至 511")
         kind = 3 if mode == "OT" else 2
-        code = 4 if mode == "RST" else 0
+        code = {"RST": 4, "ALT": 8}.get(mode, 0)
+        check(mode != "ALT" or dev == 2, "目前仅核对了 ALT R 线圈")
         block = writable_basic((v, kind, code, dev), mode)
         check(block, "线圈编码超出范围")
         for col in range(x, 9):
@@ -275,7 +347,7 @@ def _paths(seq):
     return [seq]
 
 
-def _tree(ops):
+def _tree(ops, *, process_sink=False):
     """Reduce expression joins separately from the saved-condition stack."""
     pos = 0
 
@@ -295,6 +367,11 @@ def _tree(ops):
                     check(depth and op == "ANS", "缺少父条件")
             elif op in EDGES:
                 curr.append(dict(edge=op))
+            elif op == "NOT":
+                curr.append({"not": True})
+            elif op in TIMER_CODES and item["column"] < 9:
+                timer, preset = item["operands"]
+                curr.append(dict(timer=timer, mode=op, preset=preset))
             elif op in CONTACTS:
                 if item["mnemonic"] == "CMP":
                     left, right = item["operands"]
@@ -309,6 +386,21 @@ def _tree(ops):
                 break
             pos += 1
         check(not previous and pos < len(ops), "条件未闭合或缺少输出")
+        if process_sink:
+            check(
+                pos == len(ops) - 1 and ops[pos]["mnemonic"] in ("NSTL", "SCLR", "CALL", "LOOP"),
+                "控制逻辑需要单一输出",
+            )
+            args = ops[pos]["operands"]
+            if ops[pos]["mnemonic"] == "CALL":
+                return dict(stages=curr, call=int(args[0]))
+            if ops[pos]["mnemonic"] == "LOOP":
+                return dict(stages=curr, loop=int(args[0]), counter=args[1])
+            return (
+                dict(stages=curr, next_process=int(args[0]))
+                if len(args) == 1
+                else dict(stages=curr, clear_processes=[int(v[1:]) for v in args])
+            )
         branches = []
         if ops[pos]["mnemonic"] == "PSHS":
             while True:
@@ -327,7 +419,7 @@ def _tree(ops):
             while pos < len(ops):
                 item = ops[pos]
                 mode, args = item["mnemonic"], item["operands"]
-                if mode in ("OT", "SET", "RST"):
+                if mode in ("OT", "SET", "RST", "ALT"):
                     branch = dict(coil=args[0], mode=mode)
                 elif mode in TIMER_CODES:
                     branch = dict(timer=args[0], mode=mode, preset=args[1])
@@ -340,6 +432,8 @@ def _tree(ops):
         check(branches, "未知输出形式")
         return curr, branches
 
+    if process_sink:
+        return group(0)
     stages, outputs = group(0)
     check(pos == len(ops), "有未处理的指令")
     return dict(stages=stages, outputs=outputs)

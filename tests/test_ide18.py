@@ -173,6 +173,8 @@ class DialogTests(unittest.TestCase):
             IsWindowVisible=lambda h: h != 13,
             GetClassName=lambda h: "#32770" if h != 12 else "Main",
             IsWindowEnabled=lambda h: h != 12,
+            GetWindow=lambda h, flag: 12 if h == 11 and flag == 4 else 0,
+            IsIconic=lambda h: h == 12,
         )
         process = SimpleNamespace(GetWindowThreadProcessId=lambda h: (0, 22 if h != 14 else 23))
         with patch.dict("sys.modules", {"win32gui": gui, "win32process": process}):
@@ -182,6 +184,8 @@ class DialogTests(unittest.TestCase):
         self.assertEqual(counts["visible"], 2)
         self.assertEqual(counts["dialogs"], 1)
         self.assertEqual(counts["disabled"], 1)
+        self.assertTrue(counts["windows"][0]["modal"])
+        self.assertTrue(counts["windows"][1]["minimized"])
         self.assertNotIn("_dialog_ids", counts)
 
 

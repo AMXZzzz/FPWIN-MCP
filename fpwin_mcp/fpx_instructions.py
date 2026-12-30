@@ -10,10 +10,13 @@ import re
 import struct
 from collections import Counter
 
-from .fpx import BASES, CELL, STACK_HINTS
+from .fpx import BASES, CELL, STACK_HINTS, addr
+from .fpx_runtime import TIMED
 from .project import check
 
 # (name, argument count, total words) from observed FP-XH 16-bit program blocks.
+# FP0R SPDH/PLSH/PWMH: WUME-FP0RPGR-01 §1.2, only the direct DT,K layout below.
+PULSE_CODES = {171: ("SPDH", 2, 5), 172: ("PLSH", 2, 5), 173: ("PWMH", 2, 5)}
 FUNCTIONS = {
     0: ("MV", 2, 5),
     1: ("DMV", 2, 7),
@@ -30,6 +33,7 @@ FUNCTIONS = {
     35: ("INC", 1, 3),
     36: ("DINC", 1, 3),
     39: ("DMULD", 3, 11),
+    **PULSE_CODES,
     311: ("FSUB", 3, 14),
     312: ("FMUL", 3, 14),
     313: ("FDIV", 3, 14),
@@ -143,6 +147,32 @@ READ_FUNCTIONS = {
     346: ("FWIN", 3),
     347: ("FLIMT", 4),
 }
+# FP0R command manual, chapters 10, 11, 14 and 15. Step counts are
+# independent of the number of words occupied by a DT destination.
+EXTENDED = {
+    2: 5,
+    3: 7,
+    17: 3,
+    21: 7,
+    26: 7,
+    32: 7,
+    34: 7,
+    37: 3,
+    38: 3,
+    65: 7,
+    66: 7,
+    67: 7,
+    68: 7,
+    84: 3,
+    85: 3,
+    86: 3,
+    87: 3,
+    88: 3,
+}
+STRUCTURAL = READ_FUNCTIONS.copy()
+FUNCTIONS.update({code: (*READ_FUNCTIONS.pop(code), size) for code, size in EXTENDED.items()})
+# FP-XH programming manual §28, F310 (F+). Measured 14-word DT,DT,DT form.
+FUNCTIONS[310] = (*READ_FUNCTIONS.pop(310), 14)
 TIMERS = {2: ("TMX", 100), 3: ("TMY", 1000), 4: ("TMR", 10)}
 COMPARE = ("=", "<>", ">", "<", ">=", "<=")
 CONTROL = {
@@ -159,14 +189,34 @@ CONTROL = {
 
 
 PREFIXES = {17: "WY", 18: "WR", 29: "I", 40: "K", 42: "H", 45: "float_bits:"}
-DT_PREFIXES = {0: "DT", 0x100: "I0DT", 0x150: "I5DT"}
+# Indexed DT selector bits and the two corresponding word prefixes. Only
+# pairs checked against both the drawing and the word stream are included.
+DT_PAIRS = {
+    0: (0xFA00, 0xFB00),
+    0x100: (0xFB00, 0xFB00),
+    0x110: (0xFC00, 0xFB00),
+    0x120: (0xFA00, 0xD900),
+    0x130: (0xFB00, 0xD900),
+    0x150: (0xFD00, 0xD900),
+    0x160: (0xD800, 0xFB00),
+    0x170: (0xD800, 0xD900),
+    0x180: (0xD900, 0xFB00),
+}
+DT_PREFIXES = {f: f"I{(f - 0x100) >> 4}DT" if f else "DT" for f in DT_PAIRS}
 
 
 def field(value, device, flags):
     if not operand_code(value, device, flags):
         return ""
+    if _signed_k16(value, device, flags):
+        return f"K{value - (1 << 64)}"
     prefix = DT_PREFIXES[flags] if device == 21 else PREFIXES[device]
     return prefix + (f"{value:X}" if device in (42, 45) else str(value))
+
+
+def _signed_k16(value, device, flags):
+    # Negative 16-bit decimal constants may be sign-extended in the 64-bit cell.
+    return device == 40 and flags == 0x2000 and (1 << 64) - 32768 <= value < (1 << 64)
 
 
 def operand_code(v, d, f):
@@ -174,12 +224,14 @@ def operand_code(v, d, f):
     lo, hi = v & 255, (v >> 8) & 255
     if d in (40, 42, 45) and f in (0x2000, 0x4000):
         size = 2 if f == 0x2000 else 4
+        if _signed_k16(v, d, f):
+            v &= 0xFFFF
         if not 0 <= v < 1 << (size * 8):
             return None
         a, b = {40: (0xFA00, 0xFC00), 42: (0xFA00, 0xFD00), 45: (0xFD00, 0xFB00)}[d]
         return [(a if not j % 2 else b) | ((v >> (j * 8)) & 255) for j in range(size)]
     if d == 21 and v <= 65535:
-        pair = {0: (0xFA00, 0xFB00), 0x100: (0xFB00, 0xFB00), 0x150: (0xFD00, 0xD900)}.get(f)
+        pair = DT_PAIRS.get(f)
         if pair:
             return [pair[0] | lo, pair[1] | hi]
     if not f and d in (17, 18) and v <= 255:
@@ -192,9 +244,12 @@ def operand_code(v, d, f):
 def _timer_prefix(v, device):
     if not 0 <= v < 1024:
         return None
+    # FP-XH §3.1. The page selector precedes the whole instruction, including
+    # the two-word TMY form. Its FA operand carries only the low byte.
+    page = [0xFFFF - (v >> 8)] if v > 255 else []
     if device == 3:
-        return [0xF8F9, 0xFA00 + v]
-    return ([0xFFFF - (v >> 8)] if v > 255 else []) + [(0xDD00 if device == 2 else 0xDC00) + (v & 255)]
+        return page + [0xF8F9, 0xFA00 + (v & 255)]
+    return page + [(0xDD00 if device == 2 else 0xDC00) + (v & 255)]
 
 
 def _describe(group):
@@ -214,6 +269,24 @@ def _describe(group):
         alias, argc, length = FUNCTIONS[v]
         if flags or len(group) != argc + 1 or any(c[2] != 32 for c in group[1:]):
             return None
+        if v == 310 and any(c[3] != 21 or c[5] or c[0] >= 65535 for c in group[1:]):
+            return None
+        if v in PULSE_CODES:
+            source, channel = group[1:]
+            if (
+                (source[3], source[5]) != (21, 0)
+                or (channel[3], channel[5]) != (40, 0x2000)
+                or channel[0] > 3
+            ):
+                return None
+        if v in EXTENDED:
+            width = 0x4000 if v in (3, 21, 26, 38, 86, 88) else 0x2000
+            if (
+                group[-1][3] != 21
+                or group[-1][5]
+                or any((c[3], c[5]) not in ((21, 0), (40, width), (42, width)) for c in group[1:-1])
+            ):
+                return None
         prefix = [0xF800 + v] if v < 200 else [0xF8FF, 0xFA42 + v]
         return f"F{v}", {"function": f"F{v}_{alias}"}, prefix, list(range(1, len(group))), length
     if k == 9 and d == 25 and not m and not flags and len(group) == 2 and not group[1][2] and v < 256:
@@ -233,10 +306,49 @@ def _describe(group):
     return None
 
 
+STEP_OPS = frozenset(("SSTP", "NSTL", "SCLR", "STPE"))
+FIXED_OPS = STEP_OPS | {"ALT", "NOT"}
+
+
+def fixed_structure(group):
+    """Reconstruct observed fixed-size records, independently of their placement."""
+    v, kind, mode, dev, links, flags, layout, *_ = group[0]
+    if flags:
+        return None
+    if len(group) == 1 and links == 1 and layout == 0x1111:
+        shape = kind, mode, dev
+        if shape in ((16, 0, 22), (17, 0, 41)) and v < 1000:
+            # Verified against GR7's rendered FP-XH test project, not inferred from the number.
+            name, code = ("SSTP", 0xF8F3) if kind == 16 else ("NSTL", 0xF8F4)
+            return name, [str(v)], [code, 0xFA00 | (v & 255), 0xFC00 | (v >> 8)]
+        if shape == (9, 0, 29) and not v:
+            return "STPE", [], [0xF8FC]
+        if shape == (7, 0, 127) and not v:
+            return "NOT", [], [0xFFA8]
+        if shape == (2, 8, 2) and v < 8192:
+            return "ALT", [addr(dev, v)], [0xF8ED, 0xFD00 | (v & 255), 0xFA40 | (v >> 8)]
+    if len(group) == 3 and group[0][:7] == (0, 9, 0, 24, 0, 0, 0x1311):
+        low, high = group[1:]
+        if (
+            low[1:7] == (9, 0, 40, 0, 0x2000, 0x2311)
+            and high[1:7] == (9, 0, 40, 1, 0x2000, 0x3311)
+            and low[0] <= high[0] < 1000
+        ):
+            words = [0xF8C0]
+            for cell in (low, high):
+                words.extend(operand_code(cell[0], cell[3], cell[5]))
+            return "SCLR", [f"K{low[0]}", f"K{high[0]}"], words
+    return None
+
+
 def structural_parts(group):
-    """Encode the F number and operands only. Never fall back from a known opcode."""
+    """Recognize the structure alone, including noncanonical extended records."""
     value, kind, mode, dev, _, flags, *_ = group[0]
-    if (kind, mode, dev, flags) != (9, 32, 31, 0) or value in FUNCTIONS or not 0 <= value <= 999:
+    if (
+        (kind, mode, dev, flags) != (9, 32, 31, 0)
+        or (value in FUNCTIONS and value not in STRUCTURAL and value not in PULSE_CODES)
+        or not 0 <= value <= 999
+    ):
         return None
     if len(group) < 2 or any(c[2] != 32 for c in group[1:]):
         return None
@@ -249,7 +361,7 @@ def structural_parts(group):
             return None
         code.extend(part)
         operands.append(label)
-    if value in READ_FUNCTIONS and len(operands) != READ_FUNCTIONS[value][1]:
+    if value in STRUCTURAL and len(operands) != STRUCTURAL[value][1]:
         return None
     return code, operands
 
@@ -265,8 +377,8 @@ def _structural_function(group, words):
     if padding < 0 or words != code + [0xFD00] * padding:
         return None
     item = dict(mnemonic=f"F{value}", operands=operands, structural_only=True)
-    if value in READ_FUNCTIONS:
-        alias, _ = READ_FUNCTIONS[value]
+    if value in STRUCTURAL:
+        alias, _ = STRUCTURAL[value]
         item["function"] = f"F{value}_{alias}"
         item["padding_count"] = padding
     return item
@@ -301,7 +413,12 @@ def _record(group, words=None, *, logic=None):
         block = operand_code(v, d, flags)
         if not text or block is None:
             return None
-        if name != "LOOP" and (d != 45 or flags == 0x4000):
+        read_only = (
+            d == 21
+            and flags not in (0, 0x100, 0x150)
+            and (name not in ("F0", "CMP") or any(_signed_k16(c[0], c[3], c[5]) for c in group))
+        ) or (_signed_k16(v, d, flags) and not signed_operand_allowed(name, group))
+        if name != "LOOP" and not read_only and (d != 45 or flags == 0x4000):
             spans.append(dict(index=len(operands) + 1, cell=index, start=len(data), size=len(block)))
         operands.append(text)
         data.extend(block)
@@ -313,6 +430,12 @@ def _record(group, words=None, *, logic=None):
     if words != data:
         return None
     return dict(mnemonic=name, fields=spans, **meta)
+
+
+def signed_operand_allowed(name, cells):
+    return name in ("CMP", "F0", "F11", "F20", "F22", "F25", "F27", "F30", "F35") and not any(
+        c[3] == 21 and c[5] for c in cells
+    )
 
 
 def instruction_cells(kind, parts, offset, logic=None):
@@ -332,6 +455,9 @@ def basic(cell, mnemonic):
     """Validate the encoded bank, device, bit and mode against the grid."""
     value, kind, mode, dev, *_ = cell
     if kind == 2:
+        if mode == 8 and mnemonic == "ALT":
+            fixed = fixed_structure([(*cell, 1, 0, 0x1111) if len(cell) == 4 else cell])
+            return fixed[2] if fixed else None
         if dev not in (1, 2) or mode not in (0, 4) or value > 8191:
             return None
         return [
@@ -413,13 +539,14 @@ def decode(net):
                 not overlap
                 and layout == 0x1111
                 and k in (1, 2, 3)
+                and not (k == 2 and m == 8)
                 and not flags
                 and row.get("mnemonic")
                 and row.get("operand")
                 and basic(cells[i], row["mnemonic"]) == values[start:cursor]
             ):
                 details = dict(mnemonic=row["mnemonic"], operands=[row["operand"]])
-            elif not overlap and width and i % 10 + width <= 10 and k >= 9:
+            elif not overlap and width and i % 10 + width <= 10 and (k >= 9 or k in (2, 7)):
                 group = cells[i : i + width]
                 if all(
                     c[1] == k
@@ -429,7 +556,11 @@ def decode(net):
                 ):
                     details = _record(group, values[start:cursor])
                     if not details:
-                        details = _structural_function(group, values[start:cursor])
+                        fixed = fixed_structure(group)
+                        if fixed and fixed[2] == values[start:cursor]:
+                            details = dict(mnemonic=fixed[0], operands=fixed[1], structural_only=True)
+                        else:
+                            details = _structural_function(group, values[start:cursor])
                         if details:
                             evidence = "structural"
         else:
@@ -451,20 +582,44 @@ def decode(net):
                 **details,
             )
         )
+    # A bare NOT or ALT field is only a drawing. Promote an anchored instruction
+    # when its left condition actually exists and the complete expression closes.
+    if any(row["mnemonic"] in ("NOT", "ALT") for row in result):
+        candidates = [op.copy() for op in result]
+        for op in candidates:
+            if op["mnemonic"] in ("NOT", "ALT"):
+                op.pop("structural_only", None)
+                op["source"] = "grid"
+        try:
+            graph = flow(candidates, step_ladder=True)
+        except ValueError:
+            return result
+        if graph["outputs"]:
+            return candidates
     return result
 
 
-def flow(ops):
+def flow(ops, *, step_ladder=False):
     """Return an acyclic graph of incoming conditions. Nodes refer to network word offsets."""
     nodes = []
     sinks = []
     expr = []
     saved = []
-    for item in ops:
+    for index, item in enumerate(ops):
         op = item.get("logic", item["mnemonic"])
-        check(op and not item.get("structural_only"), "存在未验证指令，无法恢复条件关系")
+        check(
+            op and (not item.get("structural_only") or (step_ladder and op in STEP_OPS)),
+            "存在未验证指令，无法恢复条件关系",
+        )
         pos = item["offset"]
-        if op in ("ANS", "ORS"):
+        if op == "STPE":
+            check(len(ops) == 1 and item["column"] == 10, "STPE 应独占网络末列")
+            sinks.append(dict(offset=pos, condition=None))
+        elif op == "SSTP":
+            check(not pos and (item["row"], item["column"]) == (1, 1), "SSTP 应在网络起点")
+            nodes.append(dict(offset=pos, join="PROCESS", inputs=[]))
+            expr.append(pos)
+        elif op in ("ANS", "ORS"):
             check(len(expr) >= 2, "串并联条件不足")
             right = expr.pop()
             left = expr.pop()
@@ -478,25 +633,40 @@ def flow(ops):
             expr = saved[-1].copy()
             if op == "POPS":
                 saved.pop()
+        elif op in TIMED and index + 1 < len(ops) and item["column"] < 9:
+            # The timer occupies two columns. A timer upstream of the right
+            # rail passes its done contact to the next element (FP-XH §3.1).
+            # A terminal timer leaves the common input of parallel outputs intact.
+            check(expr, "串联定时器缺少左侧条件")
+            incoming = expr.pop()
+            sinks.append(dict(offset=pos, condition=incoming))
+            nodes.append(dict(offset=pos, join="TIMER_DONE", inputs=[incoming]))
+            expr.append(pos)
         elif op.startswith("ST"):
             nodes.append(dict(offset=pos, join="START", inputs=[]))
             expr.append(pos)
-        elif op.startswith(("AN", "OR")) or op in ("DF", "DF/"):
+        elif op.startswith(("AN", "OR")) or op in ("DF", "DF/", "NOT"):
             check(expr, "缺少左侧条件")
-            join = {"AN": "AND", "OR": "OR", "DF": "EDGE"}[op[:2]]
+            join = {"AN": "AND", "OR": "OR", "DF": "EDGE", "NO": "NOT"}[op[:2]]
+            if op == "NOT":
+                check(1 < item["column"] < 10, "NOT 必须连接在条件和输出之间")
             nodes.append(dict(offset=pos, join=join, inputs=[expr.pop()]))
             expr.append(pos)
         else:
+            if op in ("ALT", "NSTL", "SCLR"):
+                check(
+                    expr and item["column"] == (8 if op == "SCLR" else 10), "输出需要左侧条件及正确列号"
+                )
             sinks.append(dict(offset=pos, condition=expr[-1] if expr else None))
     check(not saved and len(expr) <= 1, "程序条件栈未闭合")
     return dict(nodes=nodes, outputs=sinks)
 
 
-def assemble(image, ops):
+def assemble(image, ops, *, step_ladder=False):
     """Rebuild words from the drawing, ordered mnemonics and comparison modes, without raw instruction words."""
     cells = list(CELL.iter_unpack(image[12:]))
     code = []
-    flow(ops)
+    flow(ops, step_ladder=step_ladder)
     stack = {m: int(w, 16) for w, m in STACK_HINTS.items()}
     for item in ops:
         name = item["mnemonic"]
@@ -507,7 +677,11 @@ def assemble(image, ops):
         start = (item["row"] - 1) * 10 + item["column"] - 1
         cell = cells[start]
         width = (cell[6] >> 8) & 15
-        if cell[1] in (1, 2, 3):
+        if name in FIXED_OPS:
+            fixed = fixed_structure(cells[start : start + width])
+            check(fixed and (name, item["operands"]) == fixed[:2], "指令与固定图元不符")
+            block = fixed[2]
+        elif cell[1] in (1, 2, 3):
             block = basic(cell, name)
         else:
             block = _record(cells[start : start + width], logic=item.get("logic"))
@@ -516,11 +690,11 @@ def assemble(image, ops):
     return struct.pack(f">{len(code)}H", *code)
 
 
-def matches(net, ops):
+def matches(net, ops, *, step_ladder=False):
     if not net.count:
         return False
     try:
-        return assemble(net.image, ops) == net.words
+        return assemble(net.image, ops, step_ladder=step_ladder) == net.words
     except ValueError:
         return False
 
@@ -538,6 +712,8 @@ def instruction_page(net, offset, limit, *, include_flow=False, editable=False):
     result = page(ops, offset, limit) | dict(reassembled=rebuilt)
     if include_flow:
         result["flow"] = flow(ops) if rebuilt else None
+        if not rebuilt and matches(net, ops, step_ladder=True):
+            result["step_flow"] = flow(ops, step_ladder=True)
     return result
 
 
@@ -574,12 +750,17 @@ def copy_network(native, name, source_number, number):
 
 def summary(networks):
     counts = Counter()
-    rebuilt = 0
+    rebuilt = with_steps = 0
+    structural = unknown = 0
     words = Counter(grid=0, inferred_stack=0, raw=0)
     for nets in networks:
         for net in nets:
             ops = decode(net)
-            rebuilt += matches(net, ops)
+            verified = matches(net, ops)
+            rebuilt += verified
+            with_steps += verified or matches(net, ops, step_ladder=True)
+            structural += any(op.get("structural_only") for op in ops)
+            unknown += any(op["source"] == "raw" for op in ops)
             for op in ops:
                 counts[op["mnemonic"] or "raw"] += 1
                 words[op["source"]] += len(op["words"])
@@ -588,6 +769,9 @@ def summary(networks):
         instruction_counts=dict(counts),
         instruction_words=dict(words),
         reassembled_networks=rebuilt,
+        reassembled_including_processes=with_steps,
+        structural_networks=structural,
+        unknown_instruction_networks=unknown,
     )
 
 
@@ -606,14 +790,30 @@ def set_operand(native, name, number, offset, index, operand):
     timer = origin[1] == 11 and part["cell"] == 0
     prefix = "T" if timer else DT_PREFIXES[flags] if dev == 21 else PREFIXES[dev]
     hexadecimal = dev in (42, 45)
+    negative = (
+        dev == 40
+        and flags == 0x2000
+        and isinstance(operand, str)
+        and re.fullmatch(r"[Kk]-[1-9][0-9]{0,4}", operand)
+    )
+    if negative:
+        start = pos - part["cell"]
+        width = (CELL.unpack_from(net.image, 12 + 20 * start)[6] >> 8) & 15
+        group = list(CELL.iter_unpack(net.image[12 + 20 * start : 12 + 20 * (start + width)]))
+        check(signed_operand_allowed(item["mnemonic"], group), "该指令不支持写入负 K 值")
     check(
         isinstance(operand, str)
-        and re.fullmatch(
-            prefix.upper() + (r"[0-9A-F]{1,8}" if hexadecimal else r"[0-9]{1,10}"), operand.upper()
+        and (
+            negative
+            or re.fullmatch(
+                prefix.upper() + (r"[0-9A-F]{1,8}" if hexadecimal else r"[0-9]{1,10}"), operand.upper()
+            )
         ),
         f"仅替换同类同宽的 {prefix} 操作数",
     )
     value = int(operand[len(prefix) :], 16 if hexadecimal else 10)
+    if negative:
+        value %= 1 << 64
     block = _timer_prefix(value, dev) if timer else operand_code(value, dev, flags)
     check(block and len(block) == part["size"] and value != origin[0], "超出原位宽或操作数没有变化")
     grid, words = bytearray(net.image[12:]), bytearray(net.words)
@@ -625,8 +825,16 @@ def set_operand(native, name, number, offset, index, operand):
             (start[3], start[5]) == (end[3], end[5]) and start[0] <= end[0],
             "F11 目标应为同类且起点不大于终点",
         )
-    if item["mnemonic"] == "F33" and index == 2:
-        check(dev not in (40, 42) or value, "F33 常量除数不能为零")
+    if item["mnemonic"] in ("F32", "F33") and index == 2:
+        check(dev not in (40, 42) or value, "F32/F33 常量除数不能为零")
+    from . import fpx_motion
+
+    if item["mnemonic"] in fpx_motion.MOTION:
+        args = item["operands"].copy()
+        args[index - 1] = field(value, dev, flags)
+        fpx_motion.layout(item["mnemonic"], args, native.profile)
+    if dev == 18 and (item["mnemonic"] == "F1" or item.get("bits") == 32):
+        check(value < 255, "双字 WR 需要连续两个已核实的字")
     struct.pack_into(f">{len(block)}H", words, 2 * (offset + part["start"]), *block)
     raw, new = native.edit_network(name, number, bytes(words), bytes(grid))
     item["operands"][index - 1] = f"T{value}" if timer else field(value, dev, flags)

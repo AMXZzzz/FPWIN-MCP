@@ -17,10 +17,10 @@ sealed class ComponentProbe {
 
     static int Main(string[] args) {
         SetErrorMode(0x0001 | 0x0002 | 0x8000);
-        string[] names = { "sc_app.dll", "sc_base.dll", "mew_lib.dll", "fp2asc.dll", "us_cg.dll" };
+        string[] names = { "sc_app.dll", "sc_base.dll", "mew_lib.dll", "fp2asc.dll", "us_cg.dll", "PxMewUserIF.dll" };
         if (IntPtr.Size != 4 || args.Length != 2 || Array.IndexOf(names, args[0]) < 0) return 2;
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            @"Panasonic-ID SUNX Control\Control FPWIN Pro 7\Mak", args[0]);
+            args[0] == "PxMewUserIF.dll" ? "PxMEWNET" : @"Panasonic-ID SUNX Control\Control FPWIN Pro 7\Mak", args[0]);
         try {
             using (var file = File.OpenRead(path))
             using (var hash = SHA256.Create()) {

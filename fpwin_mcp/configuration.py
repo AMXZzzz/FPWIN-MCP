@@ -76,6 +76,9 @@ PORT_ENUMS = _port_enums(PORT_FIELDS, PLC_BAUD)
 FP0R_ENUMS = _port_enums(fp0r.PORTS, PLC_BAUD[1:])
 SERIAL_ENUM_IDS = PORT_ENUMS.keys() | FP0R_ENUMS.keys()
 SERIAL_WRITES = STATIONS | {310} | SERIAL_ENUM_IDS
+RECEIVE_BASE = {"COM0": 598, "COM1": 339, "COM2": 360, "COM3": 612}
+# Limit offline edits to sizes represented in our fixtures.
+RECEIVE_WORDS = 2048
 SERIAL = {
     "COM0": {521, 522, 523, 524, 525, 528, 529, 530, 531, 532, 598, 599},
     "COM1": {*range(330, 341), 535},
@@ -104,7 +107,9 @@ INPUTS = range(8)
 COUNTERS = {172 + i for i in INPUTS}
 INPUT_SWITCHES = {base + i for base in (210, 240) for i in INPUTS}
 ET_CLOCK = {*range(542, 551), 572, 573, 635, 636, 637}
-ET_WRITES = fp0h.ADDRESS | ET_CLOCK | {596, *SYSTEM_SOCKET, *USER_FIELDS}
+# Literal values in seconds, kept at the precision stored in the IDE.
+TCP_PRESETS = {562: ("6.5", "7.0"), 564: ("2.0", "2.5"), 566: ("0.3", "0.4"), 567: ("0.020", "0.030")}
+ET_WRITES = fp0h.ADDRESS | ET_CLOCK | {596, *SYSTEM_SOCKET, *USER_FIELDS, *TCP_PRESETS}
 IDLE_FIELDS = {1160, *(1720 + i for i in USER_INDEX)}
 IP_FIELDS = {556, 558, 569, 570}
 SENSITIVE = re.compile(r"password|passwd|secret|token|private.?key|credential|密码|口令|密钥", re.I)
@@ -481,6 +486,17 @@ class Configuration:
             self.problems.append("FP0H 系统字段与目标机型不一致")
         self.port_fields = fp0r.PORTS if self.fp0r else FP0H_PORTS if self.fp0h else PORT_FIELDS
         self.port_enums = FP0R_ENUMS if self.fp0r else PORT_ENUMS
+        self.receive_base = {}
+        self.receive_dt_last = fp0r.DT_LIMITS.get(self.plc, DT_LAST)
+        if self.fp0r:
+            self.receive_base = fp0r.RECEIVE_BASE
+        elif self.known_layout and 539 in self.rows and self.rows[539].value == "#1":
+            self.receive_base = {
+                p: n
+                for p, n in RECEIVE_BASE.items()
+                if p in self.port_fields and n in self.rows and n + 1 in self.rows
+            }
+        self.receive_fields = {n + d: n for n in self.receive_base.values() for d in (0, 1)}
         for code, row in sorted(self.rows.items()):
             record = sysrows[row.key]
             self.record_sizes[f"system:{code}"] = (len(record.data) - 18, record.capacity - 36)
@@ -511,6 +527,15 @@ class Configuration:
             # other stored timeout values for inspection and whole-group import.
             if code in IDLE_FIELDS and rule:
                 rule = ("30", "60", "120")
+            if (
+                code in TCP_PRESETS
+                and row.flags == 0
+                and row.value in TCP_PRESETS[code]
+                and (self.profile or (self.fp0h and self.plc == fp0h.ET))
+                and TCP_PRESETS.keys() <= self.rows.keys()
+                and 556 in self.rows
+            ):
+                rule = TCP_PRESETS[code]
             if code in SWITCH_FIELDS and row.value not in ("#0", "#1"):
                 rule = None
             if code == 596 and row.value not in USER_COUNTS:
@@ -531,6 +556,13 @@ class Configuration:
                     rule = _serial_rule(enum)
             if code in SERIAL_WRITES and len(row.raw) > 256:
                 rule = None
+            if code in self.receive_fields:
+                base = self.receive_fields[code]
+                pair = [self.rows[base], self.rows[base + 1]]
+                if [v.name for v in pair] == ["接收缓冲区起始地址", "接收缓冲区容量"] and all(
+                    v.flags == 0 and re.fullmatch(r"0|[1-9][0-9]{0,4}", v.value) for v in pair
+                ):
+                    rule = (0, self.receive_dt_last if base == code else RECEIVE_WORDS)
             self.add(
                 "system",
                 str(code),
@@ -750,11 +782,45 @@ class Configuration:
             plc=self.plc,
             config_sha256=self.sha256,
             ports=ports,
+            receive_buffers=self.serial_receive_buffers(read_only),
             problems=self.problems,
             note="PLC 侧离线配置。Modbus RTU 使用 8 数据位。接口取决于 CPU 和通信插件。"
             + ("TOOL 不提供 Modbus RTU。" if self.fp0r else "")
             + ("COM3 对应 COM3/COM4 页面，COM4 通信模式固定。" if self.profile else ""),
         )
+
+    def serial_receive_buffers(self, read_only=False):
+        """Only recognized Pro7 field pairs. Capacity alone does not imply active traffic."""
+        result = {}
+        for port, base in self.receive_base.items():
+            entry = result[port] = dict(field_ids=[base, base + 1], status="unknown")
+            fields = [self.fields[f"system:{code}"] for code in entry["field_ids"]]
+            if any(f["sensitive"] or f["flags"] != 0 or f["group"] != port for f in fields):
+                continue
+            if not all(re.fullmatch(r"[0-9]{1,5}", f["value"]) for f in fields):
+                continue
+            entry.update(
+                editable=all(
+                    self.public(f"system:{code}", read_only)["editable"] for code in entry["field_ids"]
+                ),
+                maximum_words_for_edit=RECEIVE_WORDS,
+            )
+            start, words = (int(f["value"]) for f in fields)
+            if not words:
+                entry.update(status="zero_capacity", words=0)
+                continue
+            end = start + words
+            if end - 1 > self.receive_dt_last:
+                entry.update(status="out_of_range")
+                continue
+            entry.update(
+                status="configured",
+                start=start,
+                last=end - 1,
+                words=words,
+                matching_globals=[key for lo, hi, key in self._dt_globals if (lo, hi) == (start, end)],
+            )
+        return result
 
     def interrupt_warnings(self):
         """Binding a PRG does not enable its hardware trigger."""
@@ -846,6 +912,14 @@ class Configuration:
             except ValueError as exc:
                 yield f"字段 {code}（{row.name}）{exc}"
 
+    def _serial_intervals(self, updates):
+        for port, base in self.receive_base.items():
+            pair = [updates.get(f"system:{n}", self.rows[n].value) for n in (base, base + 1)]
+            if all(re.fullmatch(r"[0-9]{1,5}", v) for v in pair):
+                first, words = map(int, pair)
+                if words:
+                    yield port, first, first + words
+
     def _user_connections(self, updates=None):
         """Use the final stored values so a batch can move two buffers atomically."""
         updates = updates or {}
@@ -891,6 +965,9 @@ class Configuration:
                 entry["buffer"] = dict(start=first, last=end - 1, words=words)
                 if enabled != "#1" or mode != "#2":
                     continue
+                for port, lo, hi in self._serial_intervals(updates):
+                    if lo < end and first < hi:
+                        warnings.append(f"{group} 和 {port} 接收缓冲区重叠")
                 entry["matching_globals"] = [
                     key for lo, hi, key in self._dt_globals if (lo, hi) == (first, end)
                 ]
@@ -909,6 +986,22 @@ class Configuration:
 
     def ethernet(self, group="network", read_only=False):
         check((self.profile or self.fp0h) and 556 in self.rows, "未检测到已核对的 PLC 以太网配置")
+        if group == "all":
+            rows = [
+                self.public(k, read_only)
+                for k, v in self.fields.items()
+                if v["scope"] == "system" and v["group"].startswith("ethernet")
+            ]
+            return dict(
+                group=group,
+                config_sha256=self.sha256,
+                plc=self.plc,
+                total=len(rows),
+                editable=sum(x["editable"] for x in rows),
+                settings={x["id"]: x for x in rows},
+                read_only_ids=[x["id"] for x in rows if not x["editable"]],
+                problems=list(self.problems),
+            )
         fields = {
             "address": 556,
             "netmask": 557,
@@ -1032,7 +1125,7 @@ class Configuration:
         changes = {}
         for group, values in groups.items():
             check(
-                isinstance(group, str) and isinstance(values, dict) and values,
+                isinstance(group, str) and group != "all" and isinstance(values, dict) and values,
                 "每组需要名称和待修改的参数",
             )
             fields = self.ethernet(group)["settings"]
@@ -1043,13 +1136,23 @@ class Configuration:
                 changes[ident] = value
         return changes
 
-    def serial_changes(self, port, **changes):
+    def serial_changes(self, port, *, buffer_start=None, buffer_words=None, **changes):
         fields = self.port_fields.get(port)
         check(
             self.known_layout and fields and fields["station"] in self.rows, "请使用当前机型已核对的串口"
         )
         check(changes.keys() <= fields.keys(), "未知串口字段")
         result = {}
+        if buffer_start is not None or buffer_words is not None:
+            check(port in self.receive_base, "接收缓冲区写入仅支持已核对的布局")
+            check(
+                type(buffer_start) is int and type(buffer_words) is int,
+                "需同时指定 buffer_start 和 buffer_words 整数",
+            )
+            base = self.receive_base[port]
+            for code, value in ((base, buffer_start), (base + 1, buffer_words)):
+                self.validate(f"system:{code}", str(value))
+                result[str(code)] = str(value)
         for name, value in changes.items():
             if value is None:
                 continue
@@ -1097,6 +1200,35 @@ class Configuration:
 
         def effective(code):
             return updates.get(f"system:{code}", self.rows[code].value if code in self.rows else "")
+
+        moved = {
+            port
+            for port, base in self.receive_base.items()
+            if f"system:{base}" in updates or f"system:{base + 1}" in updates
+        }
+        if moved:
+            occupied = []
+            for port, base in self.receive_base.items():
+                pair = [effective(base), effective(base + 1)]
+                check(all(re.fullmatch(r"[0-9]{1,5}", v) for v in pair), f"{port} 接收区原值无法核对")
+            for port, first, end in self._serial_intervals(updates):
+                check(end <= self.receive_dt_last + 1, f"{port} 接收区超出 DT 范围")
+                for peer, lo, hi in occupied:
+                    check(first >= hi or end <= lo, f"{port} 与 {peer} 接收区重叠")
+                occupied.append((port, first, end))
+            for i in USER_INDEX:
+                if effective(1400 + i) == "#1" and effective(1560 + i) == "#2":
+                    pair = effective(3776 + i), effective(3992 + i)
+                    check(
+                        all(re.fullmatch(r"[0-9]{1,5}", v) for v in pair), f"user{i + 1} 接收区无法核对"
+                    )
+                    first, words = map(int, pair)
+                    for port, lo, hi in occupied:
+                        if port in moved and words:
+                            check(
+                                first >= hi or first + words <= lo,
+                                f"user{i + 1} 和 {port} 接收缓冲区重叠",
+                            )
 
         # Validate the final pair here so raw system edits and named edits act alike.
         for port, fields in self.port_fields.items():

@@ -62,6 +62,24 @@ def _load(backend, name, sha):
     return dict(state=reason.get(proc.returncode, "probe_failed"), exit_code=proc.returncode)
 
 
+def diagnose_pxmewnet():
+    """Check the independently versioned, delay-loaded PxMEWNET client in its own x86 process."""
+    name = "PxMewUserIF.dll"
+    known = {"f2a2f5233a23290b74d8d84759d083381f105d7a4de263954bfe0aff4d709217": "2.8.1.1"}
+    result = dict(file=name, scope="local_library", plc_access=False)
+    try:
+        _, compiler, sha = native_bridge.component(name, known)
+        result.update(version=known[sha], sha256=sha)
+        backend = native_bridge.build(compiler, "ComponentProbe.cs")
+        try:
+            result.update(_load(backend, name, sha))
+        finally:
+            backend[0].cleanup()
+    except (OSError, ImportError, ValueError, subprocess.SubprocessError) as exc:
+        result.update(state="unavailable", reason=str(exc))
+    return result
+
+
 def diagnose(exe: Path, version: str, inventory: list[dict]) -> dict:
     """Fail closed on unknown builds, and keep file and load evidence distinct."""
     backend = None

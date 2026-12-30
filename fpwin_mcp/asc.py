@@ -14,6 +14,7 @@ import stat
 import zipfile
 from pathlib import PureWindowsPath
 
+from . import asc_fragments
 from .project import (
     INSPECT_75,
     LADDERS,
@@ -35,9 +36,13 @@ OBJECT = re.compile(
     r"(?m)^[ \t]*(FUNCTION_BLOCK|FUNCTION|PROGRAM|TYPE|CONFIGURATION|GLOBAL_VARIABLE_LIST)"
     r"[ \t\r\n]+(\w+)\b"
 )
+FRAGMENT_OBJECT = re.compile(OBJECT.pattern + r"|^[ \t]*VAR_GLOBAL\b")
 POU = {"FUNCTION_BLOCK": "FB", "FUNCTION": "FUN", "PROGRAM": "PRG"}
 LANGUAGE = re.compile(r"(?m)^[ \t]*'(ST|LD|FBD|LD_GR)'[ \t]*\r?\n[ \t]*(BODY)[ \t]*\r?\n")
-VARS = re.compile(r"(?m)^[ \t]*(VAR(?:_\w+)?(?:[ \t]+(?:RETAIN|CONSTANT))?|STRUCT)[ \t]*\r?\n")
+_SECTION = r"[ \t]*(VAR(?:_\w+)?(?:[ \t]+(?:RETAIN|NON_RETAIN|CONSTANT))?|STRUCT)[ \t]*\r?\n"
+VARS = re.compile("^" + _SECTION, re.M)
+FRAGMENT_VARS = re.compile(r"(?:^|(?<=:)(?=[ \t]*STRUCT\b))" + _SECTION, re.M)
+FRAGMENT_LANGUAGE = re.compile(LANGUAGE.pattern, re.I)
 ROW = re.compile(
     r"(?m)^[ \t]*(?P<name>\w+)\b[ \t]*(?:AT[ \t]+(?P<address>[^\s:;]+)[ \t]*)?"
     r":[ \t]*(?P<type>[^:;\r\n]+?)[ \t]*(?::=[ \t]*(?P<initial>[^\r\n]*?))?;[ \t]*$"
@@ -45,6 +50,41 @@ ROW = re.compile(
 PLACEHOLDER = re.compile(r"@''\s*:\s*@''\s*;")
 TOKEN = re.compile(r"""'(?:\$[^\r\n]|[^'\r\n$])*'|"(?:\$[^\r\n]|[^"\r\n$])*"|//[^\r\n]*|\(\*|\*\)""")
 BRACKET = re.compile(r"\(\*|\*\)")
+HEADER = re.compile(r"\(\*FPWIN Pro:[^\r\n]*\s+VERSION:([\d.]+)\s*\*\)")
+HEADER_HINT = re.compile(r"(?i)\(\*\s*(?:FPWIN\s*Pro\b|VERSION\s*:)")
+END_VAR = re.compile(r"(?m)^[ \t]*END_VAR\b[ \t]*;?[ \t]*\r?$")
+
+
+def _fragment_prefix(masked, obj, stop):
+    """Find the end of the signature and complete declaration sections."""
+    pos = obj.end()
+    if obj[1] == "FUNCTION":
+        result = re.compile(r"[ \t]*:[ \t]*\w+[ \t]*\r?$", re.M).match(masked, pos, stop)
+        check(result, "无文件头 ASC 的 FUNCTION 缺少返回类型")
+        pos = result.end()
+    while pos < stop:
+        start = re.compile(r"\s*").match(masked, pos, stop).end()
+        section = VARS.match(masked, start, stop)
+        if not section or section[1] == "STRUCT":
+            break
+        finish = END_VAR.search(masked, section.end(), stop)
+        check(finish, "无文件头 ASC 缺少 END_VAR")
+        pos = finish.end()
+    return pos
+
+
+def _plain_st(masked, pos, stop):
+    """Require a complete unwrapped IEC body, never an incomplete FPWIN wrapper."""
+    line = re.compile(r"[ \t]*\r?\n").match(masked, pos, stop)
+    check(line, "无文件头 ASC 缺少 ST 本体")
+    body = masked[line.end() : stop]
+    check(
+        not re.search(r"(?m)^[ \t]*(?:'[^'\r\n]+'|(?:END_)?BODY\b|(?:END_)?VAR(?:_\w+)?\b)", body)
+        and body.rstrip().endswith(";")
+        and re.search(r":=|\b\w+\s*\(", body),
+        "无法确认无文件头 ASC 的 ST 本体",
+    )
+    return line.end()
 
 
 def clean(text: str, hide_strings: bool = False) -> str:
@@ -144,15 +184,27 @@ class IecObjects(ProjectView):
         self.addresses = {}
         self.keys = set()
         self._row = 0
+        self._anonymous_lists = 0
 
     def _read(self, file, text, *, masked=None, implicit_gvl=False):
         if masked is None:
             masked = clean(text)
+        fragment = getattr(self, "headerless", False)
+        if fragment:
+            masked = asc_fragments.fold_keywords(masked)
+        objects = FRAGMENT_OBJECT if fragment else OBJECT
         pos = 0
-        while obj := OBJECT.search(masked, pos):
+        while obj := objects.search(masked, pos):
             check(not masked[pos : obj.start()].strip(), f"{file} 有不支持的对象或语法")
             kind, name = obj.groups()
-            end_pattern = re.compile(r"(?m)^[ \t]*END_" + kind + r"\b[ \t]*;?[ \t]*\r?$")
+            bare = kind is None
+            if bare:
+                kind = "VAR_GLOBAL"
+                self._anonymous_lists += 1
+                name = "GVL" if self._anonymous_lists == 1 else f"GVL_{self._anonymous_lists}"
+            end_pattern = (
+                END_VAR if bare else re.compile(r"(?m)^[ \t]*END_" + kind + r"\b[ \t]*;?[ \t]*\r?$")
+            )
             end = end_pattern.search(masked, obj.end())
             check(end, f"{file} 缺少 END_{kind}")
             body = masked[obj.end() : end.start()]
@@ -192,6 +244,18 @@ class IecObjects(ProjectView):
                 id=key, name=name, kind=object_kind, member=file, library="", editable=kind in POU
             )
             header_end = end.start()
+            header_start = obj.end()
+            if bare:
+                item["inferred_name"] = True
+                header_start, header_end = obj.start(), end.end()
+                check(VARS.match(masked, header_start, header_end), "无效的 VAR_GLOBAL 声明")
+            if fragment and kind == "TYPE":
+                definition = asc_fragments.definition(name, body)
+                if definition is not None:
+                    item["type_definition"] = definition
+            if fragment and kind == "GLOBAL_VARIABLE_LIST":
+                after = _fragment_prefix(masked, obj, header_end)
+                check(after > obj.end() and not masked[after:header_end].strip(), "无效的 GVL 声明")
             sfc_marker = re.compile(r"(?m)^[ \t]*'SFC'[ \t]*\r?\n").search(masked, obj.end(), header_end)
             if kind in POU and sfc_marker and not LANGUAGE.search(masked, obj.end(), sfc_marker.start()):
                 from .sfc_asc import parse
@@ -208,15 +272,24 @@ class IecObjects(ProjectView):
                 self.sources[key] = code
                 header_end = sfc_marker.start()
             elif kind in POU:
-                marker = LANGUAGE.search(masked, obj.end(), header_end)
-                check(marker, f"{name} 仅支持 ST、LD、FBD 与 LD_GR 本体")
-                stop = re.compile(r"(?m)^[ \t]*END_BODY[ \t]*\r?$").search(
-                    masked, marker.end(), header_end
+                marker = (FRAGMENT_LANGUAGE if fragment else LANGUAGE).search(
+                    masked, obj.end(), header_end
                 )
-                check(stop and not masked[stop.end() : header_end].strip(), f"{name} 本体分隔错误")
-                header_end = marker.start()
-                lang = marker[1]
-                start, finish = marker.end(), stop.start()
+                prefix = _fragment_prefix(masked, obj, header_end) if fragment else obj.end()
+                if marker:
+                    if fragment:
+                        check(not masked[prefix : marker.start()].strip(), f"{name} 声明区含未知内容")
+                    stop = re.compile(r"(?m)^[ \t]*END_BODY[ \t]*\r?$").search(
+                        masked, marker.end(), header_end
+                    )
+                    check(stop and not masked[stop.end() : header_end].strip(), f"{name} 本体分隔错误")
+                    header_end = marker.start()
+                    lang = marker[1].upper()
+                    start, finish = marker.end(), stop.start()
+                else:
+                    check(fragment, f"{name} 仅支持 ST、LD、FBD 与 LD_GR 本体")
+                    start = _plain_st(masked, prefix, header_end)
+                    lang, header_end, finish = "ST", start, header_end
                 ret = (
                     masked[obj.end() :].split("\n", 1)[0].strip().lstrip(":").strip()
                     if kind == "FUNCTION"
@@ -231,20 +304,49 @@ class IecObjects(ProjectView):
                 self.spans[key] = (file, start, finish)
                 self.sources[key] = text[start:finish]
                 item.update(language=lang, return_type=ret)
-            item["variables"] = self._declarations(file, text, masked, obj.end(), header_end, key)
+            item["variables"] = self._declarations(file, text, masked, header_start, header_end, key)
+            if fragment:
+                item["editable"] = False
             self.entries[key] = item
             pos = end.end()
         check(pos and not masked[pos:].strip(), f"{file} 没有对象或含未识别的内容")
 
     def _declarations(self, file, text, masked, start, end, owner):
         values = []
-        while section := VARS.search(masked, start, end):
+        fragment = getattr(self, "headerless", False)
+        pattern = FRAGMENT_VARS if fragment else VARS
+        while section := pattern.search(masked, start, end):
             kind = section[1]
             terminator = "END_STRUCT" if kind == "STRUCT" else "END_VAR"
             close = re.compile(r"(?m)^[ \t]*" + terminator + r"\b").search(masked, section.end(), end)
             check(close, f"{file} 缺少 {terminator}")
             start = close.end()
             offset = section.end()
+            if fragment:
+                for name, loc, typ, initial, note, where in asc_fragments.declarations(
+                    text[offset : close.start()], masked[offset : close.start()], file
+                ):
+                    self._row += 1
+                    if where is not None and kind.startswith("VAR_GLOBAL"):
+                        self.addresses[self._row] = (
+                            file,
+                            offset + where,
+                            offset + where + len(loc),
+                            owner,
+                        )
+                    values.append(
+                        dict(
+                            id=self._row,
+                            name=name,
+                            type=typ,
+                            initial=initial,
+                            scope="_".join(kind.split()),
+                            address=loc,
+                            fp=address(loc),
+                            comment=note,
+                        )
+                    )
+                continue
             for raw in masked[offset : close.start()].splitlines(keepends=True):
                 line = raw.rstrip("\r\n")
                 if line.strip() and not PLACEHOLDER.fullmatch(line.strip()):
@@ -294,38 +396,61 @@ class AscProject(IecObjects):
     def __init__(self, binary, suffix, *, inspection=False):
         super().__init__(binary, suffix[1:])
         self.inspection = inspection
+        self.headerless = False
+        self.legacy_encodings = []
+        self.configuration_only = False
+        self.config_rows = []
+        self.export_metadata = None
         self.documents = {}
         self.members = {}
         data = members(binary) if suffix == ".zip" else [("source.asc", binary)]
         for name, raw in data:
             self.members[name] = digest(raw)
             if name.lower().endswith(".asc"):
+                check(not self.configuration_only, "纯配置 ASC 不能与其他 ASC 混合")
                 check(0 < len(raw) <= MAX_DATA, "ASC 为空或超过 16 MiB")
                 bom, codec = encoding(raw)
-                text = raw[len(bom) :].decode(codec)
+                try:
+                    text = raw[len(bom) :].decode(codec)
+                except UnicodeDecodeError:
+                    if bom:
+                        raise
+                    text = asc_fragments.decode_legacy(raw)
+                    check(
+                        not HEADER_HINT.search(text) and not text.lstrip().startswith("BEGIN_OBJECT"),
+                        "仅无头只读片段允许 Latin-1 回退",
+                    )
+                    codec = "latin-1"
+                    self.legacy_encodings.append(name)
                 start = 0
-                if text.startswith("BEGIN_OBJECT PROJECT"):
-                    end = re.search(r"(?m)^END_OBJECT PROJECT\r?\n", text)
-                    check(end and not self.full_exports, "完整 ASC 头缺失或重复")
-                    stack = []
-                    for field in re.finditer(
-                        r"(?m)^(BEGIN|END)_OBJECT ([A-Z0-9_]+)\r?$", text[: end.end()]
-                    ):
-                        if field[1] == "BEGIN":
-                            stack.append(field[2])
-                        else:
-                            check(stack and stack.pop() == field[2], "完整 ASC 配置块不匹配")
-                    check(not stack, "完整 ASC 配置块未闭合")
-                    start = end.end()
-                    plc = re.search(r"(?m)^PlcType=([^\r\n]{1,150})\r?$", text[:start])
-                    self.plc = plc[1] if plc else None
+                if text.lstrip().startswith("BEGIN_OBJECT"):
+                    from .asc_config import read_header
+
+                    check(not self.full_exports, "完整 ASC 头重复")
+                    start, self.export_metadata, self.config_rows = read_header(text)
+                    plcs = self.export_metadata["plc_types"]
+                    self.plc = plcs[0] if len(plcs) == 1 else None
                     self.full_exports.add(name)
-                header = re.search(
-                    r"\(\*FPWIN Pro:[^\r\n]*\s+VERSION:([\d.]+)\s*\*\)", text[start : start + 512]
-                )
+                    if not text[start:].strip():
+                        check(not self.documents, "纯配置 ASC 不能与其他 ASC 混合")
+                        self.configuration_only = self.inspection = True
+                        self.version = self.export_metadata["project"].get("Version", "")
+                        self.documents[name] = (text, bom, codec)
+                        continue
+                header = HEADER.search(text, start, start + 512)
+                check("\x00" not in text, f"{name} 含空字符")
+                if not start and not header and not HEADER_HINT.search(text):
+                    check(not self.documents or self.headerless, "ZIP 内不能混合有头和无头 ASC")
+                    text = re.sub(r"\r(?!\n)", "\n", text)
+                    self.headerless = self.inspection = True
+                    self.version = None
+                    self.documents[name] = (text, bom, codec)
+                    self._read(name, text)
+                    continue
+                check(not self.headerless, "ZIP 内不能混合有头和无头 ASC")
                 check(
-                    "\x00" not in text
-                    and header
+                    header
+                    and not clean(text[start : header.start()]).strip()
                     and (header[1] in VERSIONS or (inspection and INSPECT_75.fullmatch(header[1]))),
                     f"{name} 缺少支持的 FPWIN Pro 文件头",
                 )
@@ -333,15 +458,25 @@ class AscProject(IecObjects):
                 self.version = header[1]
                 self.documents[name] = (text, bom, codec)
                 if start:
-                    outer = re.search(r"(?m)^Version=([\d.]+)\r?$", text[:start])
-                    check(outer and outer[1] == self.version, "完整 ASC 内外版本不匹配")
+                    check(
+                        self.export_metadata["project"].get("Version") == self.version,
+                        "完整 ASC 内外版本不匹配",
+                    )
                     tail = clean(text[start:])
                     block = re.match(r"\s*PLC_CONFIG\s+END_PLC_CONFIG\b", tail)
                     check(block, "未知完整 ASC 工程配置")
-                    self._read(name, text, masked=" " * (start + block.end()) + tail[block.end() :])
+                    if tail[block.end() :].strip():
+                        self._read(name, text, masked=" " * (start + block.end()) + tail[block.end() :])
+                    # Pro7 exports an empty project with an empty GVL and task declarations.
+                    # A configuration-only file may also end immediately after END_PLC_CONFIG.
+                    if not self.tasks and all(
+                        item["kind"] == "GVL" and not item["variables"] for item in self.entries.values()
+                    ):
+                        check(len(self.documents) == 1, "纯配置 ASC 不能与其他 ASC 混合")
+                        self.configuration_only = self.inspection = True
                 else:
                     self._read(name, text)
-        check(self.entries, "未找到可识别的 ASC 对象")
+        check(self.entries or self.configuration_only, "未找到可识别的 ASC 对象")
 
     def render(self, changes, locations=None):
         check(not self.inspection, "只读结构视图不能写入")

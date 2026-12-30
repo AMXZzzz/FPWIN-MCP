@@ -34,8 +34,83 @@ NEW_CALLS = re.compile(
 )
 LITERAL = re.compile(r"'(?:\$[^\r\n]|[^'\r\n$])*'")
 LABEL = re.compile(r"(?m)^[ \t]*NETWORK_LABEL[ \t]*:=[ \t]*(.*?)[ \t]*;[ \t]*\r?$")
-ASSIGN = re.compile(r"([^\W\d]\w*)\s*:=\s*(.+)", re.S)
-SIMPLE = re.compile(r"(?:[^\W\d]\w*|[+-]?\d+)(?:\s*[+\-*/]\s*(?:[^\W\d]\w*|\d+))*")
+REFERENCE = r"[^\W\d]\w*(?:(?:\.[^\W\d]\w*)|(?:\[(?:[0-9]+|[^\W\d]\w*)\]))*"
+ASSIGN = re.compile(rf"({REFERENCE})\s*:=\s*(.+)", re.S)
+# Preserve token spelling, base and type in the ladder input field. Reject
+# partial literal prefixes, separators and signs inside unsigned typed values.
+DIGITS = r"[0-9](?:_?[0-9])*"
+NUMBER = rf"{DIGITS}(?:\.{DIGITS})?(?:[Ee][+-]?{DIGITS})?"
+BASED = r"(?:2#[01](?:_?[01])*|8#[0-7](?:_?[0-7])*|16#[a-f0-9](?:_?[a-f0-9])*)"
+ATOM = re.compile(
+    rf"(?:BOOL#(?:TRUE|FALSE|[01])|REAL#[+-]?{NUMBER}|"
+    rf"(?:INT|DINT)#(?:{BASED}|[+-]?{DIGITS})|"
+    rf"(?:UINT|UDINT|BYTE|WORD|DWORD)#(?:{BASED}|{DIGITS})|"
+    rf"{BASED}|{NUMBER}|{REFERENCE})",
+    re.I,
+)
+BINARY = re.compile(r"(?:<>|>=|<=|[=<>+*/-]|\b(?:AND|OR|XOR|MOD)\b)", re.I)
+UNARY = re.compile(r"(?:[+-]|NOT\b)", re.I)
+RESERVED = re.compile(
+    r"(?:NOT|AND|OR|XOR|MOD|IF|THEN|ELSIF|ELSE|END_IF|RETURN|WHILE|DO|END_WHILE|"
+    r"FOR|TO|BY|END_FOR|CASE|OF|END_CASE|REPEAT|UNTIL|END_REPEAT|EXIT)",
+    re.I,
+)
+
+
+def _indices(text, indices):
+    return all(n.casefold() in indices for n in re.findall(r"\[([^\W\d]\w*)\]", text))
+
+
+def _compact_references(text):
+    # Whitespace may surround a subscript or a field selector, including after
+    # comment removal. Keep token boundaries elsewhere (e.g. "a b", "1 . 2").
+    text = re.sub(r"(?<=[\w\]])\s*\[\s*", "[", text)
+    text = re.sub(r"(?<!\s)\s+\]", "]", text)
+    return re.sub(r"(?<=[\w\]])\s*\.\s*(?=[^\W\d])", ".", text)
+
+
+def _expression(text, indices=()):
+    """Validate a side-effect-free expression, retaining the original evaluation order.
+
+    A ladder operand has no escaping for comma-separated function arguments.
+    Dynamic subscripts must be simple integer names from this POU.
+    """
+    if len(text) > 128:
+        return False
+    depth = pos = 0
+    needs_value = True
+    sign = False
+    while pos < len(text):
+        ch = text[pos]
+        if ch.isspace():
+            pos += 1
+            continue
+        if needs_value:
+            if ch == "(":
+                depth += 1
+                sign = False
+            elif not sign and (unary := UNARY.match(text, pos)):
+                sign = True
+                pos = unary.end()
+                continue
+            elif atom := ATOM.match(text, pos):
+                if RESERVED.fullmatch(atom[0]) or not _indices(atom[0], indices):
+                    return False
+                needs_value = sign = False
+                pos = atom.end()
+                continue
+            else:
+                return False
+        elif ch == ")" and depth:
+            depth -= 1
+        elif binary := BINARY.match(text, pos):
+            needs_value = True
+            pos = binary.end()
+            continue
+        else:
+            return False
+        pos += 1
+    return depth == 0 and not needs_value
 
 
 def incompatible(text, graphic=False):
@@ -63,19 +138,25 @@ def _empty(block):
     return all(re.fullmatch(r"L\(1,0,1,\d+\);", line) for line in rows)
 
 
-def _moves(block, number):
+def _moves(block, number, indices=()):
     """One unconditional E_MOVE per simple assignment. No evaluation or control flow rewriting."""
     code = clean(st_code(block)).strip()
     check(code.endswith(";"), "ST 语句缺少结束符")
     out = []
     for statement in code[:-1].split(";"):
-        m = ASSIGN.fullmatch(statement.strip())
+        m = ASSIGN.fullmatch(_compact_references(statement.strip()))
         check(
-            m and len(m[2]) <= 128 and SIMPLE.fullmatch(m[2]),
+            m
+            and len(m[1]) <= 128
+            and not RESERVED.fullmatch(m[1])
+            and m[1].upper() not in ("TRUE", "FALSE")
+            and _indices(m[1], indices)
+            and _expression(m[2], indices),
             f"第 {number} 网含非简单赋值，不能等价转换为 E_MOVE",
         )
         target, expr = m[1], " ".join(m[2].split())
-        title = network_title(block) or f"ST {number}"
+        # Pro7 canonicalises generated titles like "ST 2" to "ST2" on save.
+        title = network_title(block) or f"ST{number}"
         check(not re.search(r"[;\r\n]", title), "网络标题含分隔符")
         out.append(
             "    NET_WORK\r\n"
@@ -93,7 +174,7 @@ def _moves(block, number):
     return "\r\n".join(out)
 
 
-def lower(source, language):
+def lower(source, language, indices=()):
     """Keep real LD networks. When graphics are just placeholders, retain all ST as one POU."""
     nets = networks(source)
     inline = [i for i, n in enumerate(nets, 1) if network_type(n[0]) == "ST"]
@@ -137,7 +218,7 @@ def lower(source, language):
     check(language == "LD", "混合 FBD 的图形逻辑无法自动转换")
     for i in reversed(inline):
         n = nets[i - 1]
-        source = source[: n.start()] + _moves(n[0], i) + source[n.end() :]
+        source = source[: n.start()] + _moves(n[0], i, indices) + source[n.end() :]
     return "LD", source, inline
 
 
@@ -160,7 +241,12 @@ def inspect_sources(project, report, origin):
         if lang not in LADDERS:
             continue
         try:
-            new_lang, new_src, inline = lower(src, lang)
+            indices = {
+                v["name"].casefold()
+                for v in obj["variables"]
+                if v["type"].upper() in ("INT", "UINT", "DINT", "UDINT")
+            }
+            new_lang, new_src, inline = lower(src, lang, indices)
             if inline:
                 check(not obj["library"], "请先用兼容库重新生成工程缓存，不能单独转换外部库缓存")
                 changes[key] = (new_lang, new_src)
