@@ -27,6 +27,7 @@ OPS = {
     "reorder_branches": (11,),
     "insert_pair": (2, 6),
     "move_pair": (8,),
+    "move_segment": (8,),
     "remove_pair": (8,),
     "set_body": (2, 6, 8),
 }
@@ -397,6 +398,7 @@ def graph(p, e, changes):
             "set_condition": {"condition"},
             "insert_pair": {"name", "condition", "actions"},
             "move_pair": {"after_step"},
+            "move_segment": {"after_step", "count"},
             "remove_pair": set(),
             "swap_branches": {"other"},
             "reorder_branches": {"order"},
@@ -503,7 +505,7 @@ def graph(p, e, changes):
                 actions=_actions(p, body, item.get("actions", [])),
             )
             detail.update(transition=a, step=b, after=name, condition=nodes[a]["name"])
-        elif op == "move_pair":
+        elif op in ("move_pair", "move_segment"):
             # Transport an incoming transition and its step as one unit. Do not
             # detach labels, parallel paths, branches or jump destinations.
             a, b = node["previous"], node["next"]
@@ -519,6 +521,27 @@ def graph(p, e, changes):
                 and nodes[dest]["type_code"] in (2, 6),
                 "请选直线段内的转移和不同的目标步",
             )
+            moved = [(i, b)]
+            if op == "move_segment":
+                count = item.get("count")
+                check(type(count) is int and 2 <= count <= len(nodes) // 2, "连续移动至少两组转移和步")
+                seen = {a, i, b}
+                for _ in range(1, count):
+                    link = nodes[b]["next"]
+                    check(
+                        link in nodes and link not in seen and nodes[link]["type_code"] == 8,
+                        "片段内不能跨过分支或跳转",
+                    )
+                    b = nodes[link]["next"]
+                    check(
+                        b in nodes and b not in seen and nodes[b]["type_code"] == 6 and b != dest,
+                        "片段必须连续，目标步不能位于片段内",
+                    )
+                    seen.update((link, b))
+                    moved.append((link, b))
+                detail.update(
+                    count=count, transitions=[x for x, _ in moved], steps=[x for _, x in moved]
+                )
             nxt = nodes[b]["next"]
             tail = nodes[dest]["next"]
             check(

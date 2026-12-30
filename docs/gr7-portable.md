@@ -121,7 +121,7 @@ py -3.12 .\install.py --root "D:\PLC\Tests" --output "D:\PLC\Review" --fpx-profi
 | 定时器 | `timer` 取 T 地址，`mode` 可选 TMX、TMY、TMR，`preset` 可用 K 或 DT | 2 |
 | 数据指令 | `function` 可选 F0、F1、F20、F22、F23、F25、F27、F28、F35、F36。`operands` 按指令顺序给出，源可用 DT、K、H，末项为直接 DT 目标。F35 和 F36 只填一个 DT | 指令编号占 1 列，每个操作数占 1 列 |
 
-先用 `get_gr7_instructions` 核对 `logic`、`operator`、`bits`、`time_base_ms` 和 `flow.outputs`。对 TMX、TMY、TMR，`set_gr7_operand` 的 `index=1` 表示编号，`index=2` 表示预置值。TMX 和 TMR 在 T255 与 T256 之间切换会改变编号的字数，须通过可重建网络的 `set_gr7_parallel` 整网调整。修改已有 32 位浮点字段时用十六进制原始位值，例如 `float_bits:3F800000`。工具不会把十进制小数自动转换成位值。
+先用 `get_gr7_instructions` 核对 `logic`、`operator`、`bits`、`time_base_ms` 和 `flow.outputs`。对 TMX、TMY、TMR，`set_gr7_operand` 的 `index=1` 表示编号，`index=2` 表示预置值。TMX 和 TMR 在 T255 与 T256 之间切换会改变编号的字数，须通过可重建网络的 `set_gr7_parallel` 整网调整。`float_bits:` 使用 GR7 文件的十六进制原始字段，含十进制尾数与指数。`0.23.0.dev1` 起可直接写 `REAL#3.5`，对应 `float_bits:403567E0`，详见[常量与导入验证](v023-dev1.md)。
 
 合成程序字和网格测试覆盖 36 种比较组合、混合输出网络的 256 种条件组合，以及扩展地址增减程序步后的偏移复核。另用本机松下 7.7.5.0 文件组件，通过独立 stdio 会话对 `demo/Parallel.fpx` 的临时副本执行 7 次编辑。混合支路替换、触点及置位线圈换址、比较常量、定时器和 F0 操作数修改后，总步数从 27 变为 51。仅程序和网格分区有变化，第二网的起始步从 21 移至 45，程序字和图元不变。另存复核通过，再启动独立只读进程核对全部程序字。以上 51 步样本仅通过文件回读。v0.20.0 另用 GR7 2.21 打开并重存了 [47 步和 208 步示例](gr7-native.md)，程序字和网格均一致。
 

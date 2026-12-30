@@ -113,6 +113,8 @@ def stage(folder, runtime, wheel, wheels):
         "verify_v020.py",
         "verify_v021.py",
         "verify_v022.py",
+        "verify_v023.py",
+        "verify_v023_session.py",
         "verify_gr7_scans.py",
         "verify_gr7_readback.py",
         "verify_gr7_blocks.py",
@@ -142,6 +144,8 @@ def stage(folder, runtime, wheel, wheels):
         "mewtocol.md",
         "v021.md",
         "v022.md",
+        "v023-dev0.md",
+        "v023-dev1.md",
         "axis-control.md",
         "gr7-readback.md",
         "gr7-extra-ops.md",
@@ -157,6 +161,11 @@ def stage(folder, runtime, wheel, wheels):
         (folder / "docs" / guide).write_text(text, encoding="utf-8", newline="\n")
     # The guide lives in docs/ in the source tree, one level higher in the ZIP.
     guide = (HERE / "docs/portable.md").read_text(encoding="utf-8")
+    if ".dev" in __version__:
+        guide = (
+            f"# FPWIN-MCP {__version__} Windows x64 开发包\n\n"
+            "[本版使用说明与离线验收](./v023-dev1.md)\n" + guide.split("\n", 1)[1]
+        )
     (folder / "README.md").write_text(guide.replace("](./", "](docs/"), encoding="utf-8")
     (folder / "demo-check.cmd").write_text(
         '@echo off\nsetlocal\nset "HOME_DIR=%~dp0"\n'
@@ -254,6 +263,43 @@ def verify(folder):
     ):
         raise RuntimeError("Unexpected v0.22 simulated transfer or mode result")
     print("verify_v022 verified")
+    mixed = json.loads(
+        subprocess.check_output(
+            [str(engine), "-I", "-B", "-X", "utf8", "examples/verify_v023.py"], cwd=folder
+        )
+    )
+    if (
+        mixed["version"] != __version__
+        or mixed["hardware_access"]
+        or mixed["ide_started"]
+        or len(mixed["models"]) != 6
+        or not all(m["verified"] and m["byte_restore"] for m in mixed["models"])
+    ):
+        raise RuntimeError("Unexpected v0.23 mixed network verification")
+    print("verify_v023 verified")
+    for cmd in (["examples/verify_v023.py", "--catalog"], ["examples/verify_v023_session.py"]):
+        report = json.loads(
+            subprocess.check_output([str(engine), "-I", "-B", "-X", "utf8", *cmd], cwd=folder)
+        )
+        if report["version"] != __version__ or report["hardware_access"] or report["ide_started"]:
+            raise RuntimeError("Unexpected v0.23 offline result")
+        if "--catalog" in cmd:
+            if (
+                report["converted_bodies"] != 55
+                or len(report["models"]) != 6
+                or not all(
+                    m["verified"]
+                    and m["edited"]
+                    and m["networks"] == 55
+                    and m["steps"] == 492
+                    and m["scan_events"] == 110
+                    for m in report["models"]
+                )
+            ):
+                raise RuntimeError("Unexpected restricted instruction verification")
+        elif report["simulated_words"] != 32765 or not report["event_preview"]:
+            raise RuntimeError("Unexpected v0.23 session result")
+        print(" ".join(cmd), "verified")
     subprocess.run(
         [
             str(engine),

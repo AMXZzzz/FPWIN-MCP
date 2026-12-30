@@ -1,5 +1,6 @@
 """FP-XH table positioning and FP0R pulse requests. Offline models only."""
 
+import math
 import re
 import struct
 from collections import Counter
@@ -7,7 +8,7 @@ from collections import Counter
 from . import fp0r
 from .fpx_defaults import MODELS
 from .fpx_words import dt, read, signed, span
-from .pmx import AXIS, CHANNELS, POSITION, SPEED, TABLE, TABLES
+from .pmx import ACCEL, AXIS, CHANNELS, POSITION, SPEED, TABLE, TABLES
 from .project import check
 
 XH_MOTION = {"F380", "F381", "F382", "F384", "F385"}
@@ -346,6 +347,63 @@ def _pulse_request(name, spec, words):
     )
 
 
+RAMP_KEYS = {"speed", "direction", "target", "start", "elapsed_ms", "initial", "accel_ms", "decel_ms"}
+
+
+def ramp_at(seg):
+    """Continuous symmetric-end-speed E-point estimate, evaluated from the latched origin."""
+    start, end, initial, peak = seg["start"], seg["target"], seg["initial"], seg["speed"]
+    up, down = seg["accel_ms"], seg["decel_ms"]
+    elapsed = seg["elapsed_ms"]
+    check(
+        _in_range(start, POSITION)
+        and _in_range(end, POSITION)
+        and start != end
+        and _in_range(initial, SPEED)
+        and _in_range(peak, SPEED)
+        and initial <= peak
+        and _in_range(up, ACCEL)
+        and _in_range(down, ACCEL)
+        and _in_range(elapsed, (0, 1 << 48))
+        and type(seg["direction"]) is int
+        and seg["direction"] == (1 if end > start else -1),
+        "梯形定位参数或方向无效",
+    )
+    length = abs(end - start)
+    # Times assume an uninterrupted ramp between the two programmed speeds.
+    if initial == peak:
+        up = down = 0
+    elif (peak + initial) * (up + down) > 2000 * length:
+        delta = peak - initial
+        peak = math.sqrt(initial**2 + 2000 * length * delta / (up + down))
+        ratio = (peak - initial) / delta
+        up *= ratio
+        down *= ratio
+    cruise = max(0, (1000 * length - (peak + initial) * (up + down) / 2) / peak)
+    total = up + cruise + down
+    if elapsed >= total:
+        phase, speed, travel = "done", 0, length
+    elif elapsed < up:
+        speed = initial + (peak - initial) * elapsed / up
+        phase, travel = "accelerate", (initial + speed) * elapsed / 2000
+    elif elapsed < up + cruise:
+        phase, speed = "cruise", peak
+        travel = ((initial + peak) * up / 2 + peak * (elapsed - up)) / 1000
+    else:
+        remain = total - elapsed
+        speed = initial + (peak - initial) * remain / down
+        phase, travel = "decelerate", length - (initial + speed) * remain / 2000
+    count = length if phase == "done" else min(length - 1, max(0, math.floor(travel + 1e-9)))
+    return dict(
+        phase=phase,
+        elapsed_ms=elapsed,
+        expected_ms=total,
+        peak_pps=peak,
+        signed_pps=seg["direction"] * speed,
+        position=start + seg["direction"] * count,
+    )
+
+
 class Axes:
     """One scan-local interpreter. Persist only explicit overrides, edges and active segments."""
 
@@ -366,7 +424,11 @@ class Axes:
             "position_state 接收 mode、words、held、active、pulse_jogs",
         )
         self.mode = state.get("mode", "requests")
-        check(self.mode in ("requests", "linear"), "定位模型须选 requests 或 linear")
+        check(
+            self.mode in ("requests", "linear", "trapezoid"),
+            "定位模型须选 requests、linear 或 trapezoid",
+        )
+        self.profiles = {}
         words = state.get("words", {})
         _check_words(words)
         if self.pulse:
@@ -412,12 +474,20 @@ class Axes:
         self.pulse_jogs = set(jogs)
         self.active = {}
         active = state.get("active", {})
-        check(isinstance(active, dict) and (not active or self.mode == "linear"), "仅匀速模型接受在途段")
+        check(
+            isinstance(active, dict) and (not active or self.mode != "requests"),
+            "仅匀速或梯形模型接受在途段",
+        )
         for key, segment in active.items():
             check(
                 key in self.sites
                 and isinstance(segment, dict)
-                and segment.keys() == {"speed", "direction", "target", "residue"},
+                and segment.keys()
+                == (
+                    RAMP_KEYS
+                    if self.mode == "trapezoid"
+                    else {"speed", "direction", "target", "residue"}
+                ),
                 "定位在途段参数不完整",
             )
             op = self.sites[key]
@@ -425,6 +495,19 @@ class Axes:
             target = segment["target"]
             direction = segment["direction"]
             current = _pair(self.image, ch, 1, 2)
+            if self.mode == "trapezoid":
+                profile = ramp_at(segment)
+                check(
+                    ch not in self.active
+                    and op["mnemonic"] == "F380"
+                    and not op["layout"]["calculation_only"]
+                    and profile["phase"] != "done"
+                    and profile["position"] == current,
+                    "梯形在途段与坐标或指令不符",
+                )
+                self.active[ch] = (key, segment.copy())
+                self.profiles[key] = profile
+                continue
             check(
                 ch not in self.active
                 and _in_range(current, POSITION)
@@ -445,7 +528,7 @@ class Axes:
                 "定位在途段与指令、方向或坐标不匹配",
             )
             self.active[ch] = (key, segment.copy())
-        if self.mode == "linear":
+        if self.mode != "requests":
             for site in self.held:
                 op = self.sites[site]
                 if op["mnemonic"] == "F381":
@@ -465,10 +548,18 @@ class Axes:
         self.seen = set()
         self.powered = {}
         frame = self.frames[cycle - 1]
-        for ch, (_, seg) in list(self.active.items()):
+        for ch, (key, seg) in list(self.active.items()):
             check(
                 not any(f"PM{ch}.1.{i}" in frame for i in (2, 3)), f"CH{ch} 匀速段运行中不能同时强设坐标"
             )
+            if self.mode == "trapezoid":
+                seg["elapsed_ms"] += delta
+                self.profiles[key] = profile = ramp_at(seg)
+                if profile["phase"] == "done":
+                    del self.active[ch]
+                    self.counts["trapezoid_arrival"] += 1
+                self._put(_coordinate(ch, profile["position"]))
+                continue
             current = _pair(self.image, ch, 1, 2)
             steps, seg["residue"] = divmod(seg["speed"] * delta + seg["residue"], 1000)
             target = seg["target"]
@@ -547,7 +638,7 @@ class Axes:
             event.update(
                 command="home", home_method=method, home_coordinate=origin, requires_feedback=True
             )
-            if self.mode == "linear":
+            if self.mode != "requests":
                 check(ch not in self.active, f"CH{ch} 仍有在途段，不能同时回原")
                 if method == 6:
                     # Data-set home uses no physical switch. The scan of
@@ -592,7 +683,8 @@ class Axes:
             )
             if spec["calculation_only"]:
                 return event
-        if self.mode == "linear":
+        if self.mode != "requests":
+            check(self.mode != "trapezoid" or not jog, "梯形模型只支持 F380 单轴 E 点，不模拟 F381 点动")
             check(ch not in self.active, f"CH{ch} 仍有在途段，请先停止再切换")
             check(not self.image.get("PM0.0.0", 0) & (0x100 << (ch // 2)), "匀速模型不接受插补轴")
             check(
@@ -608,13 +700,23 @@ class Axes:
                     "匀速模型只接受单次单轴 E 点和有效目标",
                 )
                 if target == current:
-                    self.counts["linear_arrival"] += 1
+                    self.counts[self.mode + "_arrival"] += 1
                     return event | dict(already_at_target=True)
                 direction = 1 if target > current else -1
-            self.active[ch] = (
-                op["site"],
-                dict(speed=speed, direction=direction, target=target, residue=0),
-            )
+            seg = dict(speed=speed, direction=direction, target=target)
+            if self.mode == "trapezoid":
+                seg.update(
+                    start=current,
+                    elapsed_ms=0,
+                    initial=_field(self.image, ch, "startup_speed"),
+                    accel_ms=_field(self.image, ch, "accel_ms", t),
+                    decel_ms=_field(self.image, ch, "decel_ms", t),
+                )
+                self.profiles[op["site"]] = ramp_at(seg)
+                event.update(assumed=True, profile=self.profiles[op["site"]])
+            else:
+                seg["residue"] = 0
+            self.active[ch] = (op["site"], seg)
             event.update(simulated_motion=True)
         return event
 
@@ -664,7 +766,10 @@ class Axes:
         return dict(
             position_state=self.snapshot(),
             position_events=dict(self.counts),
+            **(dict(position_profiles=self.profiles) if self.mode == "trapezoid" else {}),
             position_note="FP0R 仅记录定位上升沿、点动释放和 PWM 参数请求。未验证硬件可执行性，不计算在途变速、坐标、脉冲或忙标志。"
             if self.pulse
+            else "仅离线。trapezoid 按 F380 单轴 E 点启动速度、目标速度和加减速时间估算连续梯形或三角形曲线。未模拟脉冲量化时序、使能、限位或硬件完成标志。"
+            if self.mode == "trapezoid"
             else "仅离线。requests 记录请求和定位字传送。linear 近似单轴匀速及 H6 坐标设定，忽略加减速、通道使能及限位。其他回原方式需外部反馈，未生成硬件完成标志。",
         )

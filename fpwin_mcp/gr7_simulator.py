@@ -9,7 +9,7 @@ from .fpx_motion import Axes
 from .fpx_process import ProcessState
 from .fpx_project import _prepare, export_spec
 from .fpx_runtime import clock, scan_cursor
-from .fpx_trace import _active, _compile, external_timers, initial_state, trace_project
+from .fpx_trace import _active, _compile, _scan, external_timers, initial_state, trace_project
 from .project import check, digest
 
 CHECKPOINT_FORMAT = "fpwin-mcp/gr7-controller/v1"
@@ -218,10 +218,12 @@ class Controller:
         stop_when=None,
         points=None,
         state_sha256=None,
+        debug=None,
         offset=0,
         limit=100,
     ):
-        running = action in {"step", "run"}
+        running = action in {"step", "run", "debug"}
+        check((debug is not None) == (action == "debug"), "仅 debug 操作需要提供 debug 断点")
         check(
             checkpoint is None or action in {"validate", "restore"},
             "仅 validate/restore 接收 checkpoint",
@@ -334,6 +336,38 @@ class Controller:
             previous, params, base = self.last
             result = trace_project(self.native, **previous, **params, offset=offset, limit=limit)
             return result | self._status() | dict(start_cycle=base + 1, replay=True)
+        if action == "debug":
+            check(
+                stop_when is None and offset == 0 and limit == 100,
+                "debug 请使用事件断点，不接受扫描停止条件或分页",
+            )
+            image = deepcopy(self.image)
+            blocks = _active(self.native, image.pop("programs", None))
+            bit_values = image.pop("bit_values")
+            result = _scan(
+                blocks,
+                bit_values,
+                0,
+                1,
+                image.pop("dt_values", None),
+                scans,
+                image.pop("edge_memory", None),
+                **image,
+                elapsed_ms=elapsed_ms,
+                points=points,
+                position_inputs=position_inputs,
+                native=self.native,
+                debug=debug,
+            )
+            return (
+                self._status()
+                | result
+                | dict(
+                    preview_only=True,
+                    start_cycle=self.cycles + 1,
+                    note="离线预演到指定执行事件之后。未提交扫描状态。使用原参数和 next_event_index 从原状态预演下一事件。",
+                )
+            )
         check(running, "未知仿真操作")
         if action == "step":
             check(scans is None or len(scans) == 1, "step 仅执行一次扫描")

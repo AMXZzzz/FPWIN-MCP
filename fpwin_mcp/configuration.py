@@ -87,6 +87,9 @@ SERIAL = {
 }
 # One ID per setting in a connection. Do not infer connection numbers from physical row order.
 SYSTEM_SOCKET = (1000, 1064, 1032, 1096, 1144, 1112, 1160)
+FTP_FIELDS = dict(
+    enabled=574, idle_timeout=576, username=577, password=578, encryption=647, allow_unencrypted=648
+)
 USER_SOCKET = (1400, 1560, 3776, 3992, 1528, 1464, 1496, 1592, 1688, 1624, 1720)
 USER_INDEX = range(9)
 USER_FIELDS = {base + i: (base, i) for base in USER_SOCKET for i in USER_INDEX}
@@ -566,7 +569,11 @@ class Configuration:
             self.add(
                 "system",
                 str(code),
-                "TOOL" if self.fp0r and 310 <= code <= 320 else group_for(code, row.name),
+                "ethernet.ftp"
+                if self.plc == fp0h.ET and code in FTP_FIELDS.values()
+                else "TOOL"
+                if self.fp0r and 310 <= code <= 320
+                else group_for(code, row.name),
                 row.name,
                 row.value,
                 rule,
@@ -984,6 +991,19 @@ class Configuration:
                 buffers.append((group, first, end))
         return entries
 
+    def system_coverage(self, read_only=False):
+        """Count actual project fields. Do not expose values or infer absent model registers."""
+        groups = {}
+        for key, f in self.fields.items():
+            if f["scope"] != "system":
+                continue
+            row = groups.setdefault(f["group"], dict(total=0, editable=0, protected=0, no_write_rule=0))
+            row["total"] += 1
+            row["editable"] += int(self.public(key, read_only)["editable"])
+            row["protected"] += int(f["sensitive"])
+            row["no_write_rule"] += int(not f["sensitive"] and not f["rule"])
+        return groups
+
     def ethernet(self, group="network", read_only=False):
         check((self.profile or self.fp0h) and 556 in self.rows, "未检测到已核对的 PLC 以太网配置")
         if group == "all":
@@ -1031,7 +1051,10 @@ class Configuration:
             "sync_retries": 636,
             "sync_retry_interval": 637,
         }
-        if group == "system1":
+        if group == "ftp":
+            check(self.plc == fp0h.ET, "FTP 组仅支持 FP0H ET")
+            fields = FTP_FIELDS
+        elif group == "system1":
             fields = dict(
                 zip(
                     (
@@ -1068,7 +1091,7 @@ class Configuration:
                 )
             )
         else:
-            check(group == "network", "group 可选 network、system1、user1..user9")
+            check(group == "network", "group 可选 network、system1、user1..user9 或 FP0H ET 的 ftp")
         values = {
             name: self.public(f"system:{code}", read_only)
             for name, code in fields.items()
@@ -1080,7 +1103,7 @@ class Configuration:
         details = {}
         if group in ("network", "system1"):
             warnings.extend(self._ethernet_field_issues(SYSTEM_SOCKET))
-        if group != "system1":
+        if group not in ("system1", "ftp"):
             connections = self._user_connections()
             if group == "network":
                 warnings.extend(self._ethernet_field_issues(fields.values()))

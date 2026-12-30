@@ -10,7 +10,9 @@ import re
 import struct
 from collections import Counter
 
+from . import fpx_catalog
 from .fpx import BASES, CELL, STACK_HINTS, addr
+from .fpx_data import DT_STEPS, direct_layout
 from .fpx_runtime import TIMED
 from .project import check
 
@@ -55,6 +57,7 @@ READ_FUNCTIONS = {
     6: ("DGT", 3),
     7: ("MV2", 3),
     8: ("DMV2", 3),
+    10: ("BKMV", 3),
     15: ("XCH", 2),
     16: ("DXCH", 2),
     17: ("SWAP", 1),
@@ -170,12 +173,13 @@ EXTENDED = {
     88: 3,
 }
 STRUCTURAL = READ_FUNCTIONS.copy()
-# WUME-FP0RPGR-01 §§15.10–13. Only direct DT pairs, no constants or indexed forms.
-BCD_CONVERSIONS = {80: 5, 81: 5, 82: 7, 83: 7}
-FUNCTIONS.update({code: (*READ_FUNCTIONS.pop(code), size) for code, size in BCD_CONVERSIONS.items()})
+FUNCTIONS.update({code: (*READ_FUNCTIONS.pop(code), size) for code, size in DT_STEPS.items()})
 FUNCTIONS.update({code: (*READ_FUNCTIONS.pop(code), size) for code, size in EXTENDED.items()})
 # FP-XH programming manual §28, F310 (F+). Measured 14-word DT,DT,DT form.
 FUNCTIONS[310] = (*READ_FUNCTIONS.pop(310), 14)
+# The Pro7 EXT wrapper has two parameters. GR7 F89 operates on D in place.
+for _code, (_steps, _signature) in fpx_catalog.FORMATS.items():
+    FUNCTIONS[_code] = (READ_FUNCTIONS.pop(_code)[0], len(_signature), _steps)
 TIMERS = {2: ("TMX", 100), 3: ("TMY", 1000), 4: ("TMR", 10)}
 COMPARE = ("=", "<>", ">", "<", ">=", "<=")
 CONTROL = {
@@ -274,10 +278,24 @@ def _describe(group):
             return None
         if v == 310 and any(c[3] != 21 or c[5] or c[0] >= 65535 for c in group[1:]):
             return None
-        if v in BCD_CONVERSIONS and any(
-            c[3] != 21 or c[5] or c[0] > (65534 if v in (82, 83) else 65535) for c in group[1:]
-        ):
-            return None
+        if v in fpx_catalog.FORMATS:
+            args = []
+            for kind, c in zip(fpx_catalog.FORMATS[v][1], group[1:], strict=True):
+                expected = 0x2000 if kind == "n" else 0x4000 if kind == "f" else 0
+                if c[5] != expected:
+                    return None
+                args.append(field(c[0], c[3], c[5]))
+            try:
+                fpx_catalog.validate(v, args)
+            except ValueError:
+                return None
+        if v in DT_STEPS:
+            if any(c[3] != 21 or c[5] for c in group[1:]):
+                return None
+            try:
+                direct_layout(v, [c[0] for c in group[1:]])
+            except ValueError:
+                return None
         if v in PULSE_CODES:
             source, channel = group[1:]
             if (
@@ -368,7 +386,9 @@ def structural_parts(group):
             return None
         code.extend(part)
         operands.append(label)
-    if value in STRUCTURAL and len(operands) != STRUCTURAL[value][1]:
+    if value in STRUCTURAL and len(operands) not in {89: (1, 2), 97: (3, 4)}.get(
+        value, (STRUCTURAL[value][1],)
+    ):
         return None
     return code, operands
 
@@ -716,6 +736,13 @@ def instruction_page(net, offset, limit, *, include_flow=False, editable=False):
     for op in ops:
         fields = op.pop("fields", [])
         op["editable_operands"] = [f["index"] for f in fields] if writable else []
+        for index, token in enumerate(op.get("operands", []), 1):
+            if token.startswith("float_bits:"):
+                try:
+                    value = format(fpx_catalog.decimal_value(int(token[11:], 16)), "f")
+                except ValueError:
+                    value = None
+                op.setdefault("real_constants", []).append(dict(index=index, raw=token, decimal=value))
     result = page(ops, offset, limit) | dict(reassembled=rebuilt)
     if include_flow:
         result["flow"] = flow(ops) if rebuilt else None
@@ -794,6 +821,8 @@ def set_operand(native, name, number, offset, index, operand):
     pos = (item["row"] - 1) * 10 + item["column"] - 1 + part["cell"]
     origin = CELL.unpack_from(net.image, 12 + 20 * pos)
     dev, flags = origin[3], origin[5]
+    if dev == 45 and isinstance(operand, str) and operand.upper().startswith("REAL#"):
+        operand = fpx_catalog.literal_token(operand)
     timer = origin[1] == 11 and part["cell"] == 0
     prefix = "T" if timer else DT_PREFIXES[flags] if dev == 21 else PREFIXES[dev]
     hexadecimal = dev in (42, 45)
@@ -834,6 +863,10 @@ def set_operand(native, name, number, offset, index, operand):
         )
     if item["mnemonic"] in ("F32", "F33") and index == 2:
         check(dev not in (40, 42) or value, "F32/F33 常量除数不能为零")
+    if item["mnemonic"] in fpx_catalog.SPECIAL | fpx_catalog.FLOATS:
+        args = item["operands"].copy()
+        args[index - 1] = field(value, dev, flags)
+        fpx_catalog.validate(int(item["mnemonic"][1:]), args)
     from . import fpx_motion
 
     if item["mnemonic"] in fpx_motion.MOTION:

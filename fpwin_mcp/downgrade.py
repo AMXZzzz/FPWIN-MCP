@@ -138,12 +138,39 @@ def _empty(block):
     return all(re.fullmatch(r"L\(1,0,1,\d+\);", line) for line in rows)
 
 
-def _moves(block, number, indices=()):
-    """One unconditional E_MOVE per simple assignment. No evaluation or control flow rewriting."""
+def _statements(code, bools):
+    """Keep each guard on a single assignment. Never re-evaluate it across multiple rungs."""
+    statements = iter(code[:-1].split(";"))
+    for raw in statements:
+        statement = raw.strip()
+        guard = []
+        if re.match(r"(?i)^IF\b", statement):
+            branch = re.fullmatch(r"IF\s+(.+?)\s+THEN\s+(.+)", statement, re.I | re.S)
+            check(
+                branch and next(statements, "").strip().upper() == "END_IF",
+                "仅转换单条赋值且无 ELSE 的 IF",
+            )
+            terms = re.split(r"\s+AND\s+", branch[1], flags=re.I)
+            check(len(terms) <= 3, "条件赋值最多串联三个触点")
+            for t in terms:
+                term = re.fullmatch(r"(NOT\s+)?([^\W\d]\w*)", t, re.I)
+                check(
+                    term
+                    and len(term[2]) <= 64
+                    and (term[2].casefold() in bools or re.fullmatch(r"[XYR][0-9A-F]", term[2], re.I)),
+                    "条件仅支持本 POU 的 BOOL 或直接 X0..XF、Y0..YF、R0..RF",
+                )
+                guard.append((term[2], "N" if term[1] else ""))
+            statement = branch[2].strip()
+        yield guard, statement
+
+
+def _moves(block, number, indices=(), bools=()):
+    """Use series contacts on EN for supported single-assignment guards."""
     code = clean(st_code(block)).strip()
     check(code.endswith(";"), "ST 语句缺少结束符")
     out = []
-    for statement in code[:-1].split(";"):
+    for guard, statement in _statements(code, bools):
         m = ASSIGN.fullmatch(_compact_references(statement.strip()))
         check(
             m
@@ -155,6 +182,23 @@ def _moves(block, number, indices=()):
             f"第 {number} 网含非简单赋值，不能等价转换为 E_MOVE",
         )
         target, expr = m[1], " ".join(m[2].split())
+        # EN does not guarantee lazy evaluation of a ladder input expression.
+        if guard:
+            check(
+                ATOM.fullmatch(expr) and "[" not in expr + target,
+                "条件赋值只接受无下标的简单变量或常量，不提前求值表达式",
+            )
+        contacts = []
+        lines = ["L(1,0,1,5);"]
+        end = 1
+        for j, (operand, flag) in enumerate(guard):
+            start = 3 + 4 * j
+            contacts.append(f"B(B_CONTACT,,{operand},{start},2,{start + 2},4,{flag});")
+            lines.append(f"L({end},3,{start},3);")
+            end = start + 2
+        lines.append(f"L({end},3,19,3);")
+        drawing = "".join(s + "\r\n" for s in contacts)
+        wires = "".join(s + "\r\n" for s in lines)
         # Pro7 canonicalises generated titles like "ST 2" to "ST2" on save.
         title = network_title(block) or f"ST{number}"
         check(not re.search(r"[;\r\n]", title), "网络标题含分隔符")
@@ -165,16 +209,17 @@ def _moves(block, number, indices=()):
             f"        NETWORK_TITLE := {title} ;\r\n"
             "        NETWORK_HEIGHT := 5 ;\r\n"
             "        NETWORK_BODY\r\n"
+            f"{drawing}"
             "B(B_F,E_MOVE!,,19,1,25,5,,?DEN?D?AENO?C);\r\n"
             f"B(B_VARIN,,{expr},17,3,19,5,);\r\n"
             f"B(B_VAROUT,,{target},25,3,27,5,);\r\n"
-            "L(1,0,1,5);\r\nL(1,3,19,3);\r\n"
+            f"{wires}"
             "        END_NETWORK_BODY\r\n    END_NET_WORK"
         )
     return "\r\n".join(out)
 
 
-def lower(source, language, indices=()):
+def lower(source, language, indices=(), bools=()):
     """Keep real LD networks. When graphics are just placeholders, retain all ST as one POU."""
     nets = networks(source)
     inline = [i for i, n in enumerate(nets, 1) if network_type(n[0]) == "ST"]
@@ -218,7 +263,7 @@ def lower(source, language, indices=()):
     check(language == "LD", "混合 FBD 的图形逻辑无法自动转换")
     for i in reversed(inline):
         n = nets[i - 1]
-        source = source[: n.start()] + _moves(n[0], i, indices) + source[n.end() :]
+        source = source[: n.start()] + _moves(n[0], i, indices, bools) + source[n.end() :]
     return "LD", source, inline
 
 
@@ -246,7 +291,8 @@ def inspect_sources(project, report, origin):
                 for v in obj["variables"]
                 if v["type"].upper() in ("INT", "UINT", "DINT", "UDINT")
             }
-            new_lang, new_src, inline = lower(src, lang, indices)
+            bools = {v["name"].casefold() for v in obj["variables"] if v["type"].upper() == "BOOL"}
+            new_lang, new_src, inline = lower(src, lang, indices, bools)
             if inline:
                 check(not obj["library"], "请先用兼容库重新生成工程缓存，不能单独转换外部库缓存")
                 changes[key] = (new_lang, new_src)
@@ -257,6 +303,11 @@ def inspect_sources(project, report, origin):
                         before_networks=obj["networks"],
                         after_networks=len(networks(new_src)) if new_lang != "ST" else 0,
                         method="standalone_st" if new_lang == "ST" else "ld_e_move",
+                        guarded_contacts=(
+                            new_src.count("B(B_CONTACT,,") - src.count("B(B_CONTACT,,")
+                            if new_lang == "LD"
+                            else 0
+                        ),
                         before_sha256=digest(src.encode()),
                         after_sha256=digest(new_src.encode()),
                     )

@@ -9,10 +9,10 @@ from __future__ import annotations
 import re
 import struct
 
-from . import fpx_motion
+from . import fpx_catalog, fpx_motion
 from .fpx import CELL, STACK_HINTS, device_address
+from .fpx_data import DT_STEPS, direct_layout
 from .fpx_instructions import (
-    BCD_CONVERSIONS,
     COMPARE,
     FUNCTIONS,
     TIMERS,
@@ -112,7 +112,8 @@ def _output_fields(branch):
     code = int(name[1:])
     check(
         code in WRITE_BITS
-        or code in BCD_CONVERSIONS
+        or code in fpx_catalog.FORMATS
+        or code in DT_STEPS
         or code in PRODUCTS
         or code in FLOAT_DT
         or code == 11
@@ -124,12 +125,11 @@ def _output_fields(branch):
     if name in fpx_motion.MOTION:
         fpx_motion.layout(name, args)
         parts.extend(_argument(text, 32, 16) for text in args)
-    elif code in BCD_CONVERSIONS:
-        bits = 32 if code in (82, 83) else 16
-        for text in args:
-            part = _argument(text, 32, bits, ("DT",))
-            check(bits == 16 or part[0] < 65535, "BCD 双字缺少高字地址")
-            parts.append(part)
+    elif code in fpx_catalog.FORMATS:
+        parts.extend(fpx_catalog.fields(code, args, _argument))
+    elif code in DT_STEPS:
+        parts.extend(_argument(text, 32, 16, ("DT",)) for text in args)
+        direct_layout(code, [p[0] for p in parts[1:]])
     elif code == 11:
         parts.append(_argument(args[0], 32, 16, ("K",)))
         start, end = [_argument(arg, 32, 16, ("DT", "WR")) for arg in args[1:]]

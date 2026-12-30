@@ -6,7 +6,24 @@ import struct
 
 from .project import check
 
-REAL = {"F310", "F311", "F312", "F313", "F326", "F328", "F332"}
+REAL = {f"F{i}" for i in range(309, 339)} | {"F347"}
+UNARY = {
+    "F314": math.sin,
+    "F315": math.cos,
+    "F316": math.tan,
+    "F317": math.asin,
+    "F318": math.acos,
+    "F319": math.atan,
+    "F320": math.log,
+    "F321": math.exp,
+    "F322": math.log10,
+    "F324": math.sqrt,
+    "F333": math.floor,
+    "F335": lambda x: -x,
+    "F336": abs,
+    "F337": math.radians,
+    "F338": math.degrees,
+}
 TIMED = {"TMX", "TMY", "TMR"}
 # FP-XH WR901, User's Manual (Basic) §11.5. The offline clock has a
 # deterministic phase and is sampled after the elapsed time of each frame.
@@ -56,19 +73,40 @@ def _packed(value):
 
 def floating(op, values, event):
     """Each instruction rounds separately. Store the exact signed word pair in the DT image."""
-    if op == "F326":
+    if op in ("F325", "F326"):
         result = values[0]
     else:
         nums = [_real(n) for n in values]
         event["real_inputs"] = nums
         x = nums[0]
-        if op == "F328":
+        if op in ("F327", "F328"):
             return math.floor(x)
-        if op == "F332":
+        if op in ("F329", "F330"):
+            return math.trunc(x)
+        if op in ("F331", "F332", "F334"):
             # Panasonic documents round-off. Avoid choosing an unverified half-way rule.
-            check(abs(x) % 1 != 0.5, "F332 恰好半数时的舍入规则需在目标机型复核")
-            return round(x)
-        if op == "F310":
+            check(abs(x) % 1 != 0.5, f"{op} 恰好半数时的舍入规则需在目标机型复核")
+            if op != "F334":
+                return round(x)
+            result = round(x)
+        elif op == "F309":
+            result = x
+        elif op in UNARY or op == "F323":
+            if op in ("F314", "F315", "F316"):
+                check(abs(x) < 52707176, f"{op} 角度超出可模拟范围")
+            if op in ("F320", "F322", "F323", "F324"):
+                check(x > 0, f"{op} 需要正数输入")
+            try:
+                result = math.pow(x, nums[1]) if op == "F323" else UNARY[op](x)
+            except (ValueError, OverflowError) as exc:
+                raise ValueError(f"{op} 运算超出 REAL 定义域或范围") from exc
+            if op in ("F321", "F323"):
+                check(result != 0, f"{op} REAL 下溢")
+        elif op == "F347":
+            low, high, value = nums
+            check(low <= high, "F347 上下限倒置")
+            result = min(high, max(low, value))
+        elif op == "F310":
             result = x + nums[1]
         elif op == "F311":
             result = x - nums[1]
@@ -82,7 +120,10 @@ def floating(op, values, event):
 
 
 def zero_policy(mode):
-    check(mode in ("strict", "immediate"), "zero_timer_mode 只能选 strict 或 immediate")
+    check(
+        mode in ("strict", "immediate", "next_scan"),
+        "zero_timer_mode 只能选 strict、immediate 或 next_scan",
+    )
     return mode
 
 
@@ -99,8 +140,8 @@ def timer_specs(program, zero_timer_mode="strict"):
             zero = preset == "K0" and op["mnemonic"] == "TMX"
             if zero:
                 check(
-                    zero_timer_mode == "immediate",
-                    "TMX K0 超出 1..32767，需明确选择 zero_timer_mode=immediate 作同扫描接通假设",
+                    zero_timer_mode != "strict",
+                    "TMX K0 超出 1..32767，需明确选择 zero_timer_mode=immediate 或 next_scan 作离线假设",
                 )
             elif preset.startswith("K"):
                 check(1 <= int(preset[1:]) <= 32767, "定时器预置值只模拟 1..32767")
@@ -131,6 +172,9 @@ def clock(program, frames, elapsed_ms, timer_state, bits, zero_timer_mode="stric
     timers = {}
     for name, config in specs.items():
         defaults = config | dict(elapsed_ms=0, active=False, target_ms=0)
+        delayed = config.get("zero_timer_mode") == "next_scan"
+        if delayed:
+            defaults["done"] = False
         entry = previous.get(name, defaults)
         check(
             isinstance(entry, dict)
@@ -154,12 +198,17 @@ def clock(program, frames, elapsed_ms, timer_state, bits, zero_timer_mode="stric
             ),
             f"{name} 的定时器状态无效",
         )
-        bits[name] = enabled and used == total
+        if delayed:
+            check(
+                type(entry["done"]) is bool and (enabled or not entry["done"]),
+                f"{name} 延迟接通状态无效",
+            )
+        bits[name] = entry["done"] if delayed else enabled and used == total
         timers[name] = entry.copy()
     return timers, elapsed_ms
 
 
-def advance(op, power, bits, words, timers, delta):
+def advance(op, power, bits, words, timers, delta, armed):
     name, src = op["operands"]
     timer = timers[name]
     before = bits[name]
@@ -175,6 +224,10 @@ def advance(op, power, bits, words, timers, delta):
     else:
         timer.update(active=False, target_ms=0, elapsed_ms=0)
     bits[name] = power and timer["elapsed_ms"] == timer["target_ms"]
+    if timer.get("zero_timer_mode") == "next_scan":
+        if not power:
+            armed.discard(name)
+        bits[name] = timer["done"] = power and name in armed
     return dict(
         device=name,
         before=before,
@@ -185,5 +238,9 @@ def advance(op, power, bits, words, timers, delta):
         elapsed_ms=timer["elapsed_ms"],
         target_ms=timer["target_ms"],
         operands=op["operands"],
-        **({"zero_timer_mode": "immediate", "assumed": True} if "zero_timer_mode" in timer else {}),
+        **(
+            {"zero_timer_mode": timer["zero_timer_mode"], "assumed": True}
+            if "zero_timer_mode" in timer
+            else {}
+        ),
     )

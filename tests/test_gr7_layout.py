@@ -63,7 +63,7 @@ class LayoutTests(unittest.TestCase):
         )
 
     def test_structural_functions_lossless_but_not_editable(self):
-        for f, (_, count) in READ_FUNCTIONS.items():
+        for f, (_, count) in (READ_FUNCTIONS | {89: ("EXT", 2), 97: ("DSRC", 4)}).items():
             for padding in (0, 3):
                 with self.subTest(function=f, padding=padding):
                     prefix = [0xF800 + f] if f < 200 else [0xF8FF, 0xFA42 + f]
@@ -119,7 +119,7 @@ class LayoutTests(unittest.TestCase):
             compile_layout(layout | dict(instructions=[dict(mnemonic="PSHS"), *layout["instructions"]]))
         with self.assertRaises(ValueError):
             inspect_body(
-                networks=[dict(stages=["R0"], outputs=[dict(function="F57", operands=["DT258"])])]
+                networks=[dict(stages=["R0"], outputs=[dict(function="F105", operands=["WR15"])])]
             )
 
     def test_sparse_json_without_words_or_active_spans(self):

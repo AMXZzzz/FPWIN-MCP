@@ -1,6 +1,6 @@
 """Panasonic FPWIN Pro offline MCP server."""
 
-__version__ = "0.22.0"
+__version__ = "0.23.0.dev1"
 
 # Independent of the optional communications server and its point permissions.
 READ_ONLY_TOOLS = 74

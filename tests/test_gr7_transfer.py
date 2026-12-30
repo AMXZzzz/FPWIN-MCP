@@ -150,8 +150,162 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
         for source in [None, "a.fpx"]:
             server = create_server(self.ws, self.archive, source)
             names = {t.name for t in await server.list_tools()}
-            self.assertEqual(len(names), 6 if source else 4)
+            self.assertEqual(len(names), 6 if source else 5)
+            self.assertEqual("reserve_gr7_upload" in names, source is None)
             self.assertEqual("apply_simulated_gr7_transfer" in names, source is not None)
             self.assertFalse(
                 (await server.call_tool("get_gr7_transfer_status", {}))[1]["hardware_access"]
             )
+
+    async def test_prebound_upload(self):
+        srv = create_server(self.ws, self.archive)
+        path = self.root / "fresh.fpx"
+        r = (await srv.call_tool("reserve_gr7_upload", dict(expected_upload="fresh.fpx")))[1]
+        self.assertFalse(path.exists())
+        path.write_bytes(self.ref)
+        a = (await srv.call_tool("archive_gr7_upload", dict(upload_id=r["upload_id"])))[1]
+        self.assertTrue(a["reserved_upload"])
+        self.assertFalse(a["hardware_access"] or a["provenance_verified"])
+        p = (
+            await srv.call_tool(
+                "prepare_gr7_transfer",
+                dict(
+                    source="b.fpx",
+                    uploaded=a["uploaded"],
+                    uploaded_sha256=a["backup_id"],
+                    expected_readback="second.fpx",
+                ),
+            )
+        )[1]
+        self.assertEqual(p["backup_id"], a["backup_id"])
+        self.assertEqual(Path(a["archive_path"]).read_bytes(), self.ref)
+
+    def test_reserved_upload_guards(self):
+        t = Transfers(self.ws, self.archive)
+        for name in ["a.fpx", "../outside.fpx", "a.txt"]:
+            with self.assertRaises(ValueError):
+                t.reserve_upload(name)
+        expired = t.reserve_upload("fresh.fpx")["upload_id"]
+        ticket = t.reserve_upload("fresh.fpx")["upload_id"]
+        with self.assertRaises(ValueError):
+            t.prepare("b.fpx", uploaded="a.fpx", expected_readback="fresh.fpx")
+        for args in (
+            dict(upload_id=expired),
+            dict(upload_id=ticket, uploaded="a.fpx"),
+            dict(upload_id=ticket),
+            dict(upload_id=ticket, wait_ms=30001),
+        ):
+            with self.assertRaises(ValueError):
+                t.upload(**args)
+        path = self.root / "fresh.fpx"
+        path.write_bytes(self.ref)
+        r = t.upload(upload_id=ticket)
+        with self.assertRaises(ValueError):
+            t.upload(upload_id=ticket)
+        path.write_bytes(self.next)
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            t.prepare("a.fpx", uploaded="fresh.fpx", uploaded_sha256=r["backup_id"])
+        self.assertEqual(Path(r["archive_path"]).read_bytes(), self.ref)
+        ticket = t.reserve_upload("expired.fpx")["upload_id"]
+        with (
+            patch("fpwin_mcp.gr7_transfer.time.monotonic", return_value=1e20),
+            self.assertRaisesRegex(ValueError, "过期"),
+        ):
+            t.upload(upload_id=ticket)
+
+    def test_archive_only(self):
+        ws = Workspace([self.root], read_only=True)
+        with patch("fpwin_mcp.gr7.Gr7File.native", side_effect=AssertionError):
+            t = Transfers(ws, self.archive, archive_only=True)
+            self.assertFalse(t.status()["program_checks_enabled"])
+            self.assertEqual(t.status()["mode"], "archive_only")
+            p = t.prepare("b.fpx", uploaded="a.fpx")
+            r = t.verify(p["staged_id"], "b.fpx")
+            self.assertTrue(r["exact_file_match"])
+            self.assertIsNone(r["program_match"])
+            self.assertIsNone(r["comparison"]["program_review"])
+            modified = bytearray(self.next)
+            modified[-1] ^= 1
+            (self.root / "changed.fpx").write_bytes(modified)
+            self.assertFalse(
+                t.verify(p["staged_id"], "changed.fpx")["comparison"]["same_stored_payload"]
+            )
+            restore = t.prepare(backup_id=p["backup_id"], uploaded="b.fpx")
+            self.assertEqual(Path(restore["staged_path"]).read_bytes(), self.ref)
+            self.assertEqual(Path(restore["backup_path"]).read_bytes(), self.next)
+            with self.assertRaises(ValueError):
+                Transfers(ws, self.archive, "a.fpx", archive_only=True)
+            with self.assertRaises(ValueError):
+                Transfers(self.ws, self.archive, archive_only=True)
+
+    def test_new_readback(self):
+        t = Transfers(self.ws, self.archive)
+        p = t.prepare("b.fpx", uploaded="a.fpx", expected_readback="after.fpx")
+        key = p["staged_id"]
+        for kw in [
+            dict(plan_id="unknown"),
+            dict(readback="b.fpx"),
+            dict(plan_id=p["plan_id"], readback="a.fpx"),
+            dict(plan_id=p["plan_id"], wait_ms=30001),
+            dict(plan_id=p["plan_id"]),
+        ]:
+            with self.assertRaises(ValueError):
+                t.verify(key, **kw)
+        path = Path(p["expected_readback"])
+        path.write_bytes(self.next)
+        r = t.verify(key, plan_id=p["plan_id"])
+        self.assertTrue(r["planned_readback"] and r["exact_file_match"] and r["program_match"])
+        self.assertFalse(r["hardware_access"] or r["provenance_verified"])
+        with self.assertRaises(ValueError):
+            t.verify(key, plan_id=p["plan_id"])
+
+    def test_reject_stale(self):
+        t = Transfers(self.ws, self.archive)
+        for name in ["a.fpx", "../stale.fpx", "test.pro", "missing/output.fpx"]:
+            with self.assertRaises(ValueError):
+                t.prepare("b.fpx", uploaded="a.fpx", expected_readback=name)
+        with self.assertRaises(ValueError):
+            self.service.prepare("b.fpx", expected_readback="readback.fpx")
+        p = t.prepare("b.fpx", uploaded="a.fpx", expected_readback="after.fpx")
+        with (
+            patch("fpwin_mcp.gr7_transfer.time.monotonic", return_value=float("inf")),
+            self.assertRaisesRegex(ValueError, "过期"),
+        ):
+            t.verify(p["staged_id"], plan_id=p["plan_id"])
+        Path(p["expected_readback"]).write_bytes(self.next[:-1])
+        with self.assertRaises(ValueError):
+            t.verify(p["staged_id"], plan_id=p["plan_id"])
+
+    async def test_arrival_after_partial_write(self):
+        ws = Workspace([self.root], read_only=True)
+        srv = create_server(ws, self.archive, archive_only=True)
+        p = (
+            await srv.call_tool(
+                "prepare_gr7_transfer",
+                dict(uploaded="a.fpx", source="b.fpx", expected_readback="after.fpx"),
+            )
+        )[1]
+        path = Path(p["expected_readback"])
+        path.write_bytes(self.next[:100])
+
+        def complete(seconds):
+            if path.stat().st_size < len(self.next):
+                path.write_bytes(self.next)
+
+        with patch("fpwin_mcp.gr7_transfer.time.sleep", side_effect=complete):
+            r = (
+                await srv.call_tool(
+                    "verify_gr7_transfer",
+                    dict(plan_id=p["plan_id"], staged_id=p["staged_id"], wait_ms=2000),
+                )
+            )[1]
+        self.assertTrue(r["planned_readback"] and r["exact_file_match"])
+        self.assertIsNone(r["program_match"])
+
+    def test_backup_changed_before_collection(self):
+        t = Transfers(self.ws, self.archive)
+        p = t.prepare("b.fpx", uploaded="a.fpx", expected_readback="after.fpx")
+        Path(p["expected_readback"]).write_bytes(self.next)
+        Path(p["backup_path"]).write_bytes(b"broken")
+        with self.assertRaisesRegex(ValueError, "归档内容已改变"):
+            t.verify(p["staged_id"], plan_id=p["plan_id"])

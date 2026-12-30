@@ -3,6 +3,7 @@
 import re
 from collections import defaultdict
 
+from . import ld_gr_catalog
 from .fpx_parallel import _output_fields
 from .project import body_span, check, network_type
 
@@ -146,13 +147,16 @@ def _box(out, x, y=0):
     fn = out.get("function")
     check(
         isinstance(fn, str)
-        and (fn in BOXES or fn in POSITIONING)
+        and (fn in BOXES or fn in POSITIONING or fn in ld_gr_catalog.PINS)
         and set(out) == {"function", "operands"},
-        "LD_GR 支持 " + "、".join(BOXES) + "，已有 FP-XH 定位框可原位重画",
+        "该 LD_GR 框不在可核对的引脚表内，请按 redraw 返回值核对参数",
     )
     if fn in POSITIONING:
         return _positioning(out, x, y)
     args = out["operands"]
+    if fn in ld_gr_catalog.PINS:
+        _output_fields(out)
+        return ld_gr_catalog.box(fn, args, x, y)
     if fn == "F310":
         # This is a Pro7 RDT box, independent of the native .fpx authoring subset.
         check(
@@ -599,6 +603,8 @@ def _read(rows):
         else:
             return None
     for i, out in enumerate(outputs):
+        if out.get("function") in ld_gr_catalog.PINS:
+            out["operands"] = ld_gr_catalog.from_pins(out["function"], out["operands"])
         if out.get("function") in TIMER_MODES:
             args = out["operands"]
             check(len(args) == 2 and args[0].startswith("K"), "定时器参数无效")

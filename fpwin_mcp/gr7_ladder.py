@@ -5,14 +5,14 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
-from . import ld_gr_redraw
+from . import ld_gr_catalog, ld_gr_redraw
 from .project import address, body_span, check, network_title, network_type, networks
 
 BLOCK = re.compile(r"B\((B_\w+),([^,]*),(.*?),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(.*)\);")
 COMMENT = re.compile(r"B\((B_COMMENT),([^,]*),(.*),(-?\d+),(-?\d+),(-?\d+),(-?\d+),([^,]*)\);")
 WIRE = re.compile(r"L\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\);")
 FUNCTION = re.compile(r"@?(?:E_)?(F[0-9]{1,3})(?:_\w+)?(?:-[0-9]+)?", re.I)
-PINS = re.compile(r",?(?:\?[ABCD]\w*)+")
+PINS = re.compile(r",?(?:\?[ABCD](?:@'\w+'|\w*))+")
 MODES = {
     "B_CONTACT": {"": "normally_open", "N": "normally_closed", "R": "rising_edge", "F": "falling_edge"},
     "B_COIL": {"": "normal", "S": "set", "E": "reset", "N": "negated"},
@@ -219,7 +219,10 @@ def scan(block):
                     if PINS.fullmatch(flags):
                         # Expose the converter's tokens in order, including unnamed
                         # fields. A token alone does not establish a wire connection.
-                        item["pins"] = [dict(code=p[0], name=p[1:]) for p in flags.split("?")[1:]]
+                        item["pins"] = [
+                            dict(code=p[0], name=p[3:-1] if p[1:].startswith("@'") else p[1:])
+                            for p in flags.split("?")[1:]
+                        ]
                 else:
                     item.update(instruction=op.removesuffix("!"), instance=value, raw=line)
                 yield item
@@ -251,7 +254,7 @@ def conversion_notes_only(project, item):
 
 
 def dt_ranges(text):
-    """Explicit converted operands. Only extend outputs on the measured single-block layouts."""
+    """Explicit converted operands. Expand spans only on measured single-block layouts."""
     rows = list(scan(text))
     functions = [r for r in rows if r["kind"] in ("B_F", "B_FB")]
     outputs = [r for r in rows if r["kind"] in ("B_VAROUT", "B_VARINOUT")]
@@ -259,7 +262,7 @@ def dt_ranges(text):
     for i, row in enumerate(rows):
         if row["kind"] not in ("B_VARIN", "B_VAROUT", "B_VARINOUT"):
             continue
-        m = re.fullmatch(r"(D?DT)([0-9]{1,5})", row["operand"], re.I)
+        m = re.fullmatch(r"([DR]?DT)([0-9]{1,5})", row["operand"], re.I)
         if m:
             start = int(m[2])
             spans[i] = dict(
@@ -267,6 +270,17 @@ def dt_ranges(text):
             )
     if len(functions) == 1 and functions[0]["kind"] == "B_F":
         block = functions[0]
+        if block.get("mnemonic") in ld_gr_catalog.EXTENDED_SPANS:
+            try:
+                spec = ld_gr_redraw.definition(text)
+            except ValueError:
+                spec = None
+            if (
+                spec
+                and len(spec["outputs"]) == 1
+                and spec["outputs"][0].get("function") == block["mnemonic"]
+            ):
+                ld_gr_catalog.expand_ranges(spec["outputs"][0], spans)
         _, y, right, _ = block["rect"]
         dest = [i for i in spans if rows[i]["kind"] == "B_VAROUT"]
         aligned = len(dest) == len(outputs) and all(

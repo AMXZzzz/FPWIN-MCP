@@ -133,7 +133,8 @@ class BranchTests(unittest.TestCase):
             ([CMP, CMP32, "R0"], [ADD]),
             (["R0"], [dict(MOVE, operands=["K12", "K13"])]),
             (["R0"], [dict(MOVE, operands=["K1"])]),
-            (["R0"], [dict(function="F57", operands=["DT1"])]),
+            (["R0"], [dict(function="F57", operands=["K1"])]),
+            (["R0"], [dict(function="F105", operands=["K1"])]),
             (["R0"], [dict(TIMER, timer="T1024")]),
             (["R0"], [dict(TIMER, mode="unknown")]),
             (["R0"], [dict(TIMER, preset="H2")]),
@@ -255,7 +256,7 @@ class LocalEditTests(unittest.TestCase):
 
 class ReadOnlyTests(unittest.TestCase):
     def test_extended_names_require_matching_arity_and_encoding(self):
-        for code, (alias, count) in READ_FUNCTIONS.items():
+        for code, (alias, count) in (READ_FUNCTIONS | {89: ("EXT", 2), 97: ("DSRC", 4)}).items():
             with self.subTest(code=code):
                 prefix = [0xF800 + code] if code < 200 else [0xF8FF, 0xFA42 + code]
                 items = [(code, 32, 31, 0)] + [(1, 32, 21, 0)] * count
@@ -270,8 +271,9 @@ class ReadOnlyTests(unittest.TestCase):
                 self.assertFalse(matches(net, [op]))
                 bad = network(words[:-1] + b"\x01", grid)
                 self.assertEqual(decode(bad)[0]["source"], "raw")
-                extra = fields(9, [*items, items[-1]], len(data) + 2)
-                bad = network(words + bytes.fromhex("fa01 fb00"), extra)
+                # F97 has both a three-input wrapper and a four-field manual entry.
+                extra = fields(9, [*items, items[-1], items[-1]], len(data) + 4)
+                bad = network(words + bytes.fromhex("fa01 fb00") * 2, extra)
                 self.assertEqual(decode(bad)[0]["source"], "raw")
 
     def test_imported_ld_gr_retains_pin_names_unknown_lines_and_reference_rect(self):

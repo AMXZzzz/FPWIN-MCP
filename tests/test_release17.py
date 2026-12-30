@@ -329,9 +329,9 @@ class TransportTests(unittest.TestCase):
                 self.assertNotIn("values", result)
 
     def test_structural_is_read_only_and_checks_program_words(self):
-        for code, alias in ((57, "BDEC"), (58, "DBDEC"), (99, None)):
-            grid = fields(9, [(code, 32, 31, 0), (21, 32, 21, 0)], 3)
-            net = network(struct.pack(">3H", 0xF800 + code, 0xFA15, 0xFB00), grid)
+        for code, alias in ((105, "BSR"), (106, "BSL"), (99, None)):
+            grid = fields(9, [(code, 32, 31, 0), (21, 32, 21, 0)], 4)
+            net = network(struct.pack(">4H", 0xF800 + code, 0xFA15, 0xFB00, 0xFD00), grid)
             ops = decode(net)
             self.assertEqual(ops[0]["source"], "structural")
             self.assertEqual(ops[0]["operands"], ["DT21"])
@@ -343,7 +343,14 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(decode(bad)[0]["source"], "raw")
 
     def test_writable_decrement_still_requires_matching_words(self):
-        for code, alias in ((37, "DEC"), (38, "DDEC")):
+        for code, alias in (
+            (37, "DEC"),
+            (38, "DDEC"),
+            (57, "BDEC"),
+            (58, "DBDEC"),
+            (105, "BSR"),
+            (106, "BSL"),
+        ):
             grid = fields(9, [(code, 32, 31, 0), (21, 32, 21, 0)], 3)
             net = network(struct.pack(">3H", 0xF800 + code, 0xFA15, 0xFB00), grid)
             ops = decode(net)
