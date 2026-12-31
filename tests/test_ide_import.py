@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fpwin_mcp import ide_csv, pro7_ide
+from fpwin_mcp.project import Project
 from tests import test_project_csv as fixtures
 
 
@@ -50,7 +51,7 @@ class Imports(unittest.TestCase):
         self.enterContext(patch("fpwin_mcp.pro7.idle", return_value=True))
         self.enterContext(patch("fpwin_mcp.pro7_ide._menu_supported", return_value=True))
         self.enterContext(patch("fpwin_mcp.pro7_ide.time.sleep", return_value=None))
-        opened = self.session.open(self.project.sha256)
+        opened = self.session.open(self.project.sha256, prepare_csv_import=True)
         self.key = opened["session_id"]
         self.assertTrue(self.session.export(self.key, opened["window_token"])["verified"])
         self.file.write_text(
@@ -97,6 +98,77 @@ class Imports(unittest.TestCase):
         self.assertEqual(result["saved_sha256"], self.session.imported.sha256)
         self.assertIn('COMMENT;""', self.backend.staged.decode("utf-16"))
         self.assertEqual(self.ws.path.read_bytes(), self.project.binary)
+
+    def test_checked_copy_uses_original_declaration_ids(self):
+        staged = Project(self.session.path.read_bytes())
+        self.assertEqual(staged.find("McpCsvInput")["id"], self.project.find("GVL")["id"])
+        self.assertEqual(staged.sources, self.project.sources)
+        self.assertEqual(staged.tasks, self.project.tasks)
+        token = self.plan["plan_sha256"]
+        self.launch()
+        with self.assertRaises(ValueError):
+            self.session.save_checked(self.key, token, "Early")
+        checked = self.session.export(
+            self.key, self.session.status()["window_token"], verify_import=True
+        )
+        self.assertTrue(checked["can_save_checked_copy"])
+        self.session.path.write_bytes(b"Unusable IDE save")
+        for key, plan in ((self.key, "wrong"), ("other", token)):
+            with self.assertRaises(ValueError):
+                self.session.save_checked(key, plan, "Rejected")
+        saved = self.session.save_checked(self.key, token, "Validated")
+        self.assertTrue(saved["verified_native_csv"])
+        self.assertFalse(saved["uses_ide_saved_project"])
+        candidate = Project(Path(saved["path"]).read_bytes())
+        self.assertEqual(candidate.sha256, self.session.imported.sha256)
+        self.assertEqual(candidate.objects, self.project.objects)
+        self.assertEqual(candidate.sources, self.project.sources)
+        self.assertEqual(
+            candidate.find("GVL")["variables"][0]["id"], self.project.find("GVL")["variables"][0]["id"]
+        )
+        self.assertEqual(candidate.find("GVL")["variables"][0]["initial"], "3")
+        self.assertEqual(self.ws.path.read_bytes(), self.project.binary)
+        Path(checked["csv_path"]).write_bytes(self.session.baseline)
+        with self.assertRaisesRegex(ValueError, "复核表已变化"):
+            self.session.save_checked(self.key, token, "Forged")
+        self.assertFalse((self.ws.output / "Forged").exists())
+
+    def test_locked_copy_requires_matching_backup(self):
+        source = self.session.path
+        backup = source.with_suffix(".bak")
+        original = pro7_ide.read_file
+
+        def locked(p, *args):
+            if p == source:
+                raise PermissionError("held by IDE")
+            return original(p, *args)
+
+        with patch("fpwin_mcp.pro7_ide.read_file", side_effect=locked):
+            backup.write_bytes(self.project.binary)
+            with self.assertRaisesRegex(ValueError, "另行保存"):
+                self.session.inspect_import(self.key, str(self.file))
+            backup.write_bytes(source.read_bytes())
+            plan = self.session.inspect_import(self.key, str(self.file))
+            self.assertEqual(self.plan, plan)
+            self.backend.dialog = "unknown"
+            with self.assertRaises(ValueError):
+                self.session.inspect_import(self.key, str(self.file))
+
+    def test_rename_is_explicit_and_only_in_disposable_copy(self):
+        normal = pro7_ide.Session(self.ws, Native())
+        opened = normal.open(self.project.sha256)
+        self.assertTrue(opened["requires_csv_preparation"])
+        self.assertEqual(normal.path.read_bytes(), self.project.binary)
+        normal.export(normal.key, opened["window_token"], allow_compile=True)
+        with self.assertRaisesRegex(ValueError, "prepare_csv_import"):
+            normal.inspect_import(normal.key, str(self.file))
+        self.assertEqual(
+            ide_csv.rehearsal(self.project).objects, Project(self.session.path.read_bytes()).objects
+        )
+        altered = Project(self.project.binary)
+        altered.sources[57] = "Total := GVL.Total;"
+        with self.assertRaises(ValueError):
+            ide_csv.rehearsal(altered)
 
     def test_no_grant(self):
         result = self.launch(False)
@@ -166,6 +238,52 @@ class DialogTests(unittest.TestCase):
         self.driver.respond(self.proc, self.path, (1, 2), "import", self.target)
         self.assertEqual(self.text[3], str(self.target))
         self.gui.PostMessage.assert_called_with(4, 0xF5, 0, 0)
+
+    def test_five_buttons_and_disabled_progress_owner(self):
+        self.handles.append(10)
+        self.children[:] = [3, 4, 5, 6, 7, 8, 11]
+        self.text.update(
+            {
+                2: "Control FPWIN Pro7",
+                10: "导入CSV文件",
+                3: "变量 'A'已经存在于全局变量列表里。\r\n替换存在的变量吗?",
+                4: "是(&Y)",
+                5: "否",
+                6: "取消",
+                7: "全是",
+                8: "全否",
+                11: "",
+            }
+        )
+        self.gui.GetClassName.side_effect = lambda h: (
+            "Frame" if h == 1 else "#32770" if h in (2, 10) else "Static" if h in (3, 11) else "Button"
+        )
+        self.gui.GetDlgCtrlID.side_effect = {
+            3: 5459,
+            4: 1,
+            5: 7,
+            6: 2,
+            7: 5457,
+            8: 5458,
+            11: 5430,
+        }.__getitem__
+        owners = {2: 1, 10: 2}
+        self.gui.GetWindow.side_effect = lambda h, k: owners[h]
+        self.gui.IsWindowEnabled.side_effect = lambda h: h not in (1, 2)
+
+        def act():
+            self.driver.respond(self.proc, self.path, (1, 2, 10), "replace", "A")
+
+        act()
+        self.gui.PostMessage.assert_called_once_with(4, 0xF5, 0, 0)
+        owners[10] = 1
+        with self.assertRaises(ValueError):
+            act()
+        owners[10] = 2
+        self.text[4] = "全是"
+        with self.assertRaises(ValueError):
+            act()
+        self.assertEqual(self.gui.PostMessage.call_count, 1)
 
     def test_exact_name_only(self):
         self.text.update(

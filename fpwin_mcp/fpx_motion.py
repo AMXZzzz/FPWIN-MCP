@@ -34,7 +34,7 @@ PROFILES = {"006400a5", "006400ae"}
 ADDRESS = re.compile(r"PM([0-5])\.([0-3])\.(0|[1-9][0-9]{0,2})")
 
 
-def check_grid(profile, grid):
+def check_grid(profile, grid, *, previous=b""):
     from .fpx import CELL
 
     for index, cell in enumerate(CELL.iter_unpack(grid)):
@@ -43,6 +43,28 @@ def check_grid(profile, grid):
         name = f"F{cell[0]}"
         if name in XH_MOTION:
             check(profile in PROFILES, "定位指令仅使用 FP-XH 表设置模式")
+        elif name in {"F10", "F11", "F64", "F73", "F74", "F80", "F81"}:
+            from .fpx_data import indexed_end
+            from .fpx_instructions import field
+            from .fpx_text import check_layout
+            from .fpx_words import dt_limit
+
+            start = index * CELL.size
+            stop = start + (3 if name in {"F80", "F81"} else 4) * CELL.size
+            check(stop <= len(grid), f"{name} 缺少操作数")
+            # Do not reinterpret an intact, read-only form during an unrelated edit.
+            if previous[start:stop] == grid[start:stop]:
+                continue
+            cells = CELL.iter_unpack(grid[start + CELL.size : stop])
+            args = [(c[0], c[2], c[3], c[5]) for c in cells]
+            if name in {"F64", "F73", "F74"}:
+                check_layout(
+                    dict(mnemonic=name, operands=[field(v, d, f) for v, _, d, f in args]), profile
+                )
+            elif any((d == 21 and f) or d == 29 for _, _, d, f in args):
+                last = indexed_end(cell[0], args)
+                limit = dt_limit(profile)
+                check(limit is None or last <= limit, f"{name} 超出机型 DT 范围")
         elif name == "F159":
             check((index + 4) * CELL.size <= len(grid), "F159 缺少端口")
             port = CELL.unpack_from(grid, (index + 3) * CELL.size)[0]

@@ -1320,6 +1320,7 @@ class Workspace:
                 "downgrade_pro7",
                 "pro7_additions",
                 "pro7_copy",
+                "pro7_repair",
                 "pro7_variables",
                 "pro7_sfc",
                 "pro7_model",

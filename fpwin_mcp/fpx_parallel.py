@@ -11,7 +11,7 @@ import struct
 
 from . import fpx_catalog, fpx_motion
 from .fpx import CELL, STACK_HINTS, device_address
-from .fpx_data import DT_STEPS, direct_layout
+from .fpx_data import DT_STEPS, direct_layout, indexed_end
 from .fpx_instructions import (
     COMPARE,
     FUNCTIONS,
@@ -127,6 +127,14 @@ def _output_fields(branch):
         parts.extend(_argument(text, 32, 16) for text in args)
     elif code in fpx_catalog.FORMATS:
         parts.extend(fpx_catalog.fields(code, args, _argument))
+    elif code in (10, 80, 81):
+        kinds = ("DT", "IDT") if code == 10 else ("DT", "I")
+        row = [_argument(text, 32, 16, kinds) for text in args]
+        if any(p[2:] != (21, 0) for p in row):
+            indexed_end(code, row)
+        else:
+            direct_layout(code, [p[0] for p in row])
+        parts.extend(row)
     elif code in DT_STEPS:
         parts.extend(_argument(text, 32, 16, ("DT",)) for text in args)
         direct_layout(code, [p[0] for p in parts[1:]])
@@ -144,13 +152,17 @@ def _output_fields(branch):
 
         check(all(isinstance(arg, str) for arg in args), "F64/F73/F74 操作数应为字符串")
         fpx_text.layout(dict(mnemonic=name, operands=args))
-        kinds = (("H",), ("DT", "IDT"), ("DT", "IDT")) if code == 64 else (("DT",), ("H",), ("DT",))
+        address = ("DT", "IDT")
+        kinds = (("H",), address, address) if code == 64 else (address, ("H",), address)
         parts.extend(_argument(arg, 32, 16, kind) for arg, kind in zip(args, kinds, strict=True))
     elif code == 11:
         parts.append(_argument(args[0], 32, 16, ("K",)))
-        start, end = [_argument(arg, 32, 16, ("DT", "WR")) for arg in args[1:]]
-        check(start[2] == end[2] and start[0] <= end[0], "F11 目标应为同类且起点不大于终点")
+        start, end = [_argument(arg, 32, 16, ("DT", "WR", "IDT")) for arg in args[1:]]
         parts.extend([start, end])
+        if start[3] or end[3]:
+            indexed_end(code, parts[1:])
+        else:
+            check(start[2] == end[2] and start[0] <= end[0], "F11 目标应为同类且起点不大于终点")
     elif code in PRODUCTS:
         bits = PRODUCTS[code]
         parts.append(_argument(args[0], 32, bits, ("DT",)))

@@ -389,11 +389,12 @@ class Catalog:
         _put(buf, 8, self.end - 1)
         self._entry(5, key, dest, True)
 
-    def replace_object(self, old, name):
+    def replace_object(self, old, name, *, csv_rehearsal=False):
         """Keep the object identity, parent, type and attributes when extending its name."""
         from .project import string
 
-        check(string(old.data, 23)[1] == len(old.data) and uint(old.data, 8) in (12, 15, 16, 17), LAYOUT)
+        kinds = (13,) if csv_rehearsal else (12, 15, 16, 17)
+        check(string(old.data, 23)[1] == len(old.data) and uint(old.data, 8) in kinds, LAYOUT)
         encoded = name.encode("utf-16le")
         payload = old.data[:23] + struct.pack("<I", len(encoded) // 2) + encoded
         buf, at = self.buf, old.offset

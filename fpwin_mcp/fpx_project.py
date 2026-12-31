@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -303,11 +304,21 @@ def _assemble(profile, blocks, settings, comments, source=None):
     return bytes(buf)
 
 
-def _verify(data, blocks, provider, *, defer_encoding=False):
+def _verify(data, blocks, provider, *, defer_encoding=False, source=None):
     prepared = Native(data, provider, defer_encoding=defer_encoding)
+    # Only an existing record with identical words, drawing and flag can
+    # carry over a read-only instruction. New copies must pass authoring checks.
+    retained = Counter()
+    if source is not None and source.profile == prepared.profile:
+        retained.update(_record(net) for nets in source.networks for net in nets)
     for block in blocks:
-        for _, grid, _ in block.records:
-            fpx_motion.check_grid(prepared.profile, grid)
+        for record in block.records:
+            grid = record[1]
+            previous = b""
+            if retained and retained[record]:
+                previous = grid
+                retained[record] -= 1
+            fpx_motion.check_grid(prepared.profile, grid, previous=previous)
     check(_blocks(prepared) == blocks, "PB 名称、程序步、网格或局部记录回读不符")
     return prepared
 
@@ -521,7 +532,7 @@ def rebuild(native, blocks):
     settings = {k: native.data[a:b] for k, (a, b) in native.sections.items() if k not in VARIABLE}
     comments = native.data[native.comment_start : native.comment_end]
     data = _assemble(native.profile, blocks, settings, comments, native)
-    new = _verify(data, blocks, native.provider, defer_encoding=native.defer_encoding)
+    new = _verify(data, blocks, native.provider, defer_encoding=native.defer_encoding, source=native)
     before, after = native.snapshot(), new.snapshot()
     delta = {int(k) for k in before if before[k] != after[k]}
     check(delta and delta <= VARIABLE, "PB 没有变化或涉及额外分区")

@@ -147,7 +147,7 @@ class Registers(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cfg.configure(self.xh, self.data, bad)
         with self.assertRaises(ValueError):
-            _prepare(spec(model="FP0R16", serial_ports={"COM1": line}))
+            _prepare(spec(model="FP0R_C32CTT23", serial_ports={"COM1": line}))
         with self.assertRaises(ValueError):
             cfg.check_link(self.native, "COM1", {"baud_rate": 9600}, "ky_2_28", 0, 1)
 

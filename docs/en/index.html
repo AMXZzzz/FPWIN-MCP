@@ -20,7 +20,7 @@
   <meta name="twitter:title" content="FPWIN-MCP · Create and edit Panasonic FPWIN Pro 7 and GR7 projects with AI">
   <meta name="twitter:description" content="FPWIN-MCP for Panasonic PLCs. Create and edit Pro 7 .pro, .sul and GR7 .fpx copies. Simulate GR7 offline or monitor live PLCs via MEWTOCOL. Windows x64 bundles Python.">
   <link rel="icon" href="../assets/readme-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../assets/style.css?v=0.25.0">
+  <link rel="stylesheet" href="../assets/style.css?v=0.26.0">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -31,7 +31,7 @@
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
     "runtimePlatform": "Python 3.11+",
-    "version": "0.25.0",
+    "version": "0.26.0",
     "inLanguage": "en",
     "keywords": [
       "Model Context Protocol",
@@ -63,7 +63,7 @@
     ]
   }
   </script>
-  <script src="../assets/site.js?v=0.25.0" defer></script>
+  <script src="../assets/site.js?v=0.26.0" defer></script>
 </head>
 <body data-copied="Copied" data-manual="Selected — copy manually">
   <a class="skip" href="#main">Skip to content</a>
@@ -72,7 +72,7 @@
       <a class="brand" href="./" aria-label="FPWIN-MCP · Project home">
         <img src="../assets/readme-mark.svg" width="32" height="32" alt="">FPWIN-MCP
       </a>
-      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.25.0" title="Release notes">v0.25.0</a>
+      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.26.0" title="Release notes">v0.26.0</a>
       <nav aria-label="Main navigation">
         <a href="#examples">Prompts</a>
         <a href="#features">Tools</a>
@@ -92,7 +92,7 @@
         <p>Create and edit Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Simulate GR7 offline.<br> Monitor a physical PLC with MEWTOCOL. The Windows x64 package includes Python.</p>
         <div class="actions">
           <button class="button primary" type="button" data-copy="install-prompt" data-copied="Copied! Paste into chat" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy AI setup prompt</span></button>
-          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/FPWIN-MCP-0.25.0-win-x64-portable.zip" title="Windows x64 portable package with Python included"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Windows x64 portable</a>
+          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/FPWIN-MCP-0.26.0-win-x64-portable.zip" title="Windows x64 portable package with Python included"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Windows x64 portable</a>
         </div>
         <div class="install-links">
           <button type="button" aria-controls="install-prompt" aria-expanded="false" hidden>Preview prompt<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -100,7 +100,7 @@
           <a href="#prompt-inline">Try a .pro edit</a>
           <a href="../capabilities/">PLC bench results</a>
           <a href="#prompt-2">Try a serial simulation</a>
-          <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/FPWIN-MCP-0.25.0-demo.zip">9 demos (ZIP)</a>
+          <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/FPWIN-MCP-0.26.0-demo.zip">9 demos (ZIP)</a>
         </div>
         <section id="install-prompt" class="install-prompt" aria-labelledby="install-title" data-panel>
           <div class="panel-foot">
@@ -108,19 +108,19 @@
             <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
           </div>
           <p>Paste this into an AI assistant that can download files, run commands and configure MCP on this computer.</p>
-          <pre data-text>Install and verify FPWIN-MCP v0.25.0 for the current AI client. Name the stdio service fpwin.
+          <pre data-text>Install and verify FPWIN-MCP v0.26.0 for the current AI client. Name the stdio service fpwin.
 Allow read-only access to the bundled demo folder only. Keep the communication service off.
 Do not connect to a PLC.
 
-Get the release files from https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.25.0
-On Windows x64, download FPWIN-MCP-0.25.0-win-x64-portable.zip and SHA256SUMS.
+Get the release files from https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.26.0
+On Windows x64, download FPWIN-MCP-0.26.0-win-x64-portable.zip and SHA256SUMS.
 Verify the archive against that checksum list. Stop if verification fails.
 Extract into a new folder under my user directory. From the folder containing runtime, run
 .\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --doctor
 On other platforms, check the release README for compatibility. If supported, install
 in an isolated Python environment and run the equivalent read-only check.
 
-Confirm version 0.25.0 and 81 read-only tools. Replace --doctor with --config toml (Codex)
+Confirm version 0.26.0 and 82 read-only tools. Replace --doctor with --config toml (Codex)
 or --config json (mcpServers).
 Back up the client settings and merge only fpwin. Reuse a matching entry.
 Ask before replacing a conflicting entry. Reload the service and call get_project_status
@@ -210,7 +210,7 @@ the client, tell me what remains unverified.</pre>
       <div class="heading">
         <div>
           <h2 id="tools-title">What can your AI assistant do?</h2>
-          <p>The project server offers <strong>81</strong> tools in read-only mode and <strong>129</strong> in copy mode. Opt in to IDE tools for <strong>136</strong> total. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/v025.md">v0.25.0 validation · 981 tests passed</a> · <a href="../llms.txt" lang="en">AI reference</a></p>
+          <p>The project server offers <strong>82</strong> tools in read-only mode and <strong>131</strong> in copy mode. Opt in to IDE tools for <strong>139</strong> total. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/v026.md">v0.26.0 validation · 1014 tests passed</a> · <a href="../llms.txt" lang="en">AI reference</a></p>
         </div>
         <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引" hreflang="zh-Hans">Full tool index<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
@@ -233,7 +233,7 @@ the client, tell me what remains unverified.</pre>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M7 12l3 3 7-7"/></svg>
           <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/native-projects.md">Explore project structure and changes<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Get the tree, source, declarations, DUTs, tasks and SFCs in one call. Diagnose external .pro edits and compare .pro, ASC and ZIP files. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-readback.md">Compare GR7 readbacks</a>.</p>
+          <p>Get the tree, source, declarations, DUTs, tasks and SFCs in one call. Recover two known .pro defects with an intact original. Compare .pro, ASC and ZIP files. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-readback.md">Compare GR7 readbacks</a>.</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
@@ -248,7 +248,7 @@ the client, tell me what remains unverified.</pre>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h3m5 0h10M3 12h10m5 0h3M3 18h5m5 0h8"/><circle cx="8.5" cy="6" r="2.4"/><circle cx="15.5" cy="12" r="2.4"/><circle cx="10.5" cy="18" r="2.4"/></svg>
           <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/plc-configuration.md">Configure PLCs and migrate projects<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Check GR7 protocol settings and instruction references. Edit COM0 to COM3 and retention in FP-XH T 32k copies. Pro 7 also supports selected Ethernet and positioning edits.</p>
+          <p>Compare GR7 ports with Pro 7 imports. Edit TOOL and COM1 on four FP0R profiles, or COM0 to COM3 and retention on FP-XH T 32k.</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m6 9 3 3-3 3m6-2 2 2 4-5"/></svg>
@@ -273,7 +273,7 @@ the client, tell me what remains unverified.</pre>
         <ol class="steps">
           <li>
             <h3>Extract the Windows x64 portable package</h3>
-            <p>Download the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/FPWIN-MCP-0.25.0-win-x64-portable.zip">portable package</a>, check its <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/SHA256SUMS">SHA-256 checksum</a> and extract it. Open PowerShell in the folder containing <code>runtime</code>. With Python installed, you can also use the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/FPWIN-MCP-0.25.0-win-amd64-cpython312-offline.zip">CPython 3.12 offline kit</a> or <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#connect">install from source</a>.</p>
+            <p>Download the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/FPWIN-MCP-0.26.0-win-x64-portable.zip">portable package</a>, check its <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/SHA256SUMS">SHA-256 checksum</a> and extract it. Open PowerShell in the folder containing <code>runtime</code>. With Python installed, you can also use the <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/FPWIN-MCP-0.26.0-win-amd64-cpython312-offline.zip">CPython 3.12 offline kit</a> or <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#connect">install from source</a>.</p>
           </li>
           <li>
             <h3>Choose what your assistant can do</h3>

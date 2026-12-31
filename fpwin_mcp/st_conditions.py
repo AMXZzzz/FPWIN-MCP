@@ -8,14 +8,14 @@ from .project import check
 ALL = 0xFFFF
 MASKS = (0xFF00, 0xF0F0, 0xCCCC, 0xAAAA)
 CONTROL = re.compile(r"\b(?:IF|THEN|ELSIF|ELSE|END_IF)\b|;", re.I)
-TOKEN = re.compile(r"[^\W\d]\w*|[()]")
+TOKEN = re.compile(r"BOOL#(?:TRUE|FALSE)\b|[^\W\d]\w*|<>|[=()]", re.I)
 
 
 def _condition(expr, names, allowed):
     tokens = TOKEN.findall(expr)
     check(
         0 < len(tokens) <= 48 and re.sub(r"\s+", "", expr) == "".join(tokens),
-        "条件只允许局部 BOOL、括号及逻辑运算",
+        "条件只允许局部 BOOL、布尔常量、括号、逻辑运算及 =、<> 比较",
     )
     stream = iter(tokens)
     look = next(stream, None)
@@ -32,6 +32,8 @@ def _condition(expr, names, allowed):
         key = item.casefold()
         if key == "not":
             return ALL ^ primary()
+        if key in {"true", "bool#true", "false", "bool#false"}:
+            return ALL if key.endswith("true") else 0
         if item == "(":
             result = parse(1)
             check(take() == ")", "布尔表达式括号不匹配")
@@ -46,6 +48,13 @@ def _condition(expr, names, allowed):
 
     def parse(minimum):
         value = primary()
+        # Boolean equality binds tighter than AND. Only one comparison
+        # per term is accepted, unless the user grouped it explicitly.
+        if look in ("=", "<>"):
+            op = take()
+            value ^= primary()
+            if op == "=":
+                value ^= ALL
         precedence = {"or": 1, "xor": 2, "and": 3}
         while look and precedence.get(look.casefold(), 0) >= minimum:
             op = take().casefold()
@@ -111,6 +120,7 @@ def structured_moves(code, bools, local_names, assign):
         take("IF")
         while True:
             test = _condition(take("text"), names, allowed)
+            check(test not in (0, ALL), "条件恒真或恒假，需人工确认")
             take("THEN")
             sequence(mask & test, depth)
             mask &= ALL ^ test

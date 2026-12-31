@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from itertools import accumulate, product
 
 from pydantic import StrictInt
 
@@ -93,7 +94,70 @@ class Recorder:
             self.high_reads += 1
 
 
-def analyze(native, points, inputs, *, external_inputs=None, pulse=None, starts=None, width=1):
+def _variants(inputs, profiles, starts):
+    if profiles is None:
+        return [(None, inputs)]
+    check(
+        isinstance(profiles, dict) and profiles and len(profiles) * len(starts) <= 16,
+        "timing_profiles 需要非空对象，时序方案数与脉冲起点数乘积不得超过 16",
+    )
+    cases = []
+    for name, profile in profiles.items():
+        check(
+            isinstance(name, str)
+            and name.strip() == name
+            and 0 < len(name) <= 64
+            and isinstance(profile, dict)
+            and profile
+            and profile.keys() <= {"elapsed_ms", "zero_timer_mode"},
+            "时序方案只接受 elapsed_ms 或 zero_timer_mode",
+        )
+        cases.append((name, inputs | profile))
+    return cases
+
+
+def _observed(points, observations, n):
+    if observations is None:
+        return
+    check(
+        isinstance(observations, list)
+        and len(observations) == n
+        and any(observations)
+        and all(
+            isinstance(row, dict)
+            and row.keys() <= set(points)
+            and all(type(v) in (bool, int) for v in row.values())
+            for row in observations
+        ),
+        "observed 与 scans 等长，至少提供一项观察点读数，未采样的扫描用空对象",
+    )
+
+
+def _compare(observed, snapshots):
+    first = None
+    count = 0
+    for i, (row, predicted) in enumerate(zip(observed, snapshots, strict=True), 1):
+        for name, value in row.items():
+            check(type(value) is type(predicted[name]), f"第 {i} 扫 {name} 观测类型不一致")
+            if predicted[name] != value:
+                count += 1
+                if first is None:
+                    first = dict(cycle=i, point=name, observed=value, predicted=predicted[name])
+    return dict(mismatch_count=count, first_mismatch=first)
+
+
+def analyze(
+    native,
+    points,
+    inputs,
+    *,
+    external_inputs=None,
+    pulse=None,
+    starts=None,
+    width=1,
+    timing_profiles=None,
+    observed=None,
+):
     check(
         isinstance(inputs, dict)
         and isinstance(inputs.get("bit_values"), dict)
@@ -166,10 +230,26 @@ def analyze(native, points, inputs, *, external_inputs=None, pulse=None, starts=
     cases = []
     baseline = None
     changed = set()
-    for start in starts:
+    _observed(points, observed, n)
+    variants = _variants(inputs, timing_profiles, starts)
+    by_start = {}
+    by_profile = {}
+    profile_sensitive = set()
+    pulse_sensitive = set()
+    for (profile, parameters), start in product(variants, starts):
         recorder = Recorder(external_inputs, pulse, start, width)
-        result = tr.trace_project(native, points=points, limit=n, observer=recorder, **deepcopy(inputs))
+        result = tr.trace_project(
+            native, points=points, limit=n, observer=recorder, **deepcopy(parameters)
+        )
         snapshots = [item["values"] for item in result["items"]]
+        check(len(snapshots) == n, "仿真扫描不完整")
+        same_start = by_start.setdefault(start, snapshots)
+        same_profile = by_profile.setdefault(profile, snapshots)
+        times = (
+            list(accumulate(parameters["elapsed_ms"]))
+            if parameters.get("elapsed_ms") is not None
+            else None
+        )
         if baseline is None:
             baseline = snapshots
             order = result["program_order"]
@@ -181,14 +261,36 @@ def analyze(native, points, inputs, *, external_inputs=None, pulse=None, starts=
                 if ref[point] != cur[point]:
                     first.setdefault(point, i)
                     changed.add(point)
+                if same_start[i - 1][point] != cur[point]:
+                    profile_sensitive.add(point)
+                if same_profile[i - 1][point] != cur[point]:
+                    pulse_sensitive.add(point)
+        extra = {}
+        if "position_note" in result:
+            extra.update(
+                position_note=result["position_note"], position_events=result["position_events"]
+            )
+        if result.get("serial_warnings"):
+            extra["serial_warnings"] = result["serial_warnings"]
+        if profile is not None:
+            extra.update(
+                profile=profile,
+                assumptions=result.get("assumptions", {}),
+                zero_timer_mode=parameters.get("zero_timer_mode", "strict"),
+                duration_ms=times[-1] if times else None,
+            )
+        if observed is not None:
+            extra.update(_compare(observed, snapshots))
         cases.append(
             dict(
+                **extra,
                 start=start,
                 final=snapshots[-1],
                 first_difference=first,
                 transitions=[
                     dict(
                         cycle=i + 1,
+                        **(dict(at_ms=times[i]) if times else {}),
                         values={
                             key: v for key, v in row.items() if i == 0 or snapshots[i - 1][key] != v
                         },
@@ -222,7 +324,14 @@ def analyze(native, points, inputs, *, external_inputs=None, pulse=None, starts=
         program_order=order,
         unresolved_steps=unresolved,
         isolated=any(inputs.get(k) is not None for k in ("programs", "subroutine", "network_range")),
-        assumptions=assumptions,
+        assumptions=assumptions if timing_profiles is None else {"per_case": True},
+        profile_sensitive_points=sorted(profile_sensitive - {pulse}),
+        pulse_sensitive_points=sorted(pulse_sensitive - {pulse}),
+        matching_cases=None
+        if observed is None
+        else [
+            dict(profile=c.get("profile"), start=c["start"]) for c in cases if not c["mismatch_count"]
+        ],
         timing_sensitive_points=sorted(changed - {pulse}),
         final_sensitive_points=[
             key for key in points if key != pulse and len({case["final"][key] for case in cases}) > 1
@@ -241,8 +350,11 @@ def register(tool, read, ws):
         starts: list[StrictInt] | None = None,
         width: StrictInt = 1,
         spec: dict | None = None,
+        timing_profiles: dict[str, dict] | None = None,
+        observed: list[dict] | None = None,
     ) -> dict[str, object]:
-        """离线扫描比较脉冲到达时刻、未采到的脉冲和同一扫描异值覆盖。inputs 使用 trace_gr7_program 的 bit_values、scans、elapsed_ms 等。external_inputs 可逐扫写入普通 R、X 及 DT；pulse 如 X0 或 R702，starts 如 [1,2]，width 单位为扫描。省略 programs 按文件顺序联合执行所有启用块。可传合成 spec，禁止接入实机。"""
+        """离线扫描比较脉冲时刻、K0 假设、轴位置和同扫写入覆盖。inputs 使用 trace_gr7_program 的 bit_values、scans 等。external_inputs 逐扫提供 R、X 或 DT，pulse 如 X0，starts 如 [1,2]，width 单位为扫描。
+        timing_profiles 按名称分别覆盖 elapsed_ms、zero_timer_mode。与脉冲组合最多 16 例。observed 按扫描给出 points 的观测值，漏采行用 {}。只比较假设，不连接 PLC。省略 programs 联合执行启用块。"""
         from .fpx_project import _prepare
 
         native = _prepare(spec)[1] if spec is not None else ws.fpx()
@@ -254,4 +366,6 @@ def register(tool, read, ws):
             pulse=pulse,
             starts=starts,
             width=width,
+            timing_profiles=timing_profiles,
+            observed=observed,
         )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -118,6 +119,7 @@ def stage(folder, runtime, wheel, wheels):
         "verify_v023_dev2.py",
         "verify_v023_dev3.py",
         "verify_v025.py",
+        "verify_v026.py",
         "verify_project_tools.py",
         "verify_gr7_scans.py",
         "verify_gr7_readback.py",
@@ -151,6 +153,7 @@ def stage(folder, runtime, wheel, wheels):
         "v023.md",
         "v024.md",
         "v025.md",
+        "v026.md",
         "v023-dev0.md",
         "v023-dev1.md",
         "v023-dev2.md",
@@ -164,17 +167,25 @@ def stage(folder, runtime, wheel, wheels):
     ):
         # Tests and historical development notes stay in the source kit.
         text = (HERE / "docs" / guide).read_text(encoding="utf-8")
-        source = f"https://github.com/AMXZzzz/FPWIN-MCP/blob/v{__version__}/"
-        text = text.replace("](../tests/", f"]({source}tests/")
-        for note in ("v021-offline.md", "v021-dev5.md"):
-            text = text.replace(f"]({note}", f"]({source}docs/{note}")
+        if ".dev" in __version__:
+            # Local development builds have no corresponding public source tag.
+            text = re.sub(
+                r"\[([^\]]+)\]\((\.\./tests/[^)]+|v021-(?:offline|dev5)\.md[^)]*)\)",
+                r"\1 (\2)",
+                text,
+            )
+        else:
+            source = f"https://github.com/AMXZzzz/FPWIN-MCP/blob/v{__version__}/"
+            text = text.replace("](../tests/", f"]({source}tests/")
+            for note in ("v021-offline.md", "v021-dev5.md"):
+                text = text.replace(f"]({note}", f"]({source}docs/{note}")
         (folder / "docs" / guide).write_text(text, encoding="utf-8", newline="\n")
     # The guide lives in docs/ in the source tree, one level higher in the ZIP.
     guide = (HERE / "docs/portable.md").read_text(encoding="utf-8")
     if ".dev" in __version__:
         guide = (
             f"# FPWIN-MCP {__version__} Windows x64 开发包\n\n"
-            "[本版使用说明与验收范围](./v025.md)\n" + guide.split("\n", 1)[1]
+            "[版本验证范围](./v026.md)\n" + guide.split("\n", 1)[1]
         )
     (folder / "README.md").write_text(guide.replace("](./", "](docs/"), encoding="utf-8")
     (folder / "demo-check.cmd").write_text(
@@ -224,6 +235,12 @@ def verify(folder):
         if result["version"] != __version__ or len(result["tools"]) != expected:
             raise RuntimeError("Unexpected tool list or version")
         print(result["server"], result["version"], expected)
+    verify_examples(folder)
+
+
+def verify_examples(folder):
+    """Run only local file and simulation examples, independently of the environment probe."""
+    engine = folder / "runtime/python.exe"
     for example in ("native_copy", "new_project", "verify_v018", "verify_v019", "verify_v020"):
         demo = json.loads(
             subprocess.check_output(
@@ -293,6 +310,7 @@ def verify(folder):
         ["examples/verify_v023_dev2.py"],
         ["examples/verify_v023_dev3.py"],
         ["examples/verify_v025.py"],
+        ["examples/verify_v026.py"],
         ["examples/verify_project_tools.py"],
     ):
         report = json.loads(
@@ -341,6 +359,17 @@ def verify(folder):
                 or report["hardware_access"]
             ):
                 raise RuntimeError("Unexpected GR7 serial verification result")
+        elif cmd[0] == "examples/verify_v026.py":
+            if (
+                report["read_tools"] != READ_ONLY_TOOLS
+                or report["copy_tools"] != COPY_MODE_TOOLS
+                or report["ide_tools"] != IDE_MODE_TOOLS
+                or not report["source_preserved"]
+                or report["indexed_round_trip"] != 0x1234
+                or report["linked_transitions"] != 4
+                or report["matched"] != [{"profile": "late", "start": 2}]
+            ):
+                raise RuntimeError("Unexpected GR7 or SFC verification result")
         elif cmd[0] == "examples/verify_project_tools.py":
             if (
                 report["with_ide"] != IDE_MODE_TOOLS

@@ -1,5 +1,7 @@
 # 用本机 Pro7 导入 GR7、编译副本及导出工程
 
+> [v0.26.0 变量 CSV 核验流程](v026.md#变量-csv) 需要显式启用 `--pro7-ide`。导入后重新导出并比对，再用 `save_pro7_ide_csv_copy` 从原始声明生成副本。另存后仍要在原厂 IDE 全编译。
+
 FPWIN-MCP 在 Windows 上调用已安装的 Control FPWIN Pro 7.7.4 或 7.7.5，执行固定任务。`import_gr7_project` 从 `.fpx` 副本生成 `.pro`。`compile_project` 对已保存的 `.pro` 副本执行[编译全部](https://infohub.industry.panasonic.eu/data/fpwin/en/topics/t-0000014383.html)。v0.20.0 还可用 `export_pro7_project` 生成工程快照与 ASC。任务单独发起，每次都需要核对 Pro7 的执行确认框。
 
 `--doctor` 会比对启动器与实际 MCP 服务的版本，并返回 `pro7` 环境报告。也可直接调用 `get_pro7_status()`。`components` 列出 `sc_app.dll`、`sc_base.dll`、`mew_lib.dll`、`fp2asc.dll` 和 `us_cg.dll` 的文件版本。`match` 表示与本机 IDE 版本相同，`different`、`missing`、`unreadable` 分别提示版本不同、文件缺失或版本不可读。此检查只读取版本信息，不加载厂商组件。仅根据文件版本无法确认 IDE 能否启动或编译。

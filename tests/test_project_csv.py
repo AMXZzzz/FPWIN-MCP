@@ -133,6 +133,7 @@ class Variables(unittest.TestCase):
                     "verify_pro7_ide_csv",
                     "inspect_pro7_ide_import",
                     "import_pro7_ide_csv",
+                    "save_pro7_ide_csv_copy",
                 },
             )
             self.assertEqual((await enabled.call_tool("get_pro7_windows", {}))[1]["state"], "idle")

@@ -125,11 +125,21 @@ def inventory(query=""):
                 112,
                 113,
             )
+        elif code in (10, 11, 80, 81):
+            item["note"] = {
+                10: "直接 DT 块，或变址 DT 块。变址时源首尾前缀相同，长度 1..256 字，目标可独立变址。",
+                11: "K、DT..DT 或 WR..WR。变址 DT 区间须同前缀、非负 K 和 1..256 字。",
+                80: "DT 转 DT 或 DT 与 I0..ID 互转，输入整数，输出 BCD。",
+                81: "DT 转 DT 或 DT 与 I0..ID 互转，输入 BCD，输出整数。",
+            }[code]
+            item["parallel_authoring"] = True
+            item["editable_operands"] = list(range(1, argc + 1))
+            item["edit_scope"] = "仅修改已核对的同类同宽字段，不更换变址前缀。"
         elif code in (64, 73, 74, 95, 159):
             item["note"] = {
                 64: "H 控制字、两个直接或变址 DT 块，比较结果在 R900B。变址需提供对应 I 寄存器。",
-                73: "DT、H、DT，模拟正向 1..4 字节。",
-                74: "DT、H、DT，模拟正向 2/4/6/8 个字符。",
+                73: "直接或变址 DT、H、直接或变址 DT，模拟正向 1..4 字节。",
+                74: "直接或变址 DT、H、直接或变址 DT，模拟正向 2/4/6/8 个字符。",
                 95: "固定保留 12 个 ASCII 字符及字符串索引，允许修改连续 6 字的 DT 目标起点。",
                 159: "DT、DT/K0、K0..K3。可新建或整网重画，fp_xh 模型离线模拟四个端口，需显式提供应答。",
             }[code]
@@ -140,7 +150,7 @@ def inventory(query=""):
             item["editable_operands"] = [2] if code == 95 else [1, 2, 3]
             if code != 95:
                 item["edit_scope"] = (
-                    "只改已核对的同类同宽操作数。F64 保持变址前缀。F159 的固定 K0 长度不可改，以实际网络中返回的可编辑字段为准。"
+                    "只改已核对的同类同宽操作数。F64、F73 和 F74 保持变址前缀。F159 的固定 K0 长度不可改，以实际网络中返回的可编辑字段为准。"
                 )
         rows.append(item)
     return result | dict(items=rows)

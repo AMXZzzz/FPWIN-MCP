@@ -12,7 +12,7 @@ from collections import Counter
 
 from . import fpx_catalog
 from .fpx import BASES, CELL, STACK_HINTS, addr
-from .fpx_data import DT_STEPS, direct_layout
+from .fpx_data import DT_STEPS, direct_layout, indexed_end
 from .fpx_runtime import TIMED
 from .project import check
 
@@ -296,7 +296,7 @@ def _text_form(code, cells):
     if code == 64:
         return kinds[0] == (42, 0x2000) and all(d == 21 and f in DT_PAIRS for d, f in kinds[1:])
     if code in (73, 74):
-        return kinds == [(21, 0), (42, 0x2000), (21, 0)]
+        return kinds[1] == (42, 0x2000) and all(d == 21 and f in DT_PAIRS for d, f in kinds[::2])
     if code == 159:
         return (
             kinds[0] == (21, 0)
@@ -533,20 +533,27 @@ def _record(group, words=None, *, logic=None, literal=None):
                 d == 21
                 and flags not in (0, 0x100, 0x150)
                 and (
-                    name not in ("F0", "CMP", "F64") or any(_signed_k16(c[0], c[3], c[5]) for c in group)
+                    name not in ("F0", "CMP", "F10", "F11", "F64", "F73", "F74")
+                    or any(_signed_k16(c[0], c[3], c[5]) for c in group)
                 )
             )
             or (_signed_k16(v, d, flags) and not signed_operand_allowed(name, group))
             or _signed_k32(v, d, flags)
         )
-        if name in ("F10", "F80", "F81") and _data_variant(int(name[1:]), group[1:]):
-            read_only = True
         if name != "LOOP" and not read_only and (d != 45 or flags == 0x4000):
             spans.append(dict(index=len(operands) + 1, cell=index, start=len(data), size=len(block)))
         operands.append(text)
         data.extend(block)
     if len(data) > expected:
         return None
+    if name in ("F10", "F11") and any(c[3] == 21 and c[5] for c in group[1:]):
+        try:
+            indexed_end(group[0][0], [(c[0], c[2], c[3], c[5]) for c in group[1:]])
+        except ValueError:
+            spans = []
+    elif name == "F10" and _data_variant(10, group[1:]):
+        # Retain existing direct overlapping copies verbatim.
+        spans = []
     if name in ("F64", "F73", "F74"):
         from . import fpx_text
 
@@ -977,6 +984,11 @@ def set_operand(native, name, number, offset, index, operand):
     check(block and len(block) == part["size"] and value != origin[0], "超出原位宽或操作数没有变化")
     grid, words = bytearray(net.image[12:]), bytearray(net.words)
     struct.pack_into(">Q", grid, pos * 20, value)
+    if item["mnemonic"] == "F10":
+        first = pos - part["cell"]
+        fields = [CELL.unpack_from(grid, 20 * (first + k)) for k in (1, 2, 3)]
+        if not any(c[5] for c in fields):
+            direct_layout(10, [c[0] for c in fields])
     if item["mnemonic"] == "F11":
         first = pos - part["cell"]
         start, end = (CELL.unpack_from(grid, 20 * (first + k)) for k in (2, 3))
@@ -991,13 +1003,12 @@ def set_operand(native, name, number, offset, index, operand):
 
         args = item["operands"].copy()
         args[index - 1] = field(value, dev, flags)
-        fpx_text.layout(dict(mnemonic=item["mnemonic"], operands=args))
+        fpx_text.check_layout(dict(mnemonic=item["mnemonic"], operands=args), native.profile)
     if item["mnemonic"] == "F95":
-        from .fpx_motion import PROFILES
+        from .fpx_words import dt_limit
 
-        check(
-            value + 6 <= (32765 if native.profile in PROFILES else 65536), "F95 目标需要六个连续 DT 字"
-        )
+        last = dt_limit(native.profile)
+        check(last is not None and value + 5 <= last, "F95 目标需要机型支持的六个连续 DT 字")
     if item["mnemonic"] == "F159" and index == 3:
         check(0 <= value <= 3, "F159 端口仅允许 K0..K3")
         item["port"] = value

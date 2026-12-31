@@ -185,6 +185,81 @@ def splice(native, name, number, remove_count, networks, allow_relocation=False)
     )
 
 
+def _control_graph(native, blocks):
+    """Require a complete, relocatable graph, including PB-local metadata."""
+    from . import fpx_calls
+    from .fpx_process import PROCESS_KEYS, processes
+    from .gr7_audit import audit
+
+    steps = False
+    for i, (block, nets) in enumerate(zip(blocks, native.networks, strict=True), 1):
+        check(all(block.local[k] == bytes(32) for k in (60, 61, 63)), f"PB{i} 含未核对的局部表")
+        notes = _notes(block.local[62], block.records)
+        for j, net in enumerate(nets):
+            if j in notes:
+                continue
+            row = _definition(net, processes=True)
+            check(row is not None, f"PB{i} 第 {j + 1} 网含未知控制或特殊图形，不能重排")
+            steps |= bool(row.keys() & PROCESS_KEYS)
+    report = fpx_calls.validate_project(native)
+    if steps:
+        info = processes(native, view="process_issues", limit=1)
+        check(
+            not info["renumber_blockers"] and info["starts"] and info["ends"],
+            f"步进控制不完整 {info['items']}",
+        )
+        report["processes"] = info["processes"]
+    duplicates = audit(native, limit=1)["duplicate_groups"]
+    check(not any(duplicates.values()), f"存在重复定义 {duplicates}")
+    return report
+
+
+def control_splice(native, ranges):
+    """Apply disjoint original-coordinate ranges, then link the whole project once."""
+    check(isinstance(ranges, list) and 1 <= len(ranges) <= 32, "控制流编辑需要 1..32 段")
+    blocks = _blocks(native)
+    before = _control_graph(native, blocks)
+    edits = {}
+    total = 0
+    for part in ranges:
+        check(
+            isinstance(part, dict)
+            and set(part) == {"name", "number", "remove_count", "networks"}
+            and isinstance(part["name"], str)
+            and isinstance(part["networks"], list),
+            "每段需指定 name、number、remove_count、networks",
+        )
+        i = native.index(part["name"])
+        check(native.programs[i]["enabled"], "只支持已启用 PB")
+        number, count, rows = part["number"], part["remove_count"], part["networks"]
+        _range(number, 1, len(blocks[i].records) + 1)
+        _range(count, 0, len(blocks[i].records) - number + 1)
+        total += count + len(rows)
+        check((rows or count) and total <= 512, "每段须有修改，增删合计最多 512 个网络")
+        records, notes = _new_networks(rows, allow_processes=True) if rows else ([], {})
+        inserted = [(record, notes.get(n)) for n, record in enumerate(records)]
+        edits.setdefault(i, []).append((number - 1, count, inserted))
+    affected = []
+    for i, parts in sorted(edits.items()):
+        block = blocks[i]
+        notes = _notes(block.local[62], block.records)
+        current = [(record, notes.get(n)) for n, record in enumerate(block.records)]
+        boundary = len(current) + 1
+        for pos, count, inserted in sorted(parts, key=lambda part: part[0], reverse=True):
+            check(pos < boundary and pos + count <= boundary, "同一 PB 的原始位置重复或区间重叠")
+            check(not any(note for _, note in current[pos : pos + count]), "请单独处理原有注释网络")
+            check(current[pos : pos + count] != inserted, "区间内容没有变化")
+            current[pos : pos + count] = inserted
+            boundary = pos
+            affected.append(
+                dict(pb=i + 1, original_network=pos + 1, removed=count, inserted=len(inserted))
+            )
+        _set(block, current)
+    binary, new = rebuild(native, blocks)
+    after = _control_graph(new, _blocks(new))
+    return binary, new, dict(ranges=affected, before=before, after=after, requires_gr7_review=True)
+
+
 def transfer(native, action, name, number, count, target, position, allow_relocation=False):
     """Move or copy an intact range; position is measured after removal, starting at 1."""
     check(

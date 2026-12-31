@@ -18,7 +18,7 @@ from .asc import AscProject
 from .compile_report import BODY, summarize
 from .components import MODULES, diagnose
 from .configuration import changed_keys, only_type_time_changed
-from .gr7_ladder import program, scan
+from .gr7_ladder import imported_program, scan
 from .manual_index import installations
 from .project import LADDERS, VERSION, VERSIONS, Project, check, digest, network_type, networks
 from .workspace import Workspace, read_file, read_project
@@ -334,7 +334,7 @@ def finish(operation, folder, script, source, ide_version=VERSION):
         )
         converted = Project(artifact(folder, "imported.pro", 128 * 1024 * 1024))
         check(not converted.libraries, "导入结果含未验证的外部库")
-        stats = program(converted)
+        stats = imported_program(converted)
         return converted, common | dict(
             state="converted",
             compiled_by_mcp=False,

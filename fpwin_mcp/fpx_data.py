@@ -1,4 +1,4 @@
-"""Direct DT arithmetic and block instructions. WUME-FP0RPGR-01 chapters 10, 12 and 15."""
+"""DT arithmetic and block instructions. WUME-FP0RPGR-01 chapters 10, 12 and 15."""
 
 from .fpx_words import block_words, dt, signed
 from .project import check
@@ -31,6 +31,27 @@ BCD = {f"F{i}" for i in BCD_STEPS}
 BLOCK = {f"F{i}" for i in BLOCK_STEPS}
 WIDE = {41, 43, 46, 48, 51, 53, 56, 58, 82, 83}
 DT_STEPS = BLOCK_STEPS | BCD_STEPS
+
+
+def indexed_end(code, args):
+    """Last base DT for an indexed form, before applying runtime offsets.
+
+    Each operand is (value, mode, device, flags), as in the parallel assembler.
+    """
+    if code in (80, 81):
+        check({a[2:] for a in args} == {(21, 0), (29, 0)}, f"F{code} 需要直接 DT 和变址寄存器")
+        return next(a[0] for a in args if a[2] == 21)
+    first, last = args[:2] if code == 10 else args[1:]
+    delta = last[0] - first[0]
+    check(
+        first[2] == 21 and first[2:] == last[2:] and 0 <= delta < 256,
+        f"变址 F{code} 区间须同前缀且为 1..256 字",
+    )
+    if code == 11:
+        check(args[0][2:] == (40, 0x2000) and args[0][0] <= 65535, "变址 F11 仅支持非负 K")
+        return last[0]
+    check(args[2][2] == 21 and args[2][0] + delta <= 65535, "变址 F10 目标超出 DT 范围")
+    return max(last[0], args[2][0] + delta)
 
 
 def direct_layout(code, numbers):

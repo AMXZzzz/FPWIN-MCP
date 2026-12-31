@@ -32,6 +32,8 @@ DIALOG = {
     "进行项目编译": "compile",
     "Compile project": "compile",
 }
+CSV_QUESTION = {"导入CSV文件", "Import CSV file"}
+CSV_PROGRESS = {"Control FPWIN Pro7", "Control FPWIN Pro 7"}
 
 
 def _menu_supported(exe, command=EXPORT_ALL):
@@ -120,9 +122,31 @@ class Windows:
         )
         if dialogs or not gui.IsWindowEnabled(h):
             state.update(state="blocked", dialog="other")
+            if len(dialogs) == 2:
+                # 7.7.5 displays a five-button question owned by a disabled
+                # progress window. Neither the title nor button ID alone suffices.
+                prompts = [d for d, t in dialogs if t in CSV_QUESTION]
+                progress = [d for d, t in dialogs if t in CSV_PROGRESS]
+                if len(prompts) == len(progress) == 1:
+                    child, parent = prompts[0], progress[0]
+                    if (
+                        gui.GetWindow(parent, 4) == h
+                        and gui.GetWindow(child, 4) == parent
+                        and not gui.IsWindowEnabled(parent)
+                        and gui.IsWindowEnabled(child)
+                    ):
+                        try:
+                            name, _ = self._replacement(proc, child)
+                        except (ValueError, OSError):
+                            pass
+                        else:
+                            state.update(dialog="replace", variable=name)
+                            return state, (h, parent, child)
             if len(dialogs) == 1 and gui.GetWindow(dialogs[0][0], 4) == h:
                 child, title = dialogs[0]
                 state["dialog"] = DIALOG.get(title, "other")
+                if title in CSV_PROGRESS and not gui.IsWindowEnabled(h):
+                    state["dialog"] = "progress"
                 if title in {"警告", "确认", "Warning", "Confirmation", "Control FPWIN Pro 7"}:
                     try:
                         name, _ = self._replacement(proc, child)
@@ -180,28 +204,36 @@ class Windows:
 
         def collect(child, _):
             if gui.IsWindowVisible(child):
-                check(self._owned(proc, child) and len(controls) < 4, "替换窗口控件异常")
+                check(self._owned(proc, child) and len(controls) < 7, "替换窗口控件异常")
                 controls.append((gui.GetClassName(child).lower(), gui.GetDlgCtrlID(child), child))
             return True
 
         gui.EnumChildWindows(dialog, collect, None)
         buttons = {i: h for cls, i, h in controls if cls == "button"}
-        labels = [h for cls, i, h in controls if cls == "static" and i in {-1, 65535}]
+        native = gui.GetWindowText(dialog) in CSV_QUESTION
+        labels = [
+            h for cls, i, h in controls if cls == "static" and i in ({5459} if native else {-1, 65535})
+        ]
+        expected = {1, 2, 7, 5457, 5458} if native else {6, 7}
+        icon = 5430 if native else 20
+        icons = sum(cls == "static" and i == icon for cls, i, _ in controls)
         check(
-            set(buttons) == {6, 7}
+            set(buttons) == expected
             and len(labels) == 1
-            and len(controls) == 3 + sum(cls == "static" and i == 20 for cls, i, _ in controls),
+            and icons <= 1
+            and len(controls) == len(expected) + 1 + icons,
             "仅允许单个变量的是/否确认框",
         )
+        yes = buttons[1 if native else 6]
         question = _read_text(labels[0]).strip().replace("\r\n", "\n")
         match = next((m for pattern in REPLACE if (m := pattern.fullmatch(question))), None)
         check(
             match
-            and gui.IsWindowEnabled(buttons[6])
-            and _read_text(buttons[6]).replace("&", "").strip() in {"是(Y)", "是", "Yes"},
+            and gui.IsWindowEnabled(yes)
+            and _read_text(yes).replace("&", "").strip() in {"是(Y)", "是", "Yes"},
             "未识别变量替换提示",
         )
-        return match[1], buttons[6]
+        return match[1], yes
 
     def respond(self, proc, path, handles, action, target):
         import ctypes
@@ -213,7 +245,10 @@ class Windows:
         def verify():
             state, actual = self.observe(proc, path)
             check(
-                actual == handles and len(actual) == 2 and state.get("dialog") == action, "对话框已变化"
+                actual == handles
+                and (len(actual) == 2 or (action == "replace" and len(actual) == 3))
+                and state.get("dialog") == action,
+                "对话框已变化",
             )
             return actual[-1]
 
@@ -258,6 +293,11 @@ class Windows:
         gui.PostMessage(button, 0x00F5, 0, 0)
 
 
+def _identity(path):
+    s = path.stat()
+    return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns)
+
+
 class Session:
     def __init__(self, ws, backend=None):
         check(not ws.read_only and ws.output, "IDE 窗口功能需要副本输出目录")
@@ -267,7 +307,7 @@ class Session:
         self.key = self.ticket = self.snapshot = None
         self.target = None
 
-    def open(self, expected_sha256):
+    def open(self, expected_sha256, prepare_csv_import=False):
         ws = self.ws
         check(not self.proc or self.proc.poll() is not None, "上个 IDE 副本仍在运行")
         check(
@@ -279,6 +319,7 @@ class Session:
         )
         ws._unchanged()
         check(ws.current.sha256 == expected_sha256, "源文件摘要已变化")
+        staged = ide_csv.rehearsal(ws.current) if prepare_csv_import else ws.current
         exe, version = pro7.locate()
         check(version == ws.current.version, "请使用与工程相同版本的 Pro7，避免自动升级")
         check(pro7.LOCK.acquire(blocking=False), "其他离线任务正在运行")
@@ -286,24 +327,30 @@ class Session:
             check(pro7.idle(), "请先保存并关闭已有 Pro7 会话")
             copy = ws._publish(
                 "IDE_" + secrets.token_hex(8),
-                ws.current,
+                staged,
                 dict(
                     operation="pro7_ide_copy",
                     source_sha256=expected_sha256,
-                    sha256=expected_sha256,
+                    sha256=staged.sha256,
+                    temporary_gvl_alias=staged is not ws.current,
                     libraries={},
                 ),
             )
             self.path = Path(copy["path"])
             self.project = ws.current
+            self.source_path = ws.path
+            self.staged_sha256 = staged.sha256
+            self.reserved = ide_csv.reserves_gvl(staged)
             self.supported = _menu_supported(exe)
             self.import_supported = _menu_supported(exe, IMPORT_ALL)
-            self.proc = self.backend.launch(exe, self.path, expected_sha256)
+            self.proc = self.backend.launch(exe, self.path, staged.sha256)
         finally:
             pro7.LOCK.release()
         self.key = secrets.token_hex(16)
         self.target = self.ticket = self.snapshot = None
         self.baseline = self.imported = self.recheck = self.preview = None
+        self.export_identity = None
+        self.applied_plan = self.matched_csv = None
         return self.status()
 
     def _observe(self):
@@ -329,6 +376,9 @@ class Session:
             window_token=self.ticket,
             path=str(self.path),
             source_sha256=self.project.sha256,
+            staged_sha256=self.staged_sha256,
+            temporary_gvl_alias=self.staged_sha256 != self.project.sha256,
+            requires_csv_preparation=self.reserved,
             export_supported=self.supported,
             import_supported=self.import_supported,
             import_requested=self.imported is not None,
@@ -358,6 +408,7 @@ class Session:
         check(target.resolve() == target and not target.exists(), "目标路径已变化")
         if verify_import:
             check(self.imported is not None, "尚未申请原生导入")
+            self.matched_csv = None
             self.recheck = target
         else:
             check(not self.target, "本次会话已有原始导出")
@@ -369,6 +420,11 @@ class Session:
             state, ids = self._observe()
             if state["state"] == "exited":
                 break
+            # The native menu disables its frame before creating the common
+            # dialog and while compiling. Never act during that interval.
+            if ids == handles and state["state"] == "blocked" and state.get("dialogs") == 0:
+                time.sleep(0.15)
+                continue
             kind = state.get("dialog")
             if kind:
                 if kind not in {"compile", "export"} or (kind == "compile" and not allow_compile):
@@ -397,18 +453,25 @@ class Session:
         expected = self.imported if verify_import else self.project
         report, _ = project_csv.plan(expected, {}, text, expected_path=self.path)
         matched = not report["can_save"]
+        if native_export and verify_import and matched and self.applied_plan:
+            self.matched_csv = digest(data)
         if native_export and not verify_import and matched and self.baseline is None:
+            self.export_identity = _identity(self.path)
             self.baseline = data
         saved = {}
         if verify_saved_copy:
             check(verify_import and matched, "请先完成原生导入并重新导出核对")
             check(self.path.resolve() == self.path, "副本路径已变化")
-            actual = Project(read_file(self.path))
+            try:
+                actual = Project(read_file(self.path))
+            except PermissionError as exc:
+                raise ValueError("Pro7 独占副本，请保存并关闭该测试副本后，在同一 MCP 会话复核") from exc
             saved = pro7.check_contents(expected, actual) | dict(
                 saved_copy_verified=True, saved_sha256=actual.sha256, requires_full_compile=True
             )
         return dict(
             verified=matched,
+            can_save_checked_copy=bool(verify_import and matched and self.matched_csv == digest(data)),
             against="import_plan" if verify_import else "original",
             **saved,
             csv_path=str(target),
@@ -418,15 +481,76 @@ class Session:
             session_id=self.key,
         )
 
+    def _source_unchanged(self):
+        check(
+            self.ws.path == self.source_path
+            and not self.ws.dirty
+            and self.ws.current.sha256 == self.project.sha256,
+            "当前工程或草稿已变化，请重新预览",
+        )
+        self.ws._unchanged()
+
+    def save_checked(self, session_id, plan_sha256, name):
+        """Use the checked declarations, never the mutable IDE file or its reassigned IDs."""
+        check(
+            session_id == self.key
+            and self.applied_plan
+            and self.applied_plan == plan_sha256
+            and self.matched_csv
+            and self.recheck,
+            "需要按同一计划完成原生导入和重新导出核对",
+        )
+        self._source_unchanged()
+        check(self.recheck.resolve() == self.recheck and self.recheck.is_file(), "复核表路径已变化")
+        data = read_file(self.recheck, 1024004)
+        check(digest(data) == self.matched_csv, "复核表已变化，请重新导出")
+        info, candidate = project_csv.plan(
+            self.project, {}, data.decode("utf-16"), expected_path=self.path
+        )
+        check(
+            info["can_save"] and candidate.sha256 == self.imported.sha256, "复核表不能精确复现导入计划"
+        )
+        return self.ws._publish(
+            name,
+            candidate,
+            info
+            | dict(
+                plan_sha256=plan_sha256,
+                verified_native_csv=True,
+                verified_csv_sha256=self.matched_csv,
+                uses_ide_saved_project=False,
+                temporary_gvl_alias=self.staged_sha256 != self.project.sha256,
+            ),
+        )
+
     def _prepare(self, session_id, csv_path):
         check(
             self.import_supported and self.key == session_id and self.baseline and not self.imported,
             "需要本次会话已核对的原始导出及可用导入菜单，每份副本仅可导入一次",
         )
-        check(
-            self.path.resolve() == self.path and digest(read_file(self.path)) == self.project.sha256,
-            "IDE 副本已被另行保存或替换",
-        )
+        check(not self.reserved, "原生导入会创建同名 GVL，请重新打开副本并指定 prepare_csv_import=true")
+        reason = "IDE 副本已被另行保存或替换"
+        check(self.path.resolve() == self.path and _identity(self.path) == self.export_identity, reason)
+        try:
+            current = read_file(self.path)
+        except PermissionError:
+            # Pro7 7.7.5 exclusively opens its private copy and leaves a .bak
+            # of the pre-compile input. Require both the original and this backup.
+            backup = self.path.with_suffix(".bak")
+            state, handles = self._observe()
+            check(
+                state["state"] == "ready"
+                and handles
+                and self.proc.poll() is None
+                and backup.resolve() == backup
+                and backup.is_file()
+                and digest(read_file(backup)) == self.staged_sha256,
+                reason,
+            )
+            check(_identity(self.path) == self.export_identity and self.export_identity[1], reason)
+        else:
+            check(digest(current) == self.staged_sha256, reason)
+        self._source_unchanged()
         edited, _ = self.ws._csv_input(csv_path)
         return ide_csv.prepare(self.project, self.path, self.key, self.baseline, edited)
 
@@ -456,10 +580,15 @@ class Session:
                 state, ids = self._observe()
                 if not ids or ids[0] != handles[0]:
                     break
+                if ids == handles and state["state"] == "blocked" and state.get("dialogs") == 0:
+                    time.sleep(0.15)
+                    continue
                 kind = state.get("dialog")
                 if kind == "import" and not file_sent:
                     self.backend.respond(self.proc, self.path, ids, "import", target)
                     file_sent = True
+                elif kind == "progress" and file_sent:
+                    pass
                 elif kind == "replace" and file_sent:
                     name = state.get("variable")
                     if name not in allowed:
@@ -473,6 +602,8 @@ class Session:
                     break
                 time.sleep(0.15)
         current = self.status()
+        if file_sent and current["state"] == "ready":
+            self.applied_plan = plan_sha256
         return current | dict(
             plan_sha256=plan_sha256,
             import_path=str(target),
@@ -481,7 +612,7 @@ class Session:
             replace_requested=replaced,
             verified=False,
             requires_attention=not file_sent or current["state"] != "ready",
-            next_step="核对窗口。用 export_pro7_ide_csv(verify_import=true) 重新导出并比对，另行保存、全编译副本。",
+            next_step="用 export_pro7_ide_csv(verify_import=true) 重新导出并比对。核对通过后用 save_pro7_ide_csv_copy 保留源工程的声明编号，再全编译。不要直接交付 IDE 工作文件。",
         )
 
 
@@ -493,10 +624,18 @@ def register(app, ws):
     read = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 
     @app.tool(annotations=action)
-    def open_pro7_ide_copy(expected_sha256: str) -> dict[str, object]:
-        """仅按用户要求在空闲 Pro7 打开当前无外部库 .pro 的随机命名隔离副本，不接管已有窗口。"""
+    def open_pro7_ide_copy(
+        expected_sha256: str, prepare_csv_import: StrictBool = False
+    ) -> dict[str, object]:
+        """在空闲 Pro7 打开无外部库的随机命名副本。计划原生导入时指定 prepare_csv_import，允许仅在工作副本临时改名 GVL，避免同名冲突。"""
         with ws.lock:
-            return service.open(expected_sha256)
+            return service.open(expected_sha256, prepare_csv_import)
+
+    @app.tool(annotations=action)
+    def save_pro7_ide_csv_copy(session_id: str, plan_sha256: str, name: str) -> dict[str, object]:
+        """仅在原生导入和重新导出核对通过后，用原工程与已核对的变量表另存副本。保留原列表名及声明编号，仍需全编译。"""
+        with ws.lock:
+            return service.save_checked(session_id, plan_sha256, name)
 
     @app.tool(annotations=read)
     def get_pro7_windows(wait_seconds: StrictInt = 0) -> dict[str, object]:

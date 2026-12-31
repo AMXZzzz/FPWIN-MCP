@@ -23,6 +23,8 @@ OPS = {
     "set_actions": (2, 6),
     "set_condition": (8,),
     "redirect_jump": (9, 10),
+    "insert_jump": (2, 6),
+    "remove_jump": (10,),
     "swap_branches": (13,),
     "reorder_branches": (11,),
     "insert_pair": (2, 6),
@@ -308,6 +310,98 @@ def _exchange_segments(nodes, first, other, count, other_count):
     )
 
 
+def _insert_jump(nodes, source, label, test, ids):
+    """Insert a first-choice jump, retaining the original outgoing transition."""
+    split, first, transition, jump, onward = ids
+    tail = nodes[source]["next"]
+    check(
+        tail in nodes and nodes[tail]["type_code"] == 8 and nodes[tail]["previous"] == source,
+        "新增跳转需要步后的普通转移",
+    )
+    check(test.casefold() != nodes[tail]["name"].strip().casefold(), "跳转和顺序出口条件重复")
+
+    def add(i, code, before=0, after=0, left=0, right=0, name=""):
+        nodes[i] = dict(
+            id=i,
+            type_code=code,
+            kind=sfc.KINDS[code],
+            name=name,
+            previous=before,
+            next=after,
+            left=left,
+            right=right,
+        )
+
+    add(split, 11, before=source, right=first)
+    add(first, 13, after=transition, left=split, right=onward)
+    add(transition, 8, before=first, after=jump, name=test)
+    add(jump, 10, before=transition, name=nodes[label]["name"])
+    add(onward, 13, after=tail, left=first)
+    nodes[source]["next"], nodes[tail]["previous"] = split, onward
+    return dict(
+        jump=jump, transition=transition, condition=test, label_id=label, continuation=tail, split=split
+    )
+
+
+def _remove_jump(nodes, jump, remove_label):
+    """Collapse exactly the two-lane pattern above. Never discard a separate body."""
+    check(type(remove_label) is bool, "remove_label 须为布尔值")
+
+    def expect(i, code):
+        check(i in nodes and nodes[i]["type_code"] == code, "只能删除一条跳转和一条顺序出口的选择组")
+        return nodes[i]
+
+    trans = expect(jump["previous"], 8)
+    left = expect(trans["previous"], 13)
+    split = expect(left["left"], 11)
+    right = expect(left["right"], 13)
+    tail = expect(right["next"], 8)
+    source = nodes.get(split["previous"])
+    check(
+        source
+        and source["type_code"] in (2, 6)
+        and not right["right"]
+        and not split["next"]
+        and not left["previous"]
+        and not right["previous"]
+        and not trans["left"]
+        and not trans["right"]
+        and nodes.get(tail["next"], {}).get("type_code") != 10,
+        "缺少唯一顺序出口或选择组还带有其他连接",
+    )
+    removed = [split, left, trans, jump, right]
+    labels = [
+        n
+        for n in nodes.values()
+        if n["type_code"] == 9 and n["name"].casefold() == jump["name"].casefold()
+    ]
+    check(len(labels) == 1, "找不到唯一目标标签")
+    label = labels[0]
+    shared = any(
+        n is not jump and n["type_code"] == 10 and n["name"].casefold() == jump["name"].casefold()
+        for n in nodes.values()
+    )
+    check(not shared or not remove_label, "目标标签仍被其他跳转引用")
+    check(shared or remove_label, "删除最后一次引用需明确指定 remove_label=true")
+    if remove_label:
+        before, after = expect(label["previous"], 8), expect(label["next"], 6)
+        before["next"], after["previous"] = after["id"], before["id"]
+        removed.append(label)
+    check(
+        all("body_id" not in n and not n.get("actions") for n in removed), "删除跳转将丢失独立正文或动作"
+    )
+    source["next"], tail["previous"] = tail["id"], source["id"]
+    for n in removed:
+        del nodes[n["id"]]
+    return dict(
+        removed=[n["id"] for n in removed],
+        condition=trans["name"],
+        continuation=tail["id"],
+        removed_label=remove_label,
+        label_id=label["id"],
+    )
+
+
 def _check_redirect(nodes, jump, scope="backward"):
     """A backward jump must neither enter nor leave a sibling path.
 
@@ -426,6 +520,14 @@ def graph(p, e, changes):
         )
         return value.strip()
 
+    def allocate(size):
+        nonlocal count, raw, spans
+        while len(free) < size:
+            raw, spans, extra = _extend(raw, spans, count, dense)
+            count += 2
+            free.extend(extra)
+        return [free.pop(0) for _ in range(size)]
+
     updates = {}
     edits = []
     edited_bodies = set()
@@ -444,6 +546,8 @@ def graph(p, e, changes):
             "rename_step": {"name"},
             "rename_label": {"name"},
             "redirect_jump": {"target", "jump_scope"},
+            "insert_jump": {"target", "label", "condition", "jump_scope"},
+            "remove_jump": {"remove_label"},
             "set_actions": {"actions"},
             "set_condition": {"condition"},
             "insert_pair": {"name", "condition", "actions"},
@@ -475,6 +579,46 @@ def graph(p, e, changes):
                 detail["jump_ids"] = affected
             detail.update(before=old, after=new)
             node["name"] = new
+        elif op == "remove_jump":
+            _lane_paths(nodes)
+            detail.update(_remove_jump(nodes, node, item.get("remove_label", False)))
+            _lane_paths(nodes)
+        elif op == "insert_jump":
+            _lane_paths(nodes)
+            target = item.get("target")
+            scope = item.get("jump_scope", "backward")
+            check(scope in ("backward", "sequence", "choice"), "无效的跳转范围")
+            check(
+                type(target) is int and target in nodes and nodes[target]["type_code"] == 6,
+                "跳转目标须为普通步",
+            )
+            previous = nodes[target]["previous"]
+            check(previous in nodes, "目标步缺少入口")
+            if nodes[previous]["type_code"] == 9:
+                check(
+                    nodes[previous].get("kind") == "label" and "label" not in item,
+                    "目标步已有标签，请省略 label",
+                )
+                label = previous
+            else:
+                check(nodes[previous]["type_code"] == 8, "新标签必须紧跟转移")
+                name = item.get("label")
+                unique_name(name)
+                (label,) = allocate(1)
+                nodes[label] = dict(
+                    id=label,
+                    type_code=9,
+                    kind="label",
+                    name=name,
+                    previous=previous,
+                    next=target,
+                    left=0,
+                    right=0,
+                )
+                nodes[previous]["next"], nodes[target]["previous"] = label, label
+            detail.update(_insert_jump(nodes, i, label, condition(item.get("condition")), allocate(5)))
+            detail.update(target=target, jump_scope=scope)
+            _lane_paths(nodes)
         elif op == "redirect_jump":
             target = item.get("target")
             scope = item.get("jump_scope", "backward")
@@ -530,13 +674,9 @@ def graph(p, e, changes):
         elif op == "insert_pair":
             nxt = node["next"]
             check(nxt in nodes and nodes[nxt]["type_code"] == 8, "需连接在步与转移间")
-            if len(free) < 2:
-                raw, spans, extra = _extend(raw, spans, count, dense)
-                count += 2
-                free.extend(extra)
             name = item.get("name")
             unique_name(name)
-            a, b = free.pop(0), free.pop(0)
+            a, b = allocate(2)
             node["next"], nodes[nxt]["previous"] = a, b
             nodes[a] = dict(
                 id=a,
@@ -753,8 +893,9 @@ def graph(p, e, changes):
     output = _chart(raw, nodes, spans)
     actual, _ = sfc.decode(output)
     _check_graph(actual)
-    scopes = {e["id"]: e["jump_scope"] for e in edits if e["op"] == "redirect_jump"}
+    scopes = {e.get("jump", e["id"]): e["jump_scope"] for e in edits if "jump_scope" in e}
     for i, scope in scopes.items():
+        check(i in actual, "不可同时删除与调整同一跳转")
         if actual[i]["type_code"] == 10:
             _check_redirect(actual, actual[i], scope)
     if output != raw:

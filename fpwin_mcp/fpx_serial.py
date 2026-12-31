@@ -52,7 +52,7 @@ def check_mtrn(op, native):
 def check_rx(config, p):
     base = int(config["rx_start"][2:])
     capacity = config["rx_words"]
-    check(2 <= capacity and base + capacity <= 65536, f"COM{p} 接收缓冲区配置无效")
+    check(2 <= capacity <= 2048 and base + capacity <= 32765, f"COM{p} 接收缓冲区配置无效")
     return base, capacity
 
 
@@ -85,6 +85,17 @@ class Serial:
                 "串口状态和输入需要 offline_model=fp_xh",
             )
             return
+        # Model injected general-purpose events even when the saved port uses
+        # another protocol. Expose that assumption with each affected port.
+        from . import gr7_settings
+
+        self.protocols = {}
+        if native.profile == gr7_settings.MODELS["FP_XH_T"]:
+            data = gr7_settings.words(gr7_settings.payload(native))
+            if data[0] == 32:
+                self.protocols = {
+                    name[-1]: row["protocol"] for name, row in gr7_settings.ports(data).items()
+                }
         state = {} if state is None else state
         check(
             isinstance(state, dict) and state.keys() <= FLAGS.keys(), "serial_state 需按端口 0..3 提供"
@@ -125,6 +136,7 @@ class Serial:
         return {bit: self.ports[p][flag] for flag, names in FLAGS[p].items() for bit in names}
 
     def begin(self, cycle, relays, words, budget):
+        incoming = []
         for p, row in self.inputs[cycle - 1].items():
             port = self.ports[p]
             if row.get("tx_complete"):
@@ -137,6 +149,13 @@ class Serial:
                 base, capacity = check_rx(self.config[p], p)
                 payload = bytes.fromhex(row["rx_hex"])
                 check(len(payload) <= (capacity - 1) * 2, f"COM{p} 接收数据超出缓冲区")
+                last = base + (len(payload) + 1) // 2
+                for other, first, end in incoming:
+                    check(
+                        last < first or base > end,
+                        f"COM{p} 和 COM{other} 同扫接收覆盖相同 DT 字，不能假定先后顺序",
+                    )
+                incoming.append((p, base, last))
                 budget[1] -= 1 + (len(payload) + 1) // 2
                 check(budget[1] >= 0, "累计传送超过 131072 字")
                 words[f"DT{base}"] = len(payload)
@@ -186,7 +205,7 @@ class Serial:
             check(port["tx_ready"], f"COM{p} 发送中，需显式给出 tx_complete")
             start = int(table[2:])
             end = start + (abs(n) + 1) // 2
-            check(end <= 65535, "F159 发送表超出 DT 范围")
+            check(end <= 32764, "F159 发送表超出 FP-XH DT 范围")
             check(not start <= int(counter[2:]) <= end, "F159 发送表与接收计数重叠")
             payload = bytearray()
             for i in range(start + 1, end + 1):
@@ -216,4 +235,21 @@ class Serial:
     def result(self):
         if not self.ports:
             return {}
-        return dict(serial_state=self.ports, serial_ports=self.config, serial_events=self.events)
+        used = {event["port"] for event in self.events}
+        warnings = [
+            dict(
+                code="simulation_port_mode",
+                port="COM" + p,
+                configured=self.protocols.get(p),
+                assumed="general_purpose",
+                reason="按通用通信注入的事件与已保存协议不同或无法核对。模拟结果不证明该口能实际收发。",
+            )
+            for p in sorted(used)
+            if self.protocols.get(p) != "general_purpose"
+        ]
+        return dict(
+            serial_state=self.ports,
+            serial_ports=self.config,
+            serial_events=self.events,
+            serial_warnings=warnings,
+        )

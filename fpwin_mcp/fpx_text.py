@@ -8,6 +8,12 @@ from .project import check
 MODELED = {"F64", "F73", "F74", "F95"}
 
 
+def check_layout(op, profile):
+    """Validate the base spans. The scanner rechecks the resolved addresses."""
+    _, sources, targets = layout(op)
+    mem.check_span(sources + targets, mem.dt_limit(profile))
+
+
 def _comparison(control):
     digits = f"{int(control[1:], 16):04X}"
     check(
@@ -35,8 +41,9 @@ def layout(op):
             [],
         )
     check(
-        mem.dt(args[0]) and mem.dt(args[2]) and re.fullmatch(r"H[0-9A-F]{1,4}", args[1]),
-        "F73/F74 需要 DT、H、DT",
+        all(mem.dt(a) or mem.INDEXED.fullmatch(a) for a in (args[0], args[2]))
+        and re.fullmatch(r"H[0-9A-F]{1,4}", args[1]),
+        "F73/F74 需要直接或变址 DT、H、直接或变址 DT",
     )
     n = int(args[1][1:], 16)
     # Only forward complete pairs. Do not guess partial nibbles in the last byte.
@@ -55,6 +62,8 @@ def _bytes(values):
 def execute(op, power, words):
     m, args = op["mnemonic"], op["operands"]
     _, sources, targets = op["layout"]
+    targets = [mem.resolve(name, words) for name in targets]
+    mem.check_span(targets, op.get("dt_limit"))
     before = [words.get(k) for k in targets]
     event = dict(operands=args, power=power, write=False, destinations=targets)
     if targets:
@@ -63,6 +72,7 @@ def execute(op, power, words):
         check(None not in before, f"{m} 缺少目标保持值")
         return event
     inputs = [mem.resolve(name, words) for name in sources]
+    mem.check_span(inputs, op.get("dt_limit"))
     for name in inputs:
         check(name in words, f"{m} 缺少 {name} 读取值")
     data = _bytes(words[name] for name in inputs)

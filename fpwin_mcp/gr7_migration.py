@@ -3,6 +3,7 @@
 import re
 from collections import Counter
 
+from . import gr7_settings
 from .analysis import hash_json
 from .fpx_defaults import MODELS, defaults
 from .fpx_instructions import decode, matches
@@ -30,7 +31,7 @@ def _limits(native, ceiling):
             for op in ops:
                 functions[op["mnemonic"]] += 1
                 for value in op.get("operands", []):
-                    match = re.fullmatch(r"(I[0-9])?DT([0-9]+)", str(value))
+                    match = re.fullmatch(r"(I[0-9A-D])?DT([0-9]+)", str(value))
                     if match:
                         highest = max(highest, int(match[2]))
                         if match[1]:
@@ -43,8 +44,9 @@ def _limits(native, ceiling):
                 row = requirements(native, offset, 100, zero_timer_mode="immediate")
                 for field in row["items"]:
                     name = field["address"]
-                    if re.fullmatch(r"DT[0-9]+", name):
-                        highest = max(highest, int(name[2:]))
+                    match = re.fullmatch(r"(?:I[0-9A-D])?DT([0-9]+)", name)
+                    if match:
+                        highest = max(highest, int(match[1]))
                 offset = row["next_offset"]
                 if offset is None:
                     break
@@ -69,8 +71,11 @@ def _limits(native, ceiling):
 
 def plan(ws, spec, plan_sha256=None):
     check(
-        spec.keys() == {"migrate_current", "model"} and spec["migrate_current"] is True,
-        "迁移只接收 migrate_current=true 和目标 model",
+        isinstance(spec, dict)
+        and {"migrate_current", "model"} <= spec.keys()
+        and spec.keys() <= {"migrate_current", "model", "serial_ports", "retention"}
+        and spec["migrate_current"] is True,
+        "迁移需要 migrate_current=true 与目标 model，仅可另指定目标 serial_ports 或 retention",
     )
     model = spec["model"]
     check(isinstance(model, str) and model in MODELS, "请选择已验证默认配置的目标机型")
@@ -81,11 +86,23 @@ def plan(ws, spec, plan_sha256=None):
     check(original.profile != target, "源与目标机型相同")
     blocks = _blocks(original)
     comments = original.data[original.comment_start : original.comment_end]
-    data = _assemble(target, blocks, defaults(target), comments)
+    settings = defaults(target)
+    setup = {}
+    for field, configure in (
+        ("serial_ports", gr7_settings.configure),
+        ("retention", gr7_settings.configure_retention),
+    ):
+        if field in spec:
+            settings[1], setup[field] = configure(target, settings[1], spec[field])
+    data = _assemble(target, blocks, settings, comments)
     candidate = _verify(data, blocks, ws.fpx_provider)
     check(
         candidate.data[candidate.comment_start : candidate.comment_end] == comments,
         "地址注释区迁移校验失败",
+    )
+    check(
+        gr7_settings.payload(candidate) == settings[1] and _blocks(candidate) == blocks,
+        "迁移后的程序或系统寄存器回读不符",
     )
     info = _limits(candidate, PULSE_LIMITS.get(target, 32764))
     audit = dict(
@@ -101,13 +118,14 @@ def plan(ws, spec, plan_sha256=None):
         networks=sum(len(b.records) for b in blocks),
         address_comments=len(candidate.comments),
         content_sha256=digest(data[:362] + data[416:]),
-        hardware_configuration="target_defaults",
+        hardware_configuration="target_overrides" if setup else "target_defaults",
+        target_overrides=setup,
         hardware_configuration_copied=False,
         requires_gr7_review=True,
         capacity_verified=False,
         compiled_by_mcp=False,
         libraries={},
-        note="仅迁移程序块、局部记录和注释。系统寄存器、通信、保持区及定位均采用目标默认值。须在目标 GR7 核对 I/O、变址、容量、指令和硬件设置。",
+        note="仅迁移程序块、局部记录和注释。未指定的系统寄存器、通信、保持区及定位采用目标默认值。须在目标 GR7 核对 I/O、动态变址、容量、指令和硬件设置。",
         **info,
     )
     token = hash_json(audit)

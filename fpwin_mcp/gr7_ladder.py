@@ -302,6 +302,17 @@ def dt_ranges(text):
     return list(spans.values())
 
 
+def imported_program(project):
+    """Reject conversions that retained only GR7's generated notes."""
+    check(
+        any(entry.get("language") == "LD_GR" for entry in project.entries.values()),
+        f"原厂导入结果为 {project.plc}，没有 LD_GR 程序。请在 GR7 核对源工程和机型",
+    )
+    stats = program(project)
+    check(stats["application_networks"] > 0, "转换结果没有 LD_GR 应用网络，不能仅凭转换说明判定成功")
+    return stats
+
+
 def program(project):
     items = gr_objects(project)
     counts = Counter()

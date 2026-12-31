@@ -170,6 +170,9 @@ class BatchTests(unittest.TestCase):
         target.write_bytes(self.source.binary)
         args = ("import_gr7", self.root, script, src)
         self.assertRaises(ValueError, pro7.finish, *args)
+        target.write_bytes(native(hardware={"gr_body": GR_BODY, "main_name": "GR_1_README"}))
+        with self.assertRaisesRegex(ValueError, "没有 LD_GR 应用网络"):
+            pro7.finish(*args)
         target.write_bytes(native(hardware={"gr_body": GR_BODY}))
         p, r = pro7.finish(*args)
         self.assertEqual(p.entries[3]["language"], "LD_GR")

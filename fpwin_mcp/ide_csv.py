@@ -3,6 +3,7 @@
 import csv
 import io
 import os
+import re
 from contextlib import contextmanager
 
 from . import project_csv
@@ -10,6 +11,57 @@ from .analysis import hash_json
 from .asc import encoding
 from .project import check, digest
 from .workspace import read_file
+
+
+def reserves_gvl(project):
+    return any(o[0].casefold() == "gvl" for o in project.objects.values())
+
+
+def rehearsal(project):
+    """Pro7 creates a group named GVL on import. Rename only the isolated input."""
+    from .catalog import Catalog
+    from .project import Project, records, uint
+
+    if not reserves_gvl(project):
+        return project
+    alias = "McpCsvInput"
+    keys = [i for i, o in project.objects.items() if o[0].casefold() == "gvl"]
+    check(len(keys) == 1 and project.objects[keys[0]][2] == 13, "GVL 名称冲突，无法准备导入副本")
+    key = keys[0]
+    check(
+        all(o[0].casefold() != alias.casefold() for o in project.objects.values())
+        and not any(re.search(r"\b(?:GVL|McpCsvInput)\b", s, re.I) for s in project.sources.values())
+        and not any(
+            v["name"].casefold() == alias.casefold()
+            for e in project.entries.values()
+            for v in e.get("variables", [])
+        ),
+        "GVL 名称被引用或临时名称已占用，请改用文件级变量导入",
+    )
+    (row,) = (r for t, r in records(project.binary) if t == 2 and uint(r.data) == key)
+    db = Catalog(bytearray(project.binary))
+    db.replace_object(row, alias, csv_rehearsal=True)
+    staged = Project(db.finish())
+    check(
+        staged.objects == project.objects | {key: (alias, *project.objects[key][1:])}
+        and staged.entries == project.entries | {key: project.entries[key] | dict(name=alias)}
+        and all(
+            getattr(staged, k) == getattr(project, k)
+            for k in (
+                "sources",
+                "tasks",
+                "task_details",
+                "sysrows",
+                "addresses",
+                "decls",
+                "libraries",
+                "plc",
+                "version",
+            )
+        ),
+        "临时 GVL 改名影响了其他工程内容",
+    )
+    return staged
 
 
 def _lines(text, parsed):

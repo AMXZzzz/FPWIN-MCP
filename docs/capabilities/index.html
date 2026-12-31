@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FPWIN-MCP v0.25.0 · Panasonic PLC capabilities and FP-XH bench results</title>
+  <title>FPWIN-MCP v0.26.0 · Panasonic PLC capabilities and FP-XH bench results</title>
   <meta name="description" content="What FPWIN-MCP can do with physical PLCs, Pro 7 projects and GR7 ladder files. FP-XH USB bench results, software requirements and simulation limits.">
   <link rel="canonical" href="https://amxzzzz.github.io/FPWIN-MCP/capabilities/">
-  <link rel="stylesheet" href="../assets/style.css?v=0.25.0">
+  <link rel="stylesheet" href="../assets/style.css?v=0.26.0">
   <link rel="icon" href="../assets/readme-mark.svg" type="image/svg+xml">
   <style>
     main { width:min(820px, 90%); margin:0 auto 70px; line-height:1.65 }
@@ -21,7 +21,7 @@
 </head>
 <body>
   <main>
-    <nav aria-label="Project links"><a href="../en/">FPWIN-MCP</a><a lang="zh-Hans" href="../">中文首页</a><a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.25.0">v0.25.0 downloads</a><a href="../llms.txt">AI reference</a></nav>
+    <nav aria-label="Project links"><a href="../en/">FPWIN-MCP</a><a lang="zh-Hans" href="../">中文首页</a><a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.26.0">v0.26.0 downloads</a><a href="../llms.txt">AI reference</a></nav>
     <h1>Panasonic PLC projects and live monitoring</h1>
     <p>FPWIN-MCP gives AI assistants two independent services. The project service edits files offline. The optional MEWTOCOL service connects to a specified PLC within explicitly authorized limits.</p>
     <section id="bench">
@@ -29,23 +29,23 @@
       <p><strong>Yes.</strong> MEWTOCOL can read DT registers, sample contacts, monitor variables and back up DT values. Access depends on the transport and configured permissions.</p>
       <p><strong>FP-XH 32k USB bench.</strong> In PROG mode, separate tests backed up, wrote, read back and restored four consecutive DT words and two internal R contacts. A separate short RUN test returned to PROG. These results apply to the tested bench. They do not establish timing or compatibility on other PLCs.</p>
       <p lang="zh-Hans"><strong>实机记录</strong>　FP-XH 32k USB 台架在 PROG 下分两次验证连续 4 个 DT 字和 2 个内部 R 点的备份、写入、回读和还原。另一次短时 RUN 后回到 PROG。默认工程服务保持离线。</p>
-      <p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.25.0/docs/mewtocol.md">MEWTOCOL access and readback</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.25.0/docs/v022.md">Mode test record</a></p>
+      <p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.26.0/docs/mewtocol.md">MEWTOCOL access and readback</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.26.0/docs/v022.md">Mode test record</a></p>
     </section>
     <section>
       <h2>Can it edit native FPWIN GR7 projects?</h2>
       <p><strong>Yes, for supported .fpx layouts.</strong> Create projects, add, rename or remove program blocks, edit supported ladder networks and compare readbacks. Full .fpx access requires a compatible local file backend. Legacy .fp files are outside this scope.</p>
-      <p>FP-XH T 32k copies support COM0 to COM3 and retention edits. Compare pulse timing across program blocks. Offline scans, stepping, breakpoints and simulated serial events cover supported instructions. Real program upload and download still require GR7. FPWIN-MCP does not force physical Y outputs or single-step a running PLC.</p>
-      <p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.25.0/docs/gr7-native.md">File support</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.25.0/docs/gr7-offline-xh.md">Serial simulation</a></p>
+      <p>Edit linked networks across program blocks and compare serial settings with Pro 7 imports. Four FP0R profiles support TOOL and COM1 edits. FP-XH T 32k supports COM0 to COM3 and retention edits. Offline scans, stepping, breakpoints and simulated serial events cover supported instructions. Real program upload and download still require GR7. FPWIN-MCP does not force physical Y outputs or single-step a running PLC.</p>
+      <p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.26.0/docs/gr7-native.md">File support</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.26.0/docs/gr7-offline-xh.md">Serial simulation</a></p>
     </section>
     <section>
       <h2>Can it write a Pro 7 project directly?</h2>
-      <p>Read and create supported .pro files, edit ST, LD, FBD, inline ST and supported SFC structures, preview the changes and save a new native copy. Use get_project_snapshot to get the tree, source, declarations, tasks, DUTs and SFCs in one call. Use diagnose_pro7_file to inspect an external copy that fails to open. Edit standalone unprotected .sul libraries. A full build requires the corresponding Pro 7 IDE.</p>
+      <p>Read and create supported .pro files, edit ST, LD, FBD, inline ST and supported SFC structures, preview the changes and save a new native copy. Use get_project_snapshot to get the tree, source, declarations, tasks, DUTs and SFCs in one call. Use diagnose_pro7_file to inspect an external copy that fails to open. With an intact original of the same layout, inspect_pro7_repair and save_pro7_repair can recover two known defects. Edit standalone unprotected .sul libraries. A full build requires the corresponding Pro 7 IDE.</p>
       <p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#edit-a-native-pro-file">Try a native edit on Mixed.pro</a></p>
     </section>
     <section>
       <h2>Do I need to install Python?</h2>
-      <p>The <strong>Windows x64 portable package includes Python</strong> and nine synthetic demos. Source installs require Python 3.11 or later and dependencies. The v0.25.0 project service offers 81 tools in read-only mode and 129 in copy mode. Opting in to IDE operations brings the copy mode total to 136. Separate communications tools are outside these counts.</p>
-      <p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#connect">Installation options</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/tree/v0.25.0/demo">Demo files</a></p>
+      <p>The <strong>Windows x64 portable package includes Python</strong> and nine synthetic demos. Source installs require Python 3.11 or later and dependencies. The v0.26.0 project service offers 82 tools in read-only mode and 131 in copy mode. Opting in to IDE operations brings the copy mode total to 139. Separate communications tools are outside these counts.</p>
+      <p><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#connect">Installation options</a> · <a href="https://github.com/AMXZzzz/FPWIN-MCP/tree/v0.26.0/demo">Demo files</a></p>
     </section>
   </main>
 </body>

@@ -188,6 +188,11 @@ def _write_word(op, power, words, state):
             words.fill(targets, event["fill_value"])
         return event
     targets = [mem.resolve(t, words) for t in targets]
+    if m in ("F10", "F11") and "dt_limit" in op:
+        mem.check_span(targets, op["dt_limit"])
+        if power and m == "F10":
+            sources = [mem.resolve(s, words) for s in sources]
+            mem.check_span(sources, op["dt_limit"])
     dst = targets[0]
     width = DESTINATION_BITS.get(m, bits)
     event = dict(device=dst, bits=width, operands=args, power=power, write=power, destinations=targets)
@@ -679,6 +684,10 @@ def _compile(blocks, cycles, subroutine=None, native=None, offline_model="strict
                     op["site"] = f"{pb}/{number}/{op['offset']}"
                 if m in DATA:
                     op["layout"] = _layout(op, extended)
+                    if m in fpx_text.MODELED or (
+                        m in ("F10", "F11") and any(mem.INDEXED.fullmatch(a) for a in op["operands"])
+                    ):
+                        op["dt_limit"] = mem.dt_limit(profile)
                     if not isinstance(op["layout"][2], range):
                         write_words += len(op["layout"][2])
                     check(write_words * cycles <= 131072, "累计跟踪的 DT 写入范围超过 131072 字")
@@ -1332,6 +1341,8 @@ def blockers(
                             )
                         raise ValueError("尚无离线执行语义")
                     if m in DATA or m == "CMP":
+                        if m in fpx_text.MODELED:
+                            fpx_text.check_layout(op, native.profile)
                         bits, sources, _ = (
                             _layout(op, extended) if m in DATA else (op["bits"], op["operands"], [])
                         )

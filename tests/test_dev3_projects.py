@@ -258,6 +258,54 @@ class Migrate(unittest.TestCase):
                 self.assertEqual(saved.comment_digest(), self.ws.fpx().comment_digest())
                 self.assertEqual(before, path.read_bytes())
 
+    def test_explicit_target_serial_and_retention_migration(self):
+        from fpwin_mcp import gr7_settings
+
+        self.create("FP_XH_T", dict(function="F73", operands=["IADT18", "H2", "IDDT120"]))
+        original = self.ws.fpx()
+        target = dict(
+            model="FP0R16",
+            migrate_current=True,
+            serial_ports={
+                "COM1": dict(protocol="MEWTOCOL-COM", baud_rate=115200, station=31),
+                "TOOL": dict(station=17),
+            },
+        )
+        report = gr7_migration.plan(self.ws, target)[0]
+        self.assertEqual(report["indexed_operands"], ["IADT18", "IDDT120"])
+        self.assertEqual(report["max_checked_dt"], 121)
+        self.assertFalse(report["hardware_configuration_copied"])
+        self.assertEqual(report["hardware_configuration"], "target_overrides")
+        with self.assertRaises(ValueError):
+            self.ws.create_gr7(
+                "Stale", report["plan_sha256"], target | dict(serial_ports={"TOOL": dict(station=18)})
+            )
+        for bad in (
+            dict(retention=dict(dt_start=0)),
+            dict(serial_ports={"COM2": dict(station=1)}),
+            dict(serial_ports={"TOOL": dict(baud_rate=230400)}),
+            dict(raw={}),
+        ):
+            with self.assertRaises(ValueError):
+                gr7_migration.plan(self.ws, target | bad)
+        saved = self.ws.create_gr7("Converted", report["plan_sha256"], target)
+        self.ws.load(saved["path"])
+        self.assertEqual(gr7_settings.typed(self.ws.fpx())["COM1"]["station"], 31)
+        self.assertEqual(gr7_settings.typed(self.ws.fpx())["TOOL"]["station"], 17)
+        self.assertEqual(fpx_project._blocks(self.ws.fpx()), fpx_project._blocks(original))
+        xh = dict(
+            model="FP_XH_T",
+            migrate_current=True,
+            retention={"dt_start": 32000},
+            serial_ports={"COM3": dict(station=44)},
+        )
+        preview = gr7_migration.plan(self.ws, xh)[0]
+        result = self.ws.create_gr7("Back", preview["plan_sha256"], xh)
+        n = self.ws.read(result["path"], gr7=True).native()
+        self.assertEqual(gr7_settings.typed(n)["COM3"]["station"], 44)
+        self.assertEqual(gr7_settings.typed(n)["COM1"]["station"], 1)
+        self.assertEqual(gr7_settings.inspect(n, True)["retention"]["dt_start"], 32000)
+
     def test_plan_binding_and_unsupported_targets(self):
         args = dict(model="FP0R16", migrate_current=True)
         self.create("FP_XH_T", dict(function="F381", operands=["H0", "K0"]))

@@ -13,6 +13,18 @@ from .project import check, digest
 HEADER = 32
 COUNT = 496
 PORTS = ("COM0", "COM1", "COM2", "COM3")
+# FP0R tool port occupies the low byte/nibble. The third default slot
+# is reserved here, even when the file has non-zero COM2 defaults.
+FP0R_PORTS = ("TOOL", "COM1")
+FP0R_PROFILES = {
+    MODELS[k]: n
+    for k, n in (
+        ("FP0R16", 16),
+        ("FP0R_C32", 32),
+        ("FP0R_T32", 32),
+        ("FP0R_F32", 32),
+    )
+}
 BUFFER = (420, 416, 418, 422)
 RATES = (2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400)
 MODES = {0: "MEWTOCOL-COM", 2: "general_purpose", 4: "Modbus RTU"}
@@ -66,9 +78,40 @@ def words(data):
     return list(struct.unpack_from(f">{COUNT}H", data, HEADER))
 
 
-def ports(values):
+def _layout(profile, values):
+    if profile == MODELS["FP_XH_T"] and values[0] == 32:
+        return PORTS
+    if profile in FP0R_PROFILES and values[0] == FP0R_PROFILES[profile]:
+        return FP0R_PORTS
+    return ()
+
+
+def _fields(names, port):
+    if names == PORTS:
+        return FIELDS
+    if port == "TOOL":
+        return {"station", "baud_rate", "data_bits", "parity", "stop_bits"}
+    return FIELDS - {"rx_timeout_10us"}
+
+
+def _port_label(i, names):
+    if names == PORTS:
+        return LABELS.get(i)
+    if names == FP0R_PORTS:
+        if i in (0, 5, 412, 415, 416, 417):
+            return LABELS[i]
+        return {
+            410: "TOOL/COM1 station",
+            413: "TOOL/COM1 format",
+            420: "TOOL receive start (DT)",
+            421: "TOOL receive capacity (words)",
+        }.get(i)
+    return None
+
+
+def ports(values, names=PORTS):
     result = {}
-    for i, port in enumerate(PORTS):
+    for i, port in enumerate(names):
         byte = 8 * (i % 2)
         mode = (values[412] >> (4 * i)) & 15
         speed = (values[415] >> (4 * i)) & 15
@@ -77,7 +120,7 @@ def ports(values):
         result[port] = dict(
             station=(values[410 + i // 2] >> byte) & 255,
             protocol=MODES.get(mode),
-            baud_rate=RATES[speed] if speed < len(RATES) else None,
+            baud_rate=RATES[speed] if speed < len(RATES) - int(names == FP0R_PORTS) else None,
             data_bits=7 + (fmt & 1),
             parity=PARITY.get((fmt >> 1) & 3),
             stop_bits=1 + ((fmt >> 3) & 1),
@@ -86,7 +129,7 @@ def ports(values):
             buffer_active=mode == 2,
             header="STX" if fmt & 64 else "none",
             terminator=("CR", "CRLF", None, "ETX")[(fmt >> 4) & 3] if not fmt & 128 else None,
-            rx_timeout_10us=values[424 + i],
+            rx_timeout_10us=values[424 + i] if names == PORTS else None,
             mode_code=mode,
             format_hex=f"{fmt:02X}",
             baud_code=speed,
@@ -95,8 +138,10 @@ def ports(values):
 
 
 def typed(native):
-    check(native.profile == MODELS["FP_XH_T"], "串口字段修改限已核对的 FP-XH T 布局")
-    return ports(words(payload(native)))
+    values = words(payload(native))
+    names = _layout(native.profile, values)
+    check(names, "串口字段只支持已核对的 FP-XH T 32k、FP0R 16k / 32k 布局")
+    return ports(values, names)
 
 
 def validate(partial):
@@ -121,15 +166,16 @@ def validate(partial):
         check(type(x) is type(choices[0]) and x in choices, f"{key} 超出可编辑范围或类型错误")
 
 
-def issues(actual):
+def issues(actual, profile=None):
     used = []
     errors = []
+    end = 12315 if profile == MODELS["FP0R16"] else 32765
     for port, config in actual.items():
         if not config["buffer_active"]:
             continue
         start = config["rx_start"]
         stop = start + config["rx_words"]
-        if not 2 <= config["rx_words"] <= 2048 or stop > 32765:
+        if not 2 <= config["rx_words"] <= 2048 or stop > end:
             errors.append(dict(code="rx_range", port=port, start=start, stop=stop))
         for other, a, b in used:
             if start < b and a < stop:
@@ -162,14 +208,15 @@ def delta(before, after):
 
 
 def configure(profile, data, serial_ports):
-    check(profile == MODELS["FP_XH_T"], "仅支持 FP-XH T 已核对的 32k 布局")
-    check(
-        isinstance(serial_ports, dict) and serial_ports and serial_ports.keys() <= set(PORTS),
-        "serial_ports 请按 COM0 至 COM3 提供",
-    )
     before = words(data)
+    names = _layout(profile, before)
+    check(names, "机型与程序容量不匹配或串口布局未核对")
+    check(
+        isinstance(serial_ports, dict) and serial_ports and serial_ports.keys() <= set(names),
+        "serial_ports 支持 " + ", ".join(names),
+    )
     values = before.copy()
-    initial = ports(before)
+    initial = ports(before, names)
 
     def put(register, start, mask, value):
         check(0 <= value <= mask and (mask << start) <= 0xFFFF, "串口参数超过字段宽度")
@@ -177,10 +224,15 @@ def configure(profile, data, serial_ports):
 
     for name, change in serial_ports.items():
         validate(change)
-        i = PORTS.index(name)
+        check(change.keys() <= _fields(names, name), f"{name} 的修改字段未核对")
+        i = names.index(name)
         byte = 8 * (i % 2)
         current = initial[name]
         updated = current | change
+        if names == FP0R_PORTS:
+            check(updated["baud_rate"] in RATES[:-1], "FP0R 速率范围 2400..115200")
+            if name == "TOOL":
+                check(current["protocol"] == "MEWTOCOL-COM", "工具口仅核对了 MEWTOCOL-COM")
         check(current["protocol"] is not None, f"{name} 未核对的通信模式，不能修改")
         check(
             updated["parity"] is not None and updated["baud_rate"] is not None,
@@ -218,8 +270,9 @@ def configure(profile, data, serial_ports):
         for j, key in enumerate(("rx_start", "rx_words")):
             if key in change:
                 values[BUFFER[i] + j] = change[key]
-    final = ports(values)
-    check(not issues(final), f"接收缓冲区越界或重叠 {issues(final)}")
+    final = ports(values, names)
+    problems = issues(final, profile)
+    check(not problems, f"接收缓冲区越界或重叠 {problems}")
     for port, cfg in final.items():
         if port in serial_ports:
             check(all(cfg[k] == v for k, v in serial_ports[port].items()), "串口字段回读不一致")
@@ -299,8 +352,10 @@ def exported(native, default):
     data = payload(native)
     if data == default:
         return {}
-    check(native.profile == MODELS["FP_XH_T"], "项目含默认配置外的元数据，不能无损导出")
-    base = ports(words(default))
+    initial = words(default)
+    names = _layout(native.profile, initial)
+    check(names, "项目含默认配置外的元数据，不能无损导出")
+    base = ports(initial, names)
     serial = {}
     for port, row in typed(native).items():
         changed = {key: row[key] for key in sorted(FIELDS) if row[key] != base[port][key]}
@@ -322,23 +377,27 @@ def exported(native, default):
 def inspect(native, read_only, offset=0, limit=100):
     data = payload(native)
     numbers = words(data)
-    xh = native.profile == MODELS["FP_XH_T"]
+    names = _layout(native.profile, numbers)
+    xh = names == PORTS
+    editable = native.editable and not read_only
+    by_port = {port: sorted(_fields(names, port)) for port in names} if editable else {}
     rows = [
-        dict(register=i, value=v, hex=f"{v:04X}", label=LABELS.get(i) if xh else None)
+        dict(register=i, value=v, hex=f"{v:04X}", label=_port_label(i, names))
         for i, v in enumerate(numbers)
     ]
-    actual = ports(numbers) if xh else {}
+    actual = ports(numbers, names)
     return page(rows, offset, limit) | dict(
         profile=native.profile,
         section_sha256=digest(data),
         serial_ports=actual,
         retention=retention_values(numbers) if xh else {},
-        counter_start=numbers[5] if xh else None,
+        counter_start=numbers[5] if names else None,
         editable_retention={key: limit for key, (_, limit) in RETENTION.items()}
-        if xh and numbers[0] == 32 and native.editable and not read_only
+        if xh and editable
         else {},
-        editable_fields=sorted(FIELDS) if xh and native.editable and not read_only else [],
-        issues=issues(actual),
+        editable_fields=sorted(set().union(*by_port.values())),
+        editable_by_port=by_port,
+        issues=issues(actual, native.profile),
         hardware_access=False,
         live_verified=False,
         note="配置初值。无标签的字可能保留或未实现。未读 PLC，未核对网关、接线或运行中切换。",
@@ -385,7 +444,9 @@ def check_link(native, port, expected, preset, offset, limit):
     from .fpx_serial import PORT
 
     actual = typed(native)
-    check(isinstance(port, str) and port in actual, "请指定 COM0 至 COM3")
+    check(isinstance(port, str) and port in actual, "请指定 " + ", ".join(actual))
+    port_id = "0" if port == "TOOL" else port[-1]
+    xh = native.profile == MODELS["FP_XH_T"]
     check(preset is None or preset in PRESETS, "未登记的协议预设")
     target = PRESETS[preset].copy() if preset else {}
     if expected is not None:
@@ -434,10 +495,10 @@ def check_link(native, port, expected, preset, offset, limit):
                                 condition=call_inputs.get(op["offset"]),
                             )
                         )
-                if name == "F159" and len(args) == 3 and args[-1] == "K" + port[-1]:
+                if name == "F159" and len(args) == 3 and args[-1] == "K" + port_id:
                     if block["enabled"] is True:
                         active += 1
-                elif not (args and PORT.get(args[0]) == port[-1]):
+                elif not (xh and args and PORT.get(args[0]) == port_id):
                     if op.get("source") == "raw":
                         unknown += 1
                     continue
@@ -455,7 +516,7 @@ def check_link(native, port, expected, preset, offset, limit):
                         operands=args,
                     )
                 )
-    warnings = issues(actual)
+    warnings = issues(actual, native.profile)
     if active and actual[port]["protocol"] != "general_purpose":
         warnings.append(
             dict(
@@ -475,9 +536,75 @@ def check_link(native, port, expected, preset, offset, limit):
         direct_callers={s: calls.get(s, dict(count=0, sites=[])) for s in sorted(referenced)},
         warnings=warnings,
         unrecognized_words=unknown,
+        serial_contact_mapping_checked=xh,
         hardware_access=False,
         live_verified=False,
         note="仅比较列明的静态字段。引用含停用块。每个 SUB 列前 8 处直接 CALL 的上游条件，无法解析时为 null。请用时序仿真核对实际分支，不推断对端站号或通信成功。",
+    )
+
+
+def compare_conversion(native, project):
+    """Compare the shared, typed serial fields without guessing port equivalences."""
+    from . import fp0r, model_change
+    from .gr7_ladder import imported_program
+
+    actual = typed(native)
+    models = {MODELS[name]: label for name, label in fp0r.ALIASES.items()}
+    models[MODELS["FP_XH_T"]] = model_change.T
+    target = models[native.profile]
+    summary = imported_program(project)
+    report = dict(
+        expected_plc=target,
+        plc=project.plc,
+        model_matches=project.plc == target,
+        pro_sha256=project.sha256,
+        fpx_section_sha256=digest(payload(native)),
+        application_networks=summary["application_networks"],
+        compared_fields=0,
+        differences=[],
+        missing=[],
+        fields_match=None,
+        program_equivalence_checked=False,
+        hardware_access=False,
+        excluded_fields=["header", "terminator", "rx_timeout_10us"],
+    )
+    if project.plc != target:
+        return report | dict(note="源机型与导入机型不同，未按同名端口推断对应关系")
+    serial = project.config.serial_ports(read_only=True)
+    keys = (
+        "station",
+        "protocol",
+        "baud_rate",
+        "data_bits",
+        "parity",
+        "stop_bits",
+        "rx_start",
+        "rx_words",
+    )
+    for name, source in actual.items():
+        fields = serial["ports"].get(name, {})
+        values = {k: row["value"] for k, row in fields.items()}
+        buffer = serial["receive_buffers"].get(name, {})
+        if buffer.get("status") == "configured":
+            values.update(rx_start=buffer["start"], rx_words=buffer["words"])
+        elif buffer.get("status") == "zero_capacity":
+            values.update(rx_words=0)
+        for k in keys:
+            point = dict(port=name, field=k, fpx=source[k], pro=values.get(k))
+            if point["fpx"] is None or point["pro"] is None:
+                report["missing"].append(point)
+                continue
+            report["compared_fields"] += 1
+            if point["fpx"] != point["pro"]:
+                report["differences"].append(point)
+    if report["differences"]:
+        report["fields_match"] = False
+    elif not report["missing"]:
+        report["fields_match"] = True
+    return report | dict(
+        ports=list(actual),
+        fields=list(keys),
+        note="逐口比较列明的串口和接收区字段，不确认两个文件的来源或程序等价性。",
     )
 
 
@@ -496,7 +623,7 @@ def register(tool, read, edit, ws):
     def get_gr7_system_registers(
         offset: StrictInt = 0, limit: StrictInt = 100, spec: dict | None = None
     ) -> dict[str, object]:
-        """读取已打开 .fpx 的原始系统寄存器及 FP-XH T 的 COM0..3。offset=410,limit=18 可查通信组。也可指定新建 spec 在内存查看。"""
+        """读取 .fpx 原始寄存器、FP-XH T 的 COM0..3 或 FP0R 的 TOOL、COM1。offset=410,limit=18 查通信组，editable_by_port 指明各口可写字段。可传 spec 在内存查看。"""
         if spec is not None:
             from .fpx_project import _prepare
 
@@ -511,12 +638,24 @@ def register(tool, read, edit, ws):
         offset: StrictInt = 0,
         limit: StrictInt = 100,
         spec: dict | None = None,
+        converted_path: str | None = None,
     ) -> dict[str, object]:
-        """核对端口期望值、接收区及 F159/串口触点引用。preset=ky_2_28 核对 MEWTOCOL-COM、115200、8N1；站号须由 expected 指定。只做静态核对。"""
+        """核对端口期望值、接收区及 F159/串口触点引用。preset=ky_2_28 核对 MEWTOCOL-COM、115200、8N1，站号须由 expected 指定。
+        converted_path 可指定已导入的 .pro，另在 conversion 中逐口比较机型、串口和接收区。fields_match=null 表示无法完整核对。只读文件，不调用 IDE。"""
         from .fpx_project import _prepare
+        from .project import Project
 
         native = _prepare(spec)[1] if spec is not None else ws.fpx()
-        return check_link(native, port, expected, preset, offset, limit)
+        result = check_link(native, port, expected, preset, offset, limit)
+        if converted_path is not None:
+            check(converted_path.strip(), "请指定 GR7 导入后的 .pro 文件")
+            result["conversion"] = compare_conversion(
+                native, Project(ws.pro_bytes(converted_path))
+            ) | dict(
+                source="spec" if spec is not None else "draft" if ws.dirty else "opened",
+                fpx_sha256=ws.opened.sha256 if spec is None else None,
+            )
+        return result
 
     @tool(edit)
     def set_gr7_retention(retention: dict, expected_sha256: str) -> dict[str, object]:
@@ -525,5 +664,5 @@ def register(tool, read, edit, ws):
 
     @tool(edit)
     def set_gr7_serial_ports(serial_ports: dict, expected_sha256: str) -> dict[str, object]:
-        """仅暂存当前 FP-XH T .fpx 的 COM0..COM3。例 {"COM1":{"protocol":"MEWTOCOL-COM","baud_rate":115200,"parity":"none","station":1}}。可用 inspect_gr7_batch 的 operation=serial 预检。之后 preview_changes、save_project 另存。"""
+        """暂存 FP-XH T COM0..3 或 FP0R TOOL、COM1。先查 editable_by_port。例 {"COM1":{"protocol":"MEWTOCOL-COM","baud_rate":115200,"parity":"none","station":1}}。inspect_gr7_batch 的 serial 预检，preview_changes、save_project 另存。"""
         return ws.stage_fpx(expected_sha256, "serial", serial_ports=serial_ports)

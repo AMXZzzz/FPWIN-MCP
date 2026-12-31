@@ -867,9 +867,9 @@ class Native:
     def edit_network(self, name, n, words, grid):
         from .fpx_motion import check_grid
 
-        check_grid(self.profile, grid)
         i = self.index(name)
         old = self.select(name, n)
+        check_grid(self.profile, grid, previous=old.image[12:])
         check(self.programs[i]["enabled"] and old.image[:2] == b"\x02\x00", "仅编辑已启用的普通网络")
         check(old.words != words or old.image[12:] != grid, "网络没有变化")
         size = len(words) // 2
@@ -901,7 +901,7 @@ class Native:
         self.require_known_flags()
         from .fpx_control import move_mce, remap, renumber
         from .fpx_instructions import copy_network, set_operand
-        from .fpx_network_edit import patch_network, redraw_retained, splice, transfer
+        from .fpx_network_edit import control_splice, patch_network, redraw_retained, splice, transfer
         from .fpx_parallel import replace
         from .fpx_process import redirect
         from .fpx_process import remap as step_map
@@ -918,6 +918,7 @@ class Native:
             "comment": Native.set_comment,
             "parallel": replace,
             "splice": splice,
+            "control_splice": control_splice,
             "program": edit_block,
             "branches": patch_network,
             "transfer": transfer,

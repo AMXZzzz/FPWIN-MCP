@@ -1,11 +1,11 @@
 """FPWIN Pro and GR7 project services with separate opt-in MEWTOCOL communication."""
 
-__version__ = "0.25.0"
+__version__ = "0.26.0"
 
 # Independent of the optional communications server and its point permissions.
-READ_ONLY_TOOLS = 81
-COPY_MODE_TOOLS = 129
-IDE_MODE_TOOLS = COPY_MODE_TOOLS + 7
+READ_ONLY_TOOLS = 82
+COPY_MODE_TOOLS = 131
+IDE_MODE_TOOLS = COPY_MODE_TOOLS + 8
 
 
 def versioned_server(*args, **kwargs):

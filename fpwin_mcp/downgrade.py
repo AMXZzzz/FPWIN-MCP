@@ -146,7 +146,9 @@ def _empty(block):
 def _statements(code, bools, local_names=()):
     """Repeat a guard only when its unaddressed local inputs stay constant in the branch."""
     if re.search(
-        r"(?i)\bELSIF\b|\bIF\b(?:(?!\bEND_IF\b).)*?\bIF\b|\bIF\b[^;]*?(?:\bOR\b|\bXOR\b|\()", code, re.S
+        r"(?i)\bELSIF\b|\bIF\b(?:(?!\bEND_IF\b).)*?\bIF\b|\bIF\b(?:(?!\bTHEN\b)[^;])*(?:\bOR\b|\bXOR\b|\(|=|<>)",
+        code,
+        re.S,
     ):
         from .st_conditions import structured_moves
 

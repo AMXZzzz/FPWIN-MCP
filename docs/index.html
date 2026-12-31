@@ -20,7 +20,7 @@
   <meta name="twitter:title" content="FPWIN-MCP · 用 AI 新建和读写松下 FPWIN Pro 7 与 GR7 工程">
   <meta name="twitter:description" content="FPWIN-MCP 让 AI 新建和修改松下 Pro 7 .pro、用户库 .sul 和 GR7 .fpx。支持 GR7 离线仿真、MEWTOCOL 实机监视和受控 DT 写入。Windows x64 免安装包自带 Python。">
   <link rel="icon" href="./assets/readme-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./assets/style.css?v=0.25.0">
+  <link rel="stylesheet" href="./assets/style.css?v=0.26.0">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -31,7 +31,7 @@
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
     "runtimePlatform": "Python 3.11+",
-    "version": "0.25.0",
+    "version": "0.26.0",
     "inLanguage": "zh-Hans",
     "keywords": [
       "Model Context Protocol",
@@ -63,7 +63,7 @@
     ]
   }
   </script>
-  <script src="./assets/site.js?v=0.25.0" defer></script>
+  <script src="./assets/site.js?v=0.26.0" defer></script>
 </head>
 <body data-copied="已复制" data-manual="已选中，请手动复制">
   <a class="skip" href="#main">跳到正文</a>
@@ -72,7 +72,7 @@
       <a class="brand" href="./" aria-label="FPWIN-MCP · 项目首页">
         <img src="./assets/readme-mark.svg" width="32" height="32" alt="">FPWIN-MCP
       </a>
-      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.25.0" title="发布记录">v0.25.0</a>
+      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.26.0" title="发布记录">v0.26.0</a>
       <nav aria-label="网站导航">
         <a href="#examples">对话示例</a>
         <a href="#features">工具能力</a>
@@ -92,7 +92,7 @@
         <p>新建和修改 Pro 7 工程 .pro、用户库 .sul 和 GR7 工程 .fpx，离线仿真梯形图。<br>独立 MEWTOCOL 服务支持实机监视与受控写入。Windows x64 免安装包自带 Python。</p>
         <div class="actions">
           <button class="button primary" type="button" data-copy="install-prompt" data-copied="已复制，发给 AI" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制 AI 安装提示词</span></button>
-          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/FPWIN-MCP-0.25.0-win-x64-portable.zip" title="Windows x64 免安装包，内含 Python 运行环境"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>下载 Windows 免安装包</a>
+          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/FPWIN-MCP-0.26.0-win-x64-portable.zip" title="Windows x64 免安装包，内含 Python 运行环境"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>下载 Windows 免安装包</a>
         </div>
         <div class="install-links">
           <button type="button" aria-controls="install-prompt" aria-expanded="false" hidden>预览提示词<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -100,7 +100,7 @@
           <a href="#prompt-inline">试改 .pro 副本</a>
           <a href="./capabilities/#bench">实机验证记录</a>
           <a href="#prompt-2">试跑串口仿真</a>
-          <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/FPWIN-MCP-0.25.0-demo.zip">下载 9 份 Demo</a>
+          <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/FPWIN-MCP-0.26.0-demo.zip">下载 9 份 Demo</a>
         </div>
         <section id="install-prompt" class="install-prompt" aria-labelledby="install-title" data-panel>
           <div class="panel-foot">
@@ -108,17 +108,17 @@
             <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提示词</span></button>
           </div>
           <p>将整段提示词发给能在本机下载文件、运行命令和配置 MCP 的 AI 助手。</p>
-          <pre data-text>请在本机为当前 AI 客户端安装并配置 FPWIN-MCP v0.25.0，使用 stdio，服务名为 fpwin。
+          <pre data-text>请在本机为当前 AI 客户端安装并配置 FPWIN-MCP v0.26.0，使用 stdio，服务名为 fpwin。
 只读访问随包 demo。不要开启副本写入或独立通讯服务，不连接 PLC。
 
-从 https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.25.0 获取发布文件。
-Windows x64 下载 FPWIN-MCP-0.25.0-win-x64-portable.zip 和同版 SHA256SUMS。
+从 https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.26.0 获取发布文件。
+Windows x64 下载 FPWIN-MCP-0.26.0-win-x64-portable.zip 和同版 SHA256SUMS。
 核对压缩包的 SHA-256，校验失败就停止。通过后解压到用户目录中的独立文件夹。
 在含 runtime 的目录运行下方自检命令。
 .\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --doctor
 其他平台按该版 README 检查兼容性，支持时用独立 Python 环境安装并做同样的只读自检。
 
-确认自检返回 0.25.0、81 个只读工具。将 --doctor 换成 --config toml（Codex）或 --config json（mcpServers）。
+确认自检返回 0.26.0、82 个只读工具。将 --doctor 换成 --config toml（Codex）或 --config json（mcpServers）。
 先备份客户端配置，只合并 fpwin。相同配置直接复用，同名配置不一致时先问我。
 重新加载后，通过 fpwin 调用 get_project_status 和 list_projects，确认只读且能看到 9 份 Demo。
 打开 Mixed.pro，检查 Program_1 的第 2 网，报告 DT100 和 DT101 的赋值。
@@ -205,7 +205,7 @@ Windows x64 下载 FPWIN-MCP-0.25.0-win-x64-portable.zip 和同版 SHA256SUMS。
       <div class="heading">
         <div>
           <h2 id="tools-title">AI 助手能做什么？</h2>
-          <p>工程服务只读模式有 <strong>81</strong> 个工具，启用副本编辑后共 <strong>129</strong> 个，启用 IDE 后共 <strong>136</strong> 个。<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/v025.md">v0.25.0 验证范围 · 981 项测试通过</a> · <a href="./llms.txt">AI 功能索引</a></p>
+          <p>工程服务只读模式有 <strong>82</strong> 个工具，启用副本编辑后共 <strong>131</strong> 个，启用 IDE 后共 <strong>139</strong> 个。<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/v026.md">v0.26.0 验证范围 · 1014 项测试通过</a> · <a href="./llms.txt">AI 功能索引</a></p>
         </div>
         <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引">完整工具索引<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
@@ -228,7 +228,7 @@ Windows x64 下载 FPWIN-MCP-0.25.0-win-x64-portable.zip 和同版 SHA256SUMS。
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M7 12l3 3 7-7"/></svg>
           <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/native-projects.md">解析工程结构与追踪差异<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>一次读取工程树、源码、声明、任务、DUT 和 SFC，诊断外部修改的 .pro。对比 .pro、ASC 和 ZIP，追踪调用。<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-readback.md">核对 GR7 读回件</a>。</p>
+          <p>一次读取工程树、源码、声明、任务、DUT 和 SFC，用完好原件修复两类 .pro 正文异常。对比 .pro、ASC 和 ZIP，追踪调用。<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-readback.md">核对 GR7 读回件</a>。</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
@@ -243,7 +243,7 @@ Windows x64 下载 FPWIN-MCP-0.25.0-win-x64-portable.zip 和同版 SHA256SUMS。
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h3m5 0h10M3 12h10m5 0h3M3 18h5m5 0h8"/><circle cx="8.5" cy="6" r="2.4"/><circle cx="15.5" cy="12" r="2.4"/><circle cx="10.5" cy="18" r="2.4"/></svg>
           <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/plc-configuration.md">配置 PLC 与迁移机型<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>核对 GR7 协议与指令引用，修改 FP-XH T 32k 副本的 COM0 至 COM3 和保持区。Pro 7 还支持部分以太网与定位参数。</p>
+          <p>核对 GR7 与 Pro 7 转换件的串口参数。可改四组 FP0R 的 TOOL、COM1，以及 FP-XH T 32k 的 COM0 至 COM3 和保持区。</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m6 9 3 3-3 3m6-2 2 2 4-5"/></svg>
@@ -268,7 +268,7 @@ Windows x64 下载 FPWIN-MCP-0.25.0-win-x64-portable.zip 和同版 SHA256SUMS。
         <ol class="steps">
           <li>
             <h3>解压 Windows x64 免安装包</h3>
-            <p>下载<a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/FPWIN-MCP-0.25.0-win-x64-portable.zip">免安装包</a>，核对 <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/SHA256SUMS">SHA-256 校验清单</a>后解压。在含有 <code>runtime</code> 的目录打开 PowerShell。已有 Python 时，可选用 <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.25.0/FPWIN-MCP-0.25.0-win-amd64-cpython312-offline.zip">CPython 3.12 离线包</a>或<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#快速安装">从源码安装</a>。</p>
+            <p>下载<a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/FPWIN-MCP-0.26.0-win-x64-portable.zip">免安装包</a>，核对 <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/SHA256SUMS">SHA-256 校验清单</a>后解压。在含有 <code>runtime</code> 的目录打开 PowerShell。已有 Python 时，可选用 <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.26.0/FPWIN-MCP-0.26.0-win-amd64-cpython312-offline.zip">CPython 3.12 离线包</a>或<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#快速安装">从源码安装</a>。</p>
           </li>
           <li>
             <h3>选择 AI 可以执行的操作</h3>

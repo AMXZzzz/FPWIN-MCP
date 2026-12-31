@@ -22,6 +22,19 @@ def dt(name):
     )
 
 
+def dt_limit(profile):
+    """Maximum DT word index for a known GR7 memory layout."""
+    from .fpx_motion import PROFILES, PULSE_LIMITS
+
+    return 32764 if profile in PROFILES else PULSE_LIMITS.get(profile)
+
+
+def check_span(names, limit):
+    if limit is not None:
+        for name in names:
+            check(int(name.partition("DT")[2]) <= limit, f"{name} 超出机型 DT0..DT{limit} 范围")
+
+
 def direct(name):
     return isinstance(name, str) and bool(
         dt(name)

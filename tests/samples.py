@@ -202,11 +202,12 @@ def native(lib=None, room=200, hardware=None):
         blob = zlib.compress(raw)
         return record(6, pack("<IIiI", key, 0, -4 - len(blob), len(raw)) + blob, extra)
 
+    main_name = (hardware or {}).get("main_name", "Main")
     out = [
         b"Pro!Vers:\x007.7.4.0\x00PLC!Type:\x00Mock\x00",
         obj(1, 0, 0, "root"),
         obj(2, 1, 4, "programs"),
-        obj(3, 2, 15, "Main"),
+        obj(3, 2, 15, main_name),
         obj(4, 3, 11, "header"),
         obj(5, 3, 26, "body"),
         content(2, pack("<II", 1, 3)),
@@ -263,7 +264,7 @@ def native(lib=None, room=200, hardware=None):
                 4, pack("<IIIBBI", key, owner, kind, 0, 2, len(raw)) + zlib.compress(raw), slack
             )
 
-        for n, program in enumerate(["Main", "", "Next"]):
+        for n, program in enumerate([main_name, "", "Next"]):
             out.append(declaration(100 + n, 11, 53, string(program)))
         if "gr_body" in hardware:
             out[8] = content(4, pack("<IIII", 0, 2, 103, 104))
@@ -334,6 +335,7 @@ def native(lib=None, room=200, hardware=None):
                     (611, "通信速度", "#1"),
                 ]
             )
+        settings.extend(hardware.get("extra_settings", []))
         if hardware.get("duplicate"):
             settings.append((330, "站号", "2"))
         for n, (code, name, value) in enumerate(settings):
