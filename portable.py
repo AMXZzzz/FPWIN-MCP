@@ -147,6 +147,7 @@ def stage(folder, runtime, wheel, wheels):
         "v021.md",
         "v022.md",
         "v023.md",
+        "v024.md",
         "v023-dev0.md",
         "v023-dev1.md",
         "v023-dev2.md",
@@ -154,6 +155,7 @@ def stage(folder, runtime, wheel, wheels):
         "axis-control.md",
         "gr7-readback.md",
         "gr7-extra-ops.md",
+        "gr7-offline-xh.md",
         "dt-recovery.md",
         "pro-edits-extra.md",
     ):

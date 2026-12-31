@@ -81,6 +81,10 @@ def transform(m, args, values, event):
         size = 1 if m == "F5" else 4
         src, dst = (n & 15) * size, (n >> 8) * size
         mask = (1 << (size * (1 + ((n >> 4) & 15)))) - 1
+        if m == "F6" and args[1] == "H22":
+            # Opt-in DGT model: digit 2, 3, 0 in the same 16-bit source.
+            event.update(assumed=True, model="dgt_word_wrap")
+            x |= x << 16
         return (values[1] & ~(mask << dst)) | (((x >> src) & mask) << dst)
     if m in ("F7", "F8"):
         return _join(values)

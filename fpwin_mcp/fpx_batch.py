@@ -132,6 +132,7 @@ def _compare(
     zero_timer_mode,
     position_state,
     position_inputs,
+    scan_options,
 ):
     from .fpx_trace import trace_project
 
@@ -151,6 +152,7 @@ def _compare(
                 zero_timer_mode=zero_timer_mode,
                 position_state=position_state,
                 position_inputs=position_inputs,
+                **scan_options,
                 limit=256,
             )
         except ValueError as exc:
@@ -158,7 +160,7 @@ def _compare(
 
     original = execute(before, "修改前", edge_memory)
     candidate = execute(after, "修改后", after_edge_memory)
-    if programs is not None:
+    if original["isolated"]:
         check(
             original["program_order"] == candidate["program_order"],
             "所选 PB 名称、序号或顺序改变，不能隔离比较",
@@ -183,8 +185,11 @@ def _compare(
         cycles=original["cycles"],
         zero_timer_mode=zero_timer_mode,
         position_mode=original.get("position_state", {}).get("mode"),
-        isolated=programs is not None,
-        program_order=original["program_order"] if programs is not None else None,
+        isolated=original["isolated"],
+        program_order=original["program_order"] if original["isolated"] else None,
+        offline_model=original["offline_model"],
+        network_range=original["network_range"],
+        assumptions=original.get("assumptions", {}),
         points=points,
         value_change_cycles=value_cycles,
         write_change_cycles=write_cycles,
@@ -209,6 +214,11 @@ def inspect_batch(
     zero_timer_mode="strict",
     position_state=None,
     position_inputs=None,
+    offline_model="strict",
+    network_range=None,
+    dt_ranges=None,
+    serial_state=None,
+    serial_inputs=None,
     offset=0,
     limit=100,
 ):
@@ -216,6 +226,7 @@ def inspect_batch(
     if points is None:
         check(
             zero_timer_mode == "strict"
+            and offline_model == "strict"
             and all(
                 x is None
                 for x in (
@@ -228,6 +239,10 @@ def inspect_batch(
                     programs,
                     position_state,
                     position_inputs,
+                    network_range,
+                    dt_ranges,
+                    serial_state,
+                    serial_inputs,
                 )
             ),
             "比较扫描结果时请指定 points",
@@ -260,6 +275,13 @@ def inspect_batch(
             zero_timer_mode,
             position_state,
             position_inputs,
+            dict(
+                offline_model=offline_model,
+                network_range=network_range,
+                dt_ranges=dt_ranges,
+                serial_state=serial_state,
+                serial_inputs=serial_inputs,
+            ),
         )
     return result
 

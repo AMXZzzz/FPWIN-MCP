@@ -5,7 +5,7 @@ import re
 from collections import Counter
 
 from . import fpx_catalog as catalog
-from . import fpx_logic, fpx_text
+from . import fpx_logic, fpx_serial, fpx_text
 from . import fpx_motion as motion
 from . import fpx_words as mem
 from .fpx import device_address
@@ -110,13 +110,23 @@ def _value(operand, words, bits, state=None):
     return _signed(n, bits)
 
 
-def _layout(op):
+def _layout(op, extended=False):
     """Use identical read widths and destinations in requirements, execution and watch."""
     m, args = op["mnemonic"], op["operands"]
     if m in fpx_text.MODELED:
         return fpx_text.layout(op)
     if m in BLOCK:
         return block_layout(m, args)
+    if m == "F6" and args[1] == "H22":
+        check(extended, "F6 H22 超出源字，需显式选择 offline_model=fp_xh 字内回绕假设")
+        check(_dt(args[0]) and _dt(args[-1]), "F6 H22 只支持直接 DT")
+        return 16, [args[0], args[-1]], [args[-1]]
+    if m == "F30" and mem.INDEX.fullmatch(args[-1]):
+        i = int(args[-1][1], 16)
+        if i == 13:
+            check(extended, "F30 ID 的高字超出可见变址寄存器，需显式使用 offline_model=fp_xh 低字模型")
+            return 16, args[:-1], [args[-1]]
+        return 16, args[:-1], [args[-1], f"I{i + 1:X}"]
     if m in catalog.SPECIAL:
         return catalog.layout(m, args)
     bits = 32 if m in DOUBLE else 16
@@ -150,7 +160,9 @@ def _layout(op):
             "F11 需同类 DT 或 WR 目标区间",
         )
         lo, hi = int(first[2:]), int(last[2:])
-        check(0 <= hi - lo < 256, "单次 F11 仅跟踪 1..256 个连续字")
+        check(lo <= hi, "F11 起点不能大于终点")
+        if hi - lo >= 256:
+            return bits, [src], range(lo, hi + 1)
         return bits, [src], [f"{first[:2]}{i}" for i in range(lo, hi + 1)]
     return bits, args[:-1], _span(args[-1], DESTINATION_BITS.get(m, bits))
 
@@ -162,6 +174,19 @@ def _write_word(op, power, words, state):
     if m in catalog.SPECIAL:
         return fpx_logic.execute(op, power, words)
     bits, sources, targets = op["layout"]
+    if isinstance(targets, range):
+        event = dict(
+            device=args[1],
+            bits=16,
+            operands=args,
+            power=power,
+            write=power,
+            dt_range=dict(start=args[1], end=args[2], count=len(targets)),
+        )
+        if power:
+            event["fill_value"] = _value(sources[0], words, bits, state)
+            words.fill(targets, event["fill_value"])
+        return event
     targets = [mem.resolve(t, words) for t in targets]
     dst = targets[0]
     width = DESTINATION_BITS.get(m, bits)
@@ -184,7 +209,19 @@ def _write_word(op, power, words, state):
             check(None not in before, f"缺少 {dst} 至 {targets[-1]} 保持值")
         return event | dict(before=before, after=[mem.read_word(addr, words, state) for addr in targets])
 
-    before = mem.read(dst, width, words, state)
+    index_product = m == "F30" and mem.INDEX.fullmatch(dst)
+
+    def read_back():
+        if not index_product:
+            return mem.read(dst, width, words, state)
+        if all(k in words for k in targets):
+            return _signed(
+                sum((words[k] & 65535) << (16 * i) for i, k in enumerate(targets)), len(targets) * 16
+            )
+
+    if index_product and len(targets) == 1:
+        event.update(bits=16, assumed=True, model="last_index_low_word")
+    before = read_back()
     if power:
         values = [_value(s, words, bits, state) for s in sources]
         if m in IN_PLACE:
@@ -218,6 +255,10 @@ def _write_word(op, power, words, state):
             result = values[0] - values[1]
         elif m in ("F30", "F31", "F34", "F39"):
             result = values[0] * values[1]
+            if m == "F30":
+                event["flags"] = {"R900B": result == 0}
+                if index_product and len(targets) == 1:
+                    event.update(product=result, unmapped_high_word=_signed(result >> 16, 16))
         elif m in ("F32", "F33"):
             dividend, divisor = values
             check(divisor != 0, f"{m} 除数为零，未模拟 PLC 错误标志")
@@ -234,7 +275,7 @@ def _write_word(op, power, words, state):
             mem.put_word(address, _signed(result >> (16 * i), 16), words, state)
     else:
         check(before is not None, f"缺少 {dst} 保持值")
-    after = mem.read(dst, width, words, state)
+    after = read_back()
     if width == 64:
         # JSON clients may round integer products outside their exact numeric range.
         event.update(before_decimal=None if before is None else str(before), after_decimal=str(after))
@@ -273,11 +314,14 @@ def _relay_times(event, bit_times, gate_time, state):
                 bit_times[bit] = gate_time
 
 
-def _execute(program, state, words, memory, cycle, timers, delta, processes, budget, relays, axes):
+def _execute(
+    program, state, words, memory, cycle, timers, delta, processes, budget, relays, axes, serial
+):
     masters = [True]
     # All times below are offsets from this scan's start, not accumulated
     # durations. A contact sees only prior writes in actual execution order.
     bit_times, process_times = {}, {}
+    visited_timers = set()
     armed = {k for k, v in timers.items() if v.get("zero_timer_mode") == "next_scan" and v["active"]}
     master_times = [0]
     call_time = 0
@@ -409,7 +453,18 @@ def _execute(program, state, words, memory, cycle, timers, delta, processes, bud
                 wait = gate_time if values[source] else 0
                 device = op["operands"][0]
                 before = timers[device]["elapsed_ms"]
-                event.update(advance(op, values[source], state, words, timers, delta - wait, armed))
+                # A loop can visit the same timer repeatedly within a scan.
+                # The first visit consumes the available interval. Later visits
+                # see updated power (including resets), with no extra time.
+                repeated = device in visited_timers
+                visited_timers.add(device)
+                event.update(
+                    advance(
+                        op, values[source], state, words, timers, 0 if repeated else delta - wait, armed
+                    )
+                )
+                if repeated:
+                    event.update(assumed=True, repeated_visit=True)
                 if wait:
                     event["input_delay_ms"] = wait
                 if event["after"] and not event["before"]:
@@ -429,11 +484,19 @@ def _execute(program, state, words, memory, cycle, timers, delta, processes, bud
                 event.update(axes.apply(op, values[outputs[at]], words))
                 yield event
                 continue
+            if m == "F159":
+                check(outputs[at] is not None, "F159 缺少使能条件")
+                event.update(serial.apply(op, values[outputs[at]], words, relays, cycle, budget))
+                for flag in event.get("flags", {}):
+                    bit_times[flag] = gate_time
+                yield event
+                continue
             if m in DATA or m == "CMP":
                 check(words is not None, f"第 {number} 网 {m} 需要显式 dt_values")
                 if m in DATA:
                     check(outputs[at] is not None, "数据指令缺少使能条件")
-                    budget[1] -= len(op["layout"][2])
+                    if values[outputs[at]] or not isinstance(op["layout"][2], range):
+                        budget[1] -= len(op["layout"][2])
                     check(budget[1] >= 0, "循环或调用展开后累计超过 131072 个 DT 字")
                     event.update(_write_word(op, masters[-1] and values[outputs[at]], words, state))
                     if event["power"]:
@@ -471,6 +534,21 @@ def _execute(program, state, words, memory, cycle, timers, delta, processes, bud
                     event["indexed_address"] = bit
                     bit = mem.resolve_relay(bit, words)
                 if bit in catalog.FLAGS:
+                    # An unpowered comparison produces no flag. Only skip a plain
+                    # contact when the left operand alone decides the join.
+                    if bit not in relays and m in ("AN", "AN/", "OR", "OR/") and nodes[at]["inputs"]:
+                        left = nodes[at]["inputs"][0]
+                        if values[left] == (nodes[at]["join"] == "OR"):
+                            values[at] = values[left]
+                            delays[at] = delays.get(left, 0)
+                            yield event | dict(
+                                device=bit,
+                                system_relay=True,
+                                short_circuit=True,
+                                power=values[at],
+                                write=False,
+                            )
+                            continue
                     check(bit in relays and m in CONTACTS, f"{bit} 缺少本扫描内可确认的运算标志")
                 if (bit in relays or bit == "R9015") and m in CONTACTS:
                     check(bit != "R9015" or processes.current is not None, "R9015 仅能在步进区域读取")
@@ -538,13 +616,29 @@ def external_timers(program):
     return contacts - definitions
 
 
-def _compile(blocks, cycles, subroutine=None, profile=None):
+def _compile(blocks, cycles, subroutine=None, native=None, offline_model="strict", network_range=None):
+    profile = getattr(native, "profile", None)
+    extended = fpx_serial.enabled(profile, offline_model)
     program, edge_keys = [], set()
     write_words = 0
-    selected = select_region(blocks, subroutine) if subroutine is not None else None
+    selected = (
+        select_region(blocks, subroutine, repeat_timing=extended) if subroutine is not None else None
+    )
+    if network_range is not None:
+        check(
+            len(blocks) == 1
+            and subroutine is None
+            and isinstance(network_range, list)
+            and len(network_range) == 2
+            and all(type(i) is int for i in network_range)
+            and 1 <= network_range[0] <= network_range[1] <= len(blocks[0][2]),
+            "network_range 需要在单个 PB 内给出 [起始网,结束网]，不可并用 subroutine",
+        )
+        selected = range(network_range[0], network_range[1] + 1)
     steps = sum(
         nets[i - 1].count for _, _, nets in blocks for i in (selected or range(1, len(nets) + 1))
     )
+    check(network_range is None or steps, "选定网络没有程序字")
     check(steps <= 65535 and steps * cycles <= 131072, "每次扫描最多 65535 步，累计最多 131072 步")
     for pb, name, nets in blocks:
         active = []
@@ -560,20 +654,33 @@ def _compile(blocks, cycles, subroutine=None, profile=None):
             )
             for op in ops:
                 m = op["mnemonic"]
-                check(
-                    m in SUPPORTED and (not op.get("structural_only") or m in STEP_OPS),
-                    f"PB{pb} 第 {number} 网 F159 需要外部通讯，离线扫描不发送报文或模拟设备应答"
-                    if m == "F159"
-                    else f"PB{pb} 第 {number} 网 {m} 暂无跟踪语义",
-                )
+                if network_range is not None:
+                    check(
+                        m not in STEP_OPS | BRANCHES | {"MC", "MCE"},
+                        "隔离网络范围不可包含步进、调用、跳转或 MC",
+                    )
+                if m == "F159":
+                    check(
+                        extended and not op.get("structural_only"),
+                        f"PB{pb} 第 {number} 网 F159 需要 offline_model=fp_xh",
+                    )
+                    fpx_serial.check_mtrn(op, native)
+                else:
+                    check(
+                        m in SUPPORTED and (not op.get("structural_only") or m in STEP_OPS),
+                        f"PB{pb} 第 {number} 网 {m} 暂无跟踪语义",
+                    )
+                if m in COILS | CONTACTS and op["operands"][0] in fpx_serial.RELAYS:
+                    check(extended and m in CONTACTS, "串口状态仅支持 fp_xh 模型的只读触点")
                 if m in EDGES or m == "ALT" or m.endswith(("↑", "↓")):
                     edge_keys.add(f"{pb}/{number}/{op['offset']}")
                 if m in motion.MOTION:
                     op["layout"] = motion.layout(m, op["operands"], profile)
                     op["site"] = f"{pb}/{number}/{op['offset']}"
                 if m in DATA:
-                    op["layout"] = _layout(op)
-                    write_words += len(op["layout"][2])
+                    op["layout"] = _layout(op, extended)
+                    if not isinstance(op["layout"][2], range):
+                        write_words += len(op["layout"][2])
                     check(write_words * cycles <= 131072, "累计跟踪的 DT 写入范围超过 131072 字")
             graph = flow(ops, step_ladder=True)
             nodes = {r["offset"]: r for r in graph["nodes"]}
@@ -601,7 +708,7 @@ def _compile(blocks, cycles, subroutine=None, profile=None):
                     check(dev in (1, 2, 3) and (dev != 2 or num < 8192), "非法 OT 目标")
             program.append((pb, name, number, ops, nodes, outputs))
         check(not active, f"PB{pb} 存在未闭合的 MC")
-    link(program, isolated=subroutine is not None)
+    link(program, isolated=subroutine is not None, repeat_timing=extended and subroutine is not None)
     return program, edge_keys
 
 
@@ -612,7 +719,13 @@ def _watch_points(points):
         "点位应为不重复的地址",
     )
     for p in points:
-        if mem.direct(p) or p in SYSTEM or p in catalog.FLAGS or motion.address(p):
+        if (
+            mem.direct(p)
+            or p in SYSTEM
+            or p in catalog.FLAGS
+            or p in fpx_serial.RELAYS
+            or motion.address(p)
+        ):
             continue
         dev, n = device_address(p)
         check(
@@ -625,6 +738,11 @@ def _written(event):
     """Same physical words, aliases and flag writes for watch counters and data breakpoints."""
     yield from event.get("flags", {})
     if event["write"]:
+        if "dt_range" in event:
+            interval = event["dt_range"]
+            start = int(interval["start"][2:])
+            yield from (f"DT{i}" for i in range(start, start + interval["count"]))
+            return
         for address in event["destinations"] if "destinations" in event else (event["device"],):
             yield address
             yield from mem.aliases(address)
@@ -688,6 +806,11 @@ def _scan(
     position_state=None,
     position_inputs=None,
     debug=None,
+    offline_model="strict",
+    network_range=None,
+    serial_state=None,
+    serial_inputs=None,
+    dt_ranges=None,
 ):
     page((), offset, limit)
     if debug is not None:
@@ -718,7 +841,7 @@ def _scan(
                 "每次扫描仅能更新 X 位，值为布尔型",
             )
             device_address(key)
-    program, required = _compile(blocks, len(frames), subroutine, getattr(native, "profile", None))
+    program, required = _compile(blocks, len(frames), subroutine, native, offline_model, network_range)
     axes = motion.Axes(
         program,
         native,
@@ -738,10 +861,13 @@ def _scan(
         elapsed_ms is not None or not observed.intersection(PERIOD_MS), "时钟继电器需逐次提供 elapsed_ms"
     )
     state, words, memory = initial_state(
-        required, bit_values, dt_values, edge_memory, external_timers(program)
+        required, bit_values, dt_values, edge_memory, external_timers(program), dt_ranges
     )
+    serial = fpx_serial.Serial(native, offline_model, serial_state, serial_inputs, len(frames), observed)
+    if debug and debug.get("written_to") in fpx_serial.RELAYS:
+        check(offline_model == "fp_xh", "串口状态断点需要 offline_model=fp_xh")
     timers, durations = clock(program, frames, elapsed_ms, timer_state, state, zero_timer_mode)
-    return _run(
+    result = _run(
         blocks,
         program,
         frames,
@@ -756,14 +882,18 @@ def _scan(
         stop_when,
         processes,
         cursor,
-        observed.intersection(SYSTEM | catalog.FLAGS),
+        observed.intersection(SYSTEM | catalog.FLAGS | fpx_serial.RELAYS),
         axes,
         zero_timer_mode,
         debug,
+        serial,
     )
+    if offline_model != "strict" or zero_timer_mode != "strict" or network_range is not None:
+        result["assumptions"] = _assumptions(offline_model, zero_timer_mode, network_range)
+    return result
 
 
-def initial_state(required, bit_values, dt_values, edge_memory, external=()):
+def initial_state(required, bit_values, dt_values, edge_memory, external=(), dt_ranges=None):
     memory = {} if edge_memory is None else edge_memory
     check(
         isinstance(memory, dict) and all(type(v) is bool for v in memory.values()),
@@ -788,11 +918,16 @@ def initial_state(required, bit_values, dt_values, edge_memory, external=()):
             "仅使用大写 R/X/Y/L 或外部定时器触点和布尔值",
         )
         device_address(name)
-        check(name not in SYSTEM | catalog.FLAGS and name != "R9015", "系统继电器不能设初值")
+        check(
+            name not in SYSTEM | catalog.FLAGS | fpx_serial.RELAYS and name != "R9015",
+            "系统继电器不能设初值",
+        )
         state[name] = value
     words = None
+    if dt_ranges is not None and dt_values is None:
+        dt_values = {}
     if dt_values is not None:
-        words = {}
+        words = mem.DTImage(dt_ranges)
         check(isinstance(dt_values, dict) and len(dt_values) <= 4096, "请给出不超过 4096 个 DT 初值")
         for name, value in dt_values.items():
             check(
@@ -832,6 +967,7 @@ def _run(
     axes,
     zero_timer_mode,
     debug,
+    serial,
 ):
     event_index = matches_seen = 0
     stepping = next((k for k in ("step_over", "step_out", "next_network") if debug and k in debug), None)
@@ -846,6 +982,7 @@ def _run(
         relays = system_image(cursor, durations[cycle - 1])
         writes = {} if points is None else dict.fromkeys(points, 0)
         try:
+            serial.begin(cycle, relays, words, budget)
             axes.begin(cycle, durations[cycle - 1])
             for event in _execute(
                 program,
@@ -859,6 +996,7 @@ def _run(
                 budget,
                 relays,
                 axes,
+                serial,
             ):
                 if debug is not None:
                     if stepping:
@@ -926,17 +1064,20 @@ def _run(
             hardware_access=False,
             live_verified=False,
         )
+    snapshot = words.snapshot() if words is not None else dict(dt_values={})
     return dict(
         items=events,
         total=total,
         next_offset=offset + limit if offset + limit < total else None,
         final_bits=state,
-        final_dt=words or {},
+        final_dt=snapshot["dt_values"],
+        **({"dt_ranges": snapshot["dt_ranges"]} if "dt_ranges" in snapshot else {}),
         edge_memory=memory,
         timer_state=timers,
         zero_timer_mode=zero_timer_mode,
         external_timers=sorted(external_timers(program)),
         **axes.result(),
+        **serial.result(),
         scan_state=cursor,
         system_relays={k: relays[k] for k in sorted(observed) if k in relays},
         **({"process_state": processes.snapshot()} if processes.defined else {}),
@@ -965,6 +1106,12 @@ def trace(
     position_state=None,
     position_inputs=None,
     native=None,
+    *,
+    offline_model="strict",
+    network_range=None,
+    dt_ranges=None,
+    serial_state=None,
+    serial_inputs=None,
 ):
     result = _scan(
         [(1, "", nets)],
@@ -982,8 +1129,15 @@ def trace(
         position_state=position_state,
         position_inputs=position_inputs,
         native=native,
+        offline_model=offline_model,
+        network_range=network_range,
+        dt_ranges=dt_ranges,
+        serial_state=serial_state,
+        serial_inputs=serial_inputs,
     )
-    return result | dict(mode="offline_pb_scan")
+    return result | dict(
+        mode="offline_pb_scan", offline_model=offline_model, network_range=network_range
+    )
 
 
 def _active(native, programs=None):
@@ -1083,12 +1237,46 @@ def position_sites(native, offset=0, limit=100, *, programs=None, include_condit
     )
 
 
+def _assumptions(model, zero, network_range=None):
+    values = {}
+    if model == "fp_xh":
+        values.update(
+            serial="只处理显式接收帧和发送完成事件，按扫描边界更新，未模拟物理帧或远端应答",
+            dgt_h22="从 16 位源字按第 2、3、0 数位循环读取",
+            mul_id="ID 只保存乘积低字，事件单列未映射高字",
+            subroutine_timing="隔离 SUB 内，DF 和边沿触点每次访问更新历史，定时器每扫仅首次访问计入时间",
+        )
+    if zero != "strict":
+        values["tmx_k0"] = zero
+    if network_range is not None:
+        values["network_range"] = "仅执行指定普通网络，未求值范围外的控制条件"
+    return values
+
+
+def _model_label(op):
+    m, args = op["mnemonic"], op["operands"]
+    if m == "F30" and mem.INDEX.fullmatch(args[-1]):
+        return "F30 ID" if args[-1] == "ID" else "F30 index pair"
+    if m == "F6" and args[1] == "H22":
+        return "F6 H22"
+    if m == "F11" and _dt(args[1]) and _dt(args[2]) and int(args[2][2:]) - int(args[1][2:]) >= 256:
+        return "F11 range"
+
+
 def blockers(
-    native, offset=0, limit=100, *, programs=None, include_conditions=False, zero_timer_mode="strict"
+    native,
+    offset=0,
+    limit=100,
+    *,
+    programs=None,
+    include_conditions=False,
+    zero_timer_mode="strict",
+    offline_model="strict",
 ):
     """List every static instruction/operand gap, even in a PB that failed preflight."""
     page([], offset, limit)
     zero_policy(zero_timer_mode)
+    extended = fpx_serial.enabled(native.profile, offline_model)
     modeled = Counter()
     if programs is None:
         selected = [
@@ -1119,21 +1307,35 @@ def blockers(
                     if not exact:
                         issue = "unverified_network"
                         raise ValueError("网络未能逐字复原，请先检查完整网络")
+                    if extended and m == "F159" and not op.get("structural_only"):
+                        fpx_serial.check_mtrn(op, native)
+                        modeled[m] += 1
+                        continue
                     if m not in SUPPORTED or op.get("structural_only") and m not in STEP_OPS:
                         issue = "instruction"
                         if m == "F159":
-                            raise ValueError("已识别 MTRN 通讯，离线扫描不发送报文或模拟设备应答")
+                            raise ValueError(
+                                "已识别 MTRN 通讯，使用 offline_model=fp_xh 可离线模拟，外部帧由调用方提供"
+                            )
                         raise ValueError("尚无离线执行语义")
                     if m in DATA or m == "CMP":
-                        bits, sources, _ = _layout(op) if m in DATA else (op["bits"], op["operands"], [])
+                        bits, sources, _ = (
+                            _layout(op, extended) if m in DATA else (op["bits"], op["operands"], [])
+                        )
                         for source in sources:
                             if mem.direct(source) or mem.INDEXED.fullmatch(source):
                                 _span(source, bits)
                             else:
                                 _value(source, {}, bits)
+                        if label := _model_label(op):
+                            modeled[label] += 1
                     elif m in CONTACTS | COILS:
                         bit = op["operands"][0]
                         if mem.INDEXED_R.fullmatch(bit):
+                            continue
+                        if bit in fpx_serial.RELAYS and m in CONTACTS:
+                            check(extended, f"{bit} 串口状态需要 offline_model=fp_xh")
+                            modeled["COM relay"] += 1
                             continue
                         dev, num = device_address(bit)
                         check(
@@ -1184,6 +1386,8 @@ def blockers(
     total = sum(kinds.values())
     return dict(
         mode="blockers",
+        assumptions=_assumptions(offline_model, zero_timer_mode),
+        offline_model=offline_model,
         zero_timer_mode=zero_timer_mode,
         modeled=dict(modeled),
         items=rows,
@@ -1199,10 +1403,11 @@ def blockers(
     )
 
 
-def coverage(native, offset=0, limit=100, *, zero_timer_mode="strict"):
+def coverage(native, offset=0, limit=100, *, zero_timer_mode="strict", offline_model="strict"):
     """Probe each PB independently, without running it or guessing initial values."""
     page([], offset, limit)
     zero_policy(zero_timer_mode)
+    extended = fpx_serial.enabled(native.profile, offline_model)
     rows = []
     for pb, info in enumerate(native.programs, 1):
         row = dict(
@@ -1221,7 +1426,14 @@ def coverage(native, offset=0, limit=100, *, zero_timer_mode="strict"):
             row.update(reason="无可执行步")
         else:
             try:
-                report = requirements(native, 0, 1, programs=[f"#{pb}"], zero_timer_mode=zero_timer_mode)
+                report = requirements(
+                    native,
+                    0,
+                    1,
+                    programs=[f"#{pb}"],
+                    zero_timer_mode=zero_timer_mode,
+                    offline_model=offline_model,
+                )
                 row.update(
                     ready=True,
                     inputs_by_kind=report["inputs_by_kind"],
@@ -1232,12 +1444,15 @@ def coverage(native, offset=0, limit=100, *, zero_timer_mode="strict"):
             except ValueError as exc:
                 row.update(reason=str(exc))
             try:
-                row["subroutines"] = regions([(pb, info["name"], native.networks[pb - 1])])
+                row["subroutines"] = regions(
+                    [(pb, info["name"], native.networks[pb - 1])], repeat_timing=extended
+                )
             except ValueError as exc:
                 row["subroutine_issue"] = str(exc)
         rows.append(row)
     return page(rows, offset, limit) | dict(
         mode="coverage",
+        offline_model=offline_model,
         zero_timer_mode=zero_timer_mode,
         hardware_access=False,
         live_verified=False,
@@ -1247,11 +1462,19 @@ def coverage(native, offset=0, limit=100, *, zero_timer_mode="strict"):
 
 
 def requirements(
-    native, offset=0, limit=100, *, programs=None, subroutine=None, zero_timer_mode="strict"
+    native,
+    offset=0,
+    limit=100,
+    *,
+    programs=None,
+    subroutine=None,
+    zero_timer_mode="strict",
+    offline_model="strict",
+    network_range=None,
 ):
     """List inputs and writers without inventing edge history or evaluating any rung."""
     blocks = _active(native, programs)
-    program, _ = _compile(blocks, 1, subroutine, native.profile)
+    program, _ = _compile(blocks, 1, subroutine, native, offline_model, network_range)
     processes = ProcessState(program)
     timers = timer_specs(program, zero_timer_mode)
     modeled = Counter("TMX K0" for spec in timers.values() if "zero_timer_mode" in spec)
@@ -1261,6 +1484,7 @@ def requirements(
         if any("site" in op for _, _, _, ops, _, _ in program for op in ops)
         else {}
     )
+    ports = {p: fpx_serial.port_config(native, p) for p in fpx_serial.ports_of(program)}
     records = {}
     unconditional = set()
 
@@ -1305,7 +1529,21 @@ def requirements(
             where = dict(pb=pb, pb_name=name, network=number, offset=at, mnemonic=m)
             if m in EDGES or m == "ALT" or m.endswith(("↑", "↓")):
                 point(f"{pb}/{number}/{at}", "edge_memory", True, where)
-            if m == "LOOP":
+            if m == "F159":
+                modeled[m] += 1
+                table, length, port = op["operands"]
+                p = port[1:]
+                if length != "K0":
+                    word_point(length, where)
+                    point(table, "dt_values", False, where, True)
+                    records[table]["payload_start"] = f"DT{int(table[2:]) + 1}"
+                    records[table]["byte_count"] = length
+                point(ports[p]["rx_start"], "dt_values", False, where, True)
+                for flag, names in fpx_serial.FLAGS[p].items():
+                    if flag == "rx_done" or length != "K0":
+                        for address in names:
+                            point(address, "serial_state", False, where, True)
+            elif m == "LOOP":
                 target = op["operands"][1]
                 point(target, "dt_values", True, where)
                 point(target, "dt_values", True, where, True)
@@ -1341,6 +1579,10 @@ def requirements(
                     point(bit, "indexed_bit", False, where, m in COILS)
                     records[bit]["dynamic"] = True
                     continue
+                if bit in fpx_serial.RELAYS and m in CONTACTS:
+                    modeled["COM relay"] += 1
+                    point(bit, "serial_state", False, where)
+                    continue
                 if (bit in SYSTEM | catalog.FLAGS or bit == "R9015") and m in CONTACTS:
                     check(bit != "R9015" or inside, "R9015 仅能在步进区域读取")
                     point(bit, "system_relay", False, where)
@@ -1366,7 +1608,9 @@ def requirements(
                 if m in catalog.TESTS:
                     for flag in ("R900A", "R900B", "R900C"):
                         point(flag, "system_relay", False, where, True)
-                if m == "F64":
+                if label := _model_label(op):
+                    modeled[label] += 1
+                if m in ("F64", "F30"):
                     point("R900B", "system_relay", False, where, True)
                 if m in ("F60", "F61", "F100", "F101", "F102", "F103"):
                     point("R9009", "system_relay", False, where, True)
@@ -1379,15 +1623,25 @@ def requirements(
                         continue
                     for addr in _span(s, bits):
                         word_point(addr, where)
-                for addr in targets:
-                    word_point(addr, where, True)
+                if isinstance(targets, range):
+                    lo, hi = op["operands"][1:]
+                    address = lo + ".." + hi
+                    point(address, "dt_ranges", False, where, True)
+                    records[address].update(start=lo, end=hi, count=len(targets))
+                else:
+                    for addr in targets:
+                        word_point(addr, where, True)
     rows = list(records.values())
     return page(rows, offset, limit) | dict(
         mode="requirements",
+        assumptions=_assumptions(offline_model, zero_timer_mode, network_range),
+        offline_model=offline_model,
+        network_range=network_range,
+        serial_ports=ports,
         zero_timer_mode=zero_timer_mode,
         modeled=dict(modeled),
         processes=sorted(processes.defined),
-        isolated=programs is not None or subroutine is not None,
+        isolated=programs is not None or subroutine is not None or network_range is not None,
         subroutine=subroutine,
         timers=timers,
         linear_coordinates=[f"PM{ch}.1.{i}" for ch in sorted(channels) for i in (2, 3)],
@@ -1452,6 +1706,11 @@ def compare_k0(native, points, observed=None, **inputs):
     matches = None if observed is None else [k for k in predictions if k not in first_mismatch]
     return dict(
         mode="compare_k0",
+        assumptions=_assumptions(
+            inputs.get("offline_model", "strict"), "immediate / next_scan", inputs.get("network_range")
+        ),
+        offline_model=inputs.get("offline_model", "strict"),
+        network_range=inputs.get("network_range"),
         timers=timers,
         cycles=n,
         differences=rows,
@@ -1483,6 +1742,11 @@ def trace_project(
     zero_timer_mode="strict",
     position_state=None,
     position_inputs=None,
+    offline_model="strict",
+    network_range=None,
+    serial_state=None,
+    serial_inputs=None,
+    dt_ranges=None,
 ):
     """Scan active PBs in file order, preserving state shared by blocks and consecutive scans."""
     blocks = _active(native, programs)
@@ -1505,8 +1769,15 @@ def trace_project(
         zero_timer_mode,
         position_state,
         position_inputs,
+        offline_model=offline_model,
+        network_range=network_range,
+        serial_state=serial_state,
+        serial_inputs=serial_inputs,
+        dt_ranges=dt_ranges,
     ) | dict(
+        offline_model=offline_model,
+        network_range=network_range,
         mode="offline_project_scan" if points is None else "offline_project_watch",
-        isolated=programs is not None or subroutine is not None,
+        isolated=programs is not None or subroutine is not None or network_range is not None,
         subroutine=subroutine,
     )

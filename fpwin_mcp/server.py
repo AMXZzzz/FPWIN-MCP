@@ -233,6 +233,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         edge_memory: dict[str, StrictBool] | None = None,
         after_edge_memory: dict[str, StrictBool] | None = None,
         zero_timer_mode: Literal["strict", "immediate", "next_scan"] = "strict",
+        offline_model: Literal["strict", "fp_xh"] = "strict",
+        network_range: list[StrictInt] | None = None,
+        dt_ranges: list[dict[str, StrictInt | str]] | None = None,
+        serial_state: dict[str, dict[str, StrictBool]] | None = None,
+        serial_inputs: list[dict[str, dict[str, StrictBool | str]]] | None = None,
         position_state: dict[str, object] | None = None,
         position_inputs: list[dict[str, StrictInt]] | None = None,
         elapsed_ms: list[StrictInt] | None = None,
@@ -241,7 +246,7 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         limit: StrictInt = 100,
     ) -> dict[str, object]:
         """预检 1..64 项 GR7 edits，不暂存。默认用打开的 .fpx，可传 spec 在内存预检。例 [{"operation":"program","action":"rename","name":"PB1","new_name":"Main"}]。现有工程可将 sha256、batch_sha256 与同一 edits 用于 edit_gr7_batch。
-        可选 points 和 bit_values 比较修改前后指定点位的末值和实际写入次数。scans、dt_values、elapsed_ms、programs 同 trace_gr7_program。选定的 PB 名称和顺序须保持一致。定时器从复位状态开始。含边沿时分别传修改前 edge_memory 和修改后 after_edge_memory。"""
+        可选 points 和 bit_values 比较修改前后指定点位的末值和实际写入次数。扫描参数、离线模型和串口刺激同 trace_gr7_program。network_range 比较前后相同网号区间，请核对编辑后网号。选定的 PB 名称和顺序须保持一致。定时器从复位状态开始。含边沿时分别传修改前 edge_memory 和修改后 after_edge_memory。"""
         return ws.inspect_fpx_batch(
             edits,
             spec,
@@ -254,6 +259,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
             zero_timer_mode=zero_timer_mode,
             position_state=position_state,
             position_inputs=position_inputs,
+            offline_model=offline_model,
+            network_range=network_range,
+            dt_ranges=dt_ranges,
+            serial_state=serial_state,
+            serial_inputs=serial_inputs,
             programs=programs,
             elapsed_ms=elapsed_ms,
             offset=offset,
@@ -330,6 +340,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         process_state: dict[str, list[StrictInt]] | None = None,
         scan_state: dict[str, StrictInt] | None = None,
         zero_timer_mode: Literal["strict", "immediate", "next_scan"] | None = None,
+        offline_model: Literal["strict", "fp_xh"] | None = None,
+        network_range: list[StrictInt] | None = None,
+        dt_ranges: list[dict[str, StrictInt | str]] | None = None,
+        serial_state: dict[str, dict[str, StrictBool]] | None = None,
+        serial_inputs: list[dict[str, dict[str, StrictBool | str]]] | None = None,
         position_state: dict[str, object] | None = None,
         position_inputs: list[dict[str, StrictInt]] | None = None,
         programs: list[str] | None = None,
@@ -344,6 +359,7 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
     ) -> dict[str, object]:
         """会话内 GR7 虚拟控制器，绝不连接 PLC 或写文件。load 传 spec 或复制当前 .fpx 草稿，提供 bit_values、dt_values、edge_memory 初值。之后修改状态须带上次返回的 state_sha256。
         load 支持 programs 单独选择启用的 PB、subroutine 指定同一 PB 内的 SUB 及其调用链、process_state 步进快照和 scan_state 首扫与时钟进度，续跑时由控制器保存。
+        load 支持 offline_model="fp_xh"、network_range、dt_ranges 和 serial_state。step/run/debug 可传 serial_inputs，规则同 trace_gr7_program。
         load 可传 position_state 和 zero_timer_mode。TMX K0 的 immediate 和 next_scan 分别假设当次接通或下一次持续使能时接通。step/run 传 position_inputs，规则同 trace_gr7_program。
         checkpoint 导出可重建程序和扫描状态。validate 传回 checkpoint 对象校验和复演，restore 另传当前会话 state_sha256 恢复，均不接受文件路径。
         step 单次扫描，run 最多连续 256 次，scans 是 X 位增量，定时器需逐次 elapsed_ms。可传 points 观察，stop_when 如 {"T1":true,"DT10":2}，每次扫描完成后全部匹配则暂停。错误整批回滚。
@@ -364,6 +380,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
             zero_timer_mode=zero_timer_mode,
             position_state=position_state,
             position_inputs=position_inputs,
+            offline_model=offline_model,
+            network_range=network_range,
+            dt_ranges=dt_ranges,
+            serial_state=serial_state,
+            serial_inputs=serial_inputs,
             programs=programs,
             subroutine=subroutine,
             state_sha256=state_sha256,
@@ -405,6 +426,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         scan_state: dict[str, StrictInt] | None = None,
         zero_timer_mode: Literal["strict", "immediate", "next_scan"] = "strict",
         observed: list[dict[str, StrictBool | StrictInt]] | None = None,
+        offline_model: Literal["strict", "fp_xh"] = "strict",
+        network_range: list[StrictInt] | None = None,
+        dt_ranges: list[dict[str, StrictInt | str]] | None = None,
+        serial_state: dict[str, dict[str, StrictBool]] | None = None,
+        serial_inputs: list[dict[str, dict[str, StrictBool | str]]] | None = None,
         position_state: dict[str, object] | None = None,
         position_inputs: list[dict[str, StrictInt]] | None = None,
         points: list[str] | None = None,
@@ -412,20 +438,22 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         limit: StrictInt = 100,
     ) -> dict[str, object]:
         """按工程顺序离线模拟已启用的 GR7 PB。传 spec 可脱离 DLL，省略时使用当前 .fpx 草稿。先用 view=requirements 列出位、DT、边沿初值需求和多处写入，无需初值。
+        offline_model="fp_xh" 显式启用离线串口、F6 H22 单字内回绕、F30 ID 仅写低字的假设。F159 只记录净荷，初始发送就绪、接收未完成。serial_state 以端口字符串为键指定 rx_done、tx_ready。serial_inputs 如 [{"1":{"rx_hex":"4142"}},{"1":{"tx_complete":true}}] 与 scans 等长，只有待发送完成时才可传 tx_complete。无自动应答，详见 serial_events。TMX K0 另选 zero_timer_mode。
+        network_range=[起始网,结束网] 仅与单个 PB 一起隔离执行普通网络，忽略外部控制条件，保留原网号，不可并用 subroutine。支持 requirements、trace、watch、compare_k0。
         view=coverage 按 PB 预检。blockers 分页列出所有已启用 PB 的指令或操作数缺口。blockers、requirements、trace 和 watch 可用 programs=["#2","Main"] 单独检查所选启用块，按工程顺序执行并保留原 PB 号，外部写入须作为初值提供。
         view=positioning 读取 FP-XH 文件内六个通道槽位的轴参数和定位表，不含当前值。F384/F385 在 DT 与定位字之间传送。position_state.words 如 {"PM3.1.2":-1,"PM3.1.3":-1} 为 CH3 区域1 偏移2和3，低字在前。position_inputs 与 scans 等长，逐扫补入区域1或 PM0.0.7 反馈。续跑传回 position_state。
         view=position_sites 分页列出定位指令、PB、网络号、通道、读写方向、定位字字段和启动值。可传 include_conditions=true。默认包含停用和状态未知的块。
         position_state.mode 默认 requests，F380/381/382 记录请求。linear 估算匀速和点动，trapezoid 估算 F380 单轴 E 点和 F381 点动的加减速，均需 elapsed_ms 和起始坐标。H6 按数据设定回原，其余回原方式需外部反馈。
         zero_timer_mode 默认 strict。view=compare_k0 传 points 和最多 64 扫，比较 immediate 和 next_scan 两种 TMX K0 假设，可用 observed 逐扫对照有明确扫描边界的记录，禁止把异步轮询当作逐扫记录。未实机验证。
         view=blockers 传 include_conditions=true 可查看已确认的所在步进段 process 和本网输出的左侧条件图 local_condition。无可核实条件时返回空值。未计算 MC、子程序调用或硬件状态。
-        若 coverage 列出 SUB，可用 programs=["#2"] 和 subroutine=0 隔离执行它和同块内可达的子程序。每次扫描从所选入口调用一次，保留原网络号及内部 CALL 条件。计时和边沿仅在入口允许，外部状态须另给。
+        若 coverage 列出 SUB，可用 programs=["#2"] 和 subroutine=0 隔离执行它和同块内可达的子程序。每次扫描从所选入口调用一次，保留原网络号及内部 CALL 条件。默认只允许入口内的计时和边沿。offline_model=fp_xh 隔离 SUB 时按访问次数更新 DF 和边沿触点，同一定时器每扫仅首次访问累计时间。外部状态须另给。
         view=processes 查看步进段，transitions 查看 NSTL 转换和区间清除的上游条件，均可按 process 编号筛选。process_issues 列出断链、保留绘图和未核实网络。ALT 要传原线圈值及上次使能，首次 RUN 时请用当前使能作为上次值。
         步进仿真默认从无活动段开始。续跑需传回 process_state，含活动、待清除、待首次执行的段号。R9010 固定接通，步进区内 R9015 是首次扫描脉冲。仅作离线时序预演。
         虚拟 R9011 常断，R9012 从首扫接通开始交替，R9013 首扫接通，R9014 相反。R9018 至 R901E 需 elapsed_ms，从虚拟时刻 0 开始每周期前半段接通，扫描时按累积时间取样。续跑请传回 scan_state，省略从首扫开始。
         dt_values 还可提供 I0..I9、IA..ID 及 WR0..WR255 的有符号 16 位初值。WR 映射至 16 个 R 位，不可重复赋初值，返回的 final_bits 保留 R 位。变址单字 I0DT100 表示 DT(100+I0)，动态 DT 和 R 目标见 indexed_addresses。
         支持 ED 后的 SUB、RET 和条件 CALL，未调用时保持输出。LOOP 按直接 DT 正计数减一，非零时转到同一区域 LBL。循环和调用展开的累计程序步与 DT 访问分别受限，超过上限即报错。
-        view=trace 返回逐指令事件。view=watch 需 points，如 ["X0","R0","DT10","DT11"]，返回每次扫描结束时的值、与上次扫描的变化和程序实际写入次数。最多 64 个点。F11 跟踪最多 256 个连续 DT。F30 写两个字，F31 写四个字并返回精确十进制 after_decimal，F33 事件另列 remainder，F39 写两个字。
-        两种模拟均需 bit_values。scans 为 1..256 次扫描的 X 位变化列表，省略时仅扫描一次。每条边沿指令上次输入放入 edge_memory，键为 PB序号/网络号/网络内字偏移。dt_values 是有符号 16 位字，低字在前。支持 F311/312/313/326/328/332。TMX/TMY/TMR 须按扫描逐项传 elapsed_ms（虚拟毫秒），默认复位，续跑可传上次 timer_state。T 位由计时器产生。分页不改变最终值。不连接 PLC，不模拟硬件中断、特殊标志或溢出。"""
+        view=trace 返回逐指令事件。view=watch 需 points，如 ["X0","R0","DT10","DT11"]，返回每次扫描结束时的值、与上次扫描的变化和程序实际写入次数。最多 64 个点。长 F11 用 dt_ranges=[{"start":"DT1","end":"DT300","value":0}] 返回，续跑将 dt_ranges 与 final_dt 一起传入，dt_values 按点覆盖区间。F30 写两个字，F31 写四个字并返回精确十进制 after_decimal，F33 事件另列 remainder，F39 写两个字。
+        两种模拟均需 bit_values。scans 为 1..256 次扫描的 X 位变化列表，省略时仅扫描一次。每条边沿指令上次输入放入 edge_memory，键为 PB序号/网络号/网络内字偏移。dt_values 是有符号 16 位字，低字在前。支持 F311/312/313/326/328/332。TMX/TMY/TMR 须按扫描逐项传 elapsed_ms（虚拟毫秒），默认复位，续跑可传上次 timer_state。T 位由计时器产生。分页不改变最终值。不连接 PLC，不模拟硬件中断、未列出的特殊标志或溢出。"""
         from .fpx_motion import describe
         from .fpx_process import processes
         from .fpx_project import _prepare
@@ -434,6 +462,15 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         check(
             (view in ("watch", "compare_k0")) == (points is not None),
             "watch 或 compare_k0 需传入 points",
+        )
+        check(
+            network_range is None or view in ("requirements", "trace", "watch", "compare_k0"),
+            "此视图不接收 network_range",
+        )
+        check(
+            offline_model == "strict"
+            or view in ("requirements", "trace", "watch", "compare_k0", "blockers", "coverage"),
+            "此视图不接收 offline_model",
         )
         check(observed is None or view == "compare_k0", "只有 compare_k0 接收逐扫观测值")
         if spec is None:
@@ -479,6 +516,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
                     scan_state=scan_state,
                     position_state=position_state,
                     position_inputs=position_inputs,
+                    offline_model=offline_model,
+                    network_range=network_range,
+                    dt_ranges=dt_ranges,
+                    serial_state=serial_state,
+                    serial_inputs=serial_inputs,
                 )
                 | source
             )
@@ -497,12 +539,24 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
                         scan_state,
                         position_state,
                         position_inputs,
+                        dt_ranges,
+                        serial_state,
+                        serial_inputs,
                     )
                 ),
                 "初值清单无需传入模拟数据，静态视图也请省略",
             )
             if view == "coverage":
-                return coverage(native, offset, limit, zero_timer_mode=zero_timer_mode) | source
+                return (
+                    coverage(
+                        native,
+                        offset,
+                        limit,
+                        zero_timer_mode=zero_timer_mode,
+                        offline_model=offline_model,
+                    )
+                    | source
+                )
             if view == "blockers":
                 return (
                     blockers(
@@ -512,6 +566,7 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
                         programs=programs,
                         include_conditions=include_conditions,
                         zero_timer_mode=zero_timer_mode,
+                        offline_model=offline_model,
                     )
                     | source
                 )
@@ -524,6 +579,8 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
                         programs=programs,
                         subroutine=subroutine,
                         zero_timer_mode=zero_timer_mode,
+                        offline_model=offline_model,
+                        network_range=network_range,
                     )
                     | source
                 )
@@ -560,6 +617,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
                 zero_timer_mode=zero_timer_mode,
                 position_state=position_state,
                 position_inputs=position_inputs,
+                offline_model=offline_model,
+                network_range=network_range,
+                dt_ranges=dt_ranges,
+                serial_state=serial_state,
+                serial_inputs=serial_inputs,
             )
             | source
         )
@@ -581,6 +643,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         process_state: dict[str, list[StrictInt]] | None = None,
         scan_state: dict[str, StrictInt] | None = None,
         zero_timer_mode: Literal["strict", "immediate", "next_scan"] = "strict",
+        offline_model: Literal["strict", "fp_xh"] = "strict",
+        network_range: list[StrictInt] | None = None,
+        dt_ranges: list[dict[str, StrictInt | str]] | None = None,
+        serial_state: dict[str, dict[str, StrictBool]] | None = None,
+        serial_inputs: list[dict[str, dict[str, StrictBool | str]]] | None = None,
         position_state: dict[str, object] | None = None,
         position_inputs: list[dict[str, StrictInt]] | None = None,
         bit_values: dict[str, StrictBool] | None = None,
@@ -589,7 +656,7 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         edge_memory: dict[str, StrictBool] | None = None,
     ) -> dict[str, object]:
         """用 networks 编写 GR7 PB，或用 body 读程序和网格，或用 layouts 复原复杂布线，均无需 DLL。只传 name 可读已打开 .fpx。include_bytes=true 返回明文 body，drawing 基址 0，不包含工程注释表。默认列出网络，definition 可用于 splice_gr7_networks。view=layouts 分页输出布局，可传回 layouts。仅能重建为普通串并联定义的布局可写入工程。structural_only 只确认字节，保留 padding_count，不能推断指令效果。指定网络号 number（从 1 起）后用 view=instructions 查指令（可选 include_flow），steps 查程序字，cells 查元件。
-        view=trace 时省略 number，传 bit_values 显式位初值，scans 可选 1..256 组 X 位变化。edge_memory 用 1/网络号/网络内字偏移 给出上一输入。dt_values 是有符号 16 位字，可跟踪比较、整数与浮点运算。定时器传 elapsed_ms 和可选 timer_state，步进续跑传回 process_state，规则同 trace_gr7_program。"""
+        view=trace 时省略 number，传 bit_values 显式位初值，scans 可选 1..256 组 X 位变化。edge_memory 用 1/网络号/网络内字偏移 给出上一输入。dt_values 是有符号 16 位字，可跟踪比较、整数与浮点运算。定时器传 elapsed_ms 和可选 timer_state，步进续跑传回 process_state，规则同 trace_gr7_program。仅 name 指向已打开工程时可启用 offline_model=fp_xh，PB 单独执行时边沿键的 PB 号为 1。"""
         from .fpx_program import inspect_body
 
         return inspect_body(
@@ -613,6 +680,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
             zero_timer_mode=zero_timer_mode,
             position_state=position_state,
             position_inputs=position_inputs,
+            offline_model=offline_model,
+            network_range=network_range,
+            dt_ranges=dt_ranges,
+            serial_state=serial_state,
+            serial_inputs=serial_inputs,
             offset=offset,
             limit=limit,
         )

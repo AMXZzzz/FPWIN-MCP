@@ -36,6 +36,51 @@ def signed(n, bits):
     return n if n < 1 << (bits - 1) else n - (1 << bits)
 
 
+class DTImage(dict):
+    """Keep scan access word-addressable and return bulk fills as compact ranges."""
+
+    def __init__(self, ranges):
+        super().__init__()
+        self.filled = {}
+        if ranges is None:
+            return
+        check(isinstance(ranges, list) and len(ranges) <= 4096, "dt_ranges 最多 4096 个区间")
+        for row in ranges:
+            check(
+                isinstance(row, dict)
+                and row.keys() == {"start", "end", "value"}
+                and dt(row["start"])
+                and dt(row["end"])
+                and type(row["value"]) is int
+                and -32768 <= row["value"] <= 32767,
+                "dt_ranges 需提供 DT 起止地址和有符号 16 位值",
+            )
+            lo, hi = int(row["start"][2:]), int(row["end"][2:])
+            check(lo <= hi, "DT 区间起点不得大于终点")
+            check(all(i not in self.filled for i in range(lo, hi + 1)), "dt_ranges 区间不能重叠")
+            self.fill(range(lo, hi + 1), row["value"])
+
+    def fill(self, indexes, value):
+        for i in indexes:
+            self[f"DT{i}"] = self.filled[i] = value
+
+    def snapshot(self):
+        if not self.filled:
+            return dict(dt_values=dict(self))
+        rows = []
+        previous = -2
+        for i in sorted(self.filled):
+            value = self.filled[i]
+            if i != previous + 1 or value != rows[-1]["value"]:
+                rows.append(dict(start=f"DT{i}", value=value))
+            rows[-1]["end"] = f"DT{i}"
+            previous = i
+        changes = {
+            k: v for k, v in self.items() if not k.startswith("DT") or self.filled.get(int(k[2:])) != v
+        }
+        return dict(dt_values=changes, dt_ranges=rows)
+
+
 def span(name, bits):
     if index := INDEXED.fullmatch(name):
         base = int(index[2])

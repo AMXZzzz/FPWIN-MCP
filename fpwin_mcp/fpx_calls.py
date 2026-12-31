@@ -81,7 +81,7 @@ def validate_project(native):
     )[1]
 
 
-def _inspect(blocks, *, standalone=False):
+def _inspect(blocks, *, standalone=False, repeat_timing=False):
     program = []
     for pb, block, nets in blocks:
         for n, net in enumerate(nets, 1):
@@ -106,13 +106,15 @@ def _inspect(blocks, *, standalone=False):
                     {s["offset"]: s["condition"] for s in graph["outputs"]},
                 )
             )
-    return program, link(program, standalone=standalone)
+    return program, link(program, standalone=standalone, repeat_timing=repeat_timing)
 
 
-def regions(blocks):
+def regions(blocks, *, repeat_timing=False):
     """Report subroutine locations in original PB coordinates. No code is run."""
     program, _ = _inspect(
-        [(pb, dict(name=name, enabled=True), nets) for pb, name, nets in blocks], standalone=True
+        [(pb, dict(name=name, enabled=True), nets) for pb, name, nets in blocks],
+        standalone=True,
+        repeat_timing=repeat_timing,
     )
     entries = []
     for pb, _, number, ops, _, _ in program:
@@ -137,10 +139,10 @@ def regions(blocks):
     return entries
 
 
-def select_region(blocks, subroutine):
+def select_region(blocks, subroutine, *, repeat_timing=False):
     check(len(blocks) == 1, "单独调用 SUB 请用 programs 指定一个启用的 PB")
     target = _identifier(subroutine)
-    entries = {r["subroutine"]: r for r in regions(blocks)}
+    entries = {r["subroutine"]: r for r in regions(blocks, repeat_timing=repeat_timing)}
     check(target in entries, "请指定同一 PB 内完整的 SUB")
     # link() validates the call graph before this traversal. Keep the selected
     # entry first even when its callees precede it in the original block.
@@ -156,7 +158,7 @@ def select_region(blocks, subroutine):
     return [n for label in order for n in range(entries[label]["start"], entries[label]["end"] + 1)]
 
 
-def link(program, *, isolated=False, standalone=False):
+def link(program, *, isolated=False, standalone=False, repeat_timing=False):
     """Annotate a fresh decoded program, never the underlying PB or published layouts."""
     if not any(op["mnemonic"] in BRANCHES for _, _, _, ops, _, _ in program for op in ops):
         return {}
@@ -176,7 +178,10 @@ def link(program, *, isolated=False, standalone=False):
                 inside = m == "SSTP"
             if m in ("MC", "MCE"):
                 master += 1 if m == "MC" else -1
-            if m in TIMED or m in STEP_OPS | {"MC", "MCE", "DF", "DF/", "ALT"} or m.endswith(("↑", "↓")):
+            # Only explicit, isolated scans can revisit edge or timer sites.
+            # Native project validation keeps the single-visit restriction.
+            edge = m in ("DF", "DF/") or m.endswith(("↑", "↓"))
+            if m in STEP_OPS | {"MC", "MCE", "ALT"} or ((edge or m in TIMED) and not repeat_timing):
                 forbidden = True
                 check(
                     sub is None

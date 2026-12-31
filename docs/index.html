@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>FPWIN-MCP · 让 AI 助手读写松下 PLC 工程</title>
-  <meta name="description" content="让 Codex 等 AI 助手读写本地松下 FPWIN Pro 7 和 GR7 工程。备份 GR7 工程、模拟下载和恢复、编辑 Pro7 内嵌 ST，附 9 份合成 Demo。">
+  <meta name="description" content="让 Codex 等 AI 助手读写本地松下 FPWIN Pro 7 和 GR7 工程。离线模拟 FP-XH 串口收发、逐网检查梯形图、编辑 Pro7 内嵌 ST，附 9 份合成 Demo。">
   <meta name="theme-color" content="#0b1019">
   <link rel="canonical" href="https://amxzzzz.github.io/FPWIN-MCP/">
   <link rel="alternate" hreflang="zh-Hans" href="https://amxzzzz.github.io/FPWIN-MCP/">
@@ -14,24 +14,24 @@
   <meta property="og:site_name" content="FPWIN-MCP">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:title" content="FPWIN-MCP · 让 AI 助手读写松下 PLC 工程">
-  <meta property="og:description" content="让 Codex 等 AI 助手读写本地松下 FPWIN Pro 7 和 GR7 工程。备份 GR7 工程、模拟下载和恢复、编辑 Pro7 内嵌 ST，附 9 份合成 Demo。">
+  <meta property="og:description" content="让 Codex 等 AI 助手读写本地松下 FPWIN Pro 7 和 GR7 工程。离线模拟 FP-XH 串口收发、逐网检查梯形图、编辑 Pro7 内嵌 ST，附 9 份合成 Demo。">
   <meta property="og:url" content="https://amxzzzz.github.io/FPWIN-MCP/">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="FPWIN-MCP · 让 AI 助手读写松下 PLC 工程">
-  <meta name="twitter:description" content="让 Codex 等 AI 助手读写本地松下 FPWIN Pro 7 和 GR7 工程。备份 GR7 工程、模拟下载和恢复、编辑 Pro7 内嵌 ST，附 9 份合成 Demo。">
+  <meta name="twitter:description" content="让 Codex 等 AI 助手读写本地松下 FPWIN Pro 7 和 GR7 工程。离线模拟 FP-XH 串口收发、逐网检查梯形图、编辑 Pro7 内嵌 ST，附 9 份合成 Demo。">
   <link rel="icon" href="./assets/readme-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./assets/style.css?v=0.23.0">
+  <link rel="stylesheet" href="./assets/style.css?v=0.24.0">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "FPWIN-MCP",
-    "description": "让 Codex 等 AI 助手读写本地松下 FPWIN Pro 7 和 GR7 工程。备份 GR7 工程、模拟下载和恢复、编辑 Pro7 内嵌 ST，附 9 份合成 Demo。",
+    "description": "让 Codex 等 AI 助手读写本地松下 FPWIN Pro 7 和 GR7 工程。离线模拟 FP-XH 串口收发、逐网检查梯形图、编辑 Pro7 内嵌 ST，附 9 份合成 Demo。",
     "url": "https://amxzzzz.github.io/FPWIN-MCP/",
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
     "runtimePlatform": "Python 3.11+",
-    "version": "0.23.0",
+    "version": "0.24.0",
     "inLanguage": "zh-Hans",
     "keywords": [
       "Model Context Protocol",
@@ -53,7 +53,7 @@
     ]
   }
   </script>
-  <script src="./assets/site.js?v=0.23.0" defer></script>
+  <script src="./assets/site.js?v=0.24.0" defer></script>
 </head>
 <body data-copied="已复制" data-manual="已选中，请手动复制">
   <a class="skip" href="#main">跳到正文</a>
@@ -62,7 +62,7 @@
       <a class="brand" href="./" aria-label="FPWIN-MCP · 项目首页">
         <img src="./assets/readme-mark.svg" width="32" height="32" alt="">FPWIN-MCP
       </a>
-      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0" title="发布记录">v0.23.0</a>
+      <a class="version" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.24.0" title="发布记录">v0.24.0</a>
       <nav aria-label="网站导航">
         <a href="#examples">对话示例</a>
         <a href="#features">工具能力</a>
@@ -79,16 +79,16 @@
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
         <h1 id="title">让 <span>AI 助手</span>读写松下 PLC 工程</h1>
-        <p>用 Codex 等 MCP 客户端读写本地 FPWIN Pro 7 和 GR7 工程。<br>v0.23.0 支持 GR7 定时器查重、变址解析和子程序离线仿真。</p>
+        <p>用 Codex 等 MCP 客户端读写本地 FPWIN Pro 7 和 GR7 工程。<br>v0.24.0 可离线模拟 FP-XH 串口收发，逐扫查看缓冲区和完成位。</p>
         <div class="actions">
           <button class="button primary" type="button" data-copy="install-prompt" data-copied="已复制，发给 AI" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制 AI 安装提示词</span></button>
-          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-x64-portable.zip" title="Windows x64 免安装包，内含 Python 运行环境"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>下载 Windows 免安装包</a>
+          <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-x64-portable.zip" title="Windows x64 免安装包，内含 Python 运行环境"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>下载 Windows 免安装包</a>
         </div>
         <div class="install-links">
           <button type="button" aria-controls="install-prompt" aria-expanded="false" hidden>预览提示词<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
           <a href="#start">手动接入</a>
-          <a href="#prompt-2">试跑 GR7 仿真</a>
-          <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-demo.zip">下载 9 份 Demo</a>
+          <a href="#prompt-2">试跑串口仿真</a>
+          <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-demo.zip">下载 9 份 Demo</a>
         </div>
         <section id="install-prompt" class="install-prompt" aria-labelledby="install-title" data-panel>
           <div class="panel-foot">
@@ -96,17 +96,17 @@
             <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提示词</span></button>
           </div>
           <p>将整段提示词发给能在本机下载文件、运行命令和配置 MCP 的 AI 助手。</p>
-          <pre data-text>请在本机为当前 AI 客户端安装并配置 FPWIN-MCP v0.23.0，使用 stdio，服务名为 fpwin。
+          <pre data-text>请在本机为当前 AI 客户端安装并配置 FPWIN-MCP v0.24.0，使用 stdio，服务名为 fpwin。
 只读访问随包 demo。不要开启副本写入或独立通讯服务，不连接 PLC。
 
-从 https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0 获取发布文件。
-Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
+从 https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.24.0 获取发布文件。
+Windows x64 下载 FPWIN-MCP-0.24.0-win-x64-portable.zip 和同版 SHA256SUMS。
 核对压缩包的 SHA-256，校验失败就停止。通过后解压到用户目录中的独立文件夹。
 在含 runtime 的目录运行下方自检命令。
 .\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --doctor
 其他平台按该版 README 检查兼容性，支持时用独立 Python 环境安装并做同样的只读自检。
 
-确认自检返回 0.23.0、74 个只读工具。将 --doctor 换成 --config toml（Codex）或 --config json（mcpServers）。
+确认自检返回 0.24.0、74 个只读工具。将 --doctor 换成 --config toml（Codex）或 --config json（mcpServers）。
 先备份客户端配置，只合并 fpwin。相同配置直接复用，同名配置不一致时先问我。
 重新加载后，通过 fpwin 调用 get_project_status 和 list_projects，确认只读且能看到 9 份 Demo。
 打开 Mixed.pro，检查 Program_1 的第 2 网，报告 DT100 和 DT101 的赋值。
@@ -146,10 +146,10 @@ Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
             </div>
           </section>
           <section id="prompt-2" data-panel>
-            <h3>GR7 仿真</h3>
-            <p class="question" data-text>用 fpwin 在内存里预检 FP_XH_T 程序。第 1 网用 X0 启动 TMY T300 K3，第 2 网用 T300 启动 TMY T301 K2。保持 X0 接通，依次扫描 3100、1899、1 毫秒。列出每次的 T300 和 T301 状态。不要写文件或连接 PLC。</p>
+            <h3>GR7 串口仿真</h3>
+            <p class="question" data-text>用 fpwin 的 trace_gr7_program 在内存模拟 FP_XH_T，选 fp_xh 模型和 watch 视图。保持 X0 接通，驱动 R1。DT0、DT1 初值为 0，COM1 初始发送未就绪。扫描两次，第二扫注入 tx_complete=true 和 rx_hex="4142"。逐扫列出 DT0、DT1、R9038、R913A、R913B。不连接设备，不写文件。</p>
             <div class="panel-foot">
-              <div class="tools"><span>只读可用</span><code>inspect_new_gr7_project</code><code>trace_gr7_program</code></div>
+              <div class="tools"><span>只读可用</span><code>trace_gr7_program</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制提问</span></button>
             </div>
           </section>
@@ -193,7 +193,7 @@ Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
       <div class="heading">
         <div>
           <h2 id="tools-title">AI 助手能做什么？</h2>
-          <p>工程服务只读模式有 <strong>74</strong> 个工具，启用副本编辑后共 <strong>119</strong> 个。<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/v023.md">v0.23.0 验证范围 · 912 项测试通过</a></p>
+          <p>工程服务只读模式有 <strong>74</strong> 个工具，启用副本编辑后共 <strong>119</strong> 个。<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/v024.md">v0.24.0 验证范围 · 935 项测试通过</a></p>
         </div>
         <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引">完整工具索引<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
@@ -205,12 +205,12 @@ Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-extra-ops.md">离线仿真 GR7 程序<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>指定输入、初值和扫描时长，跟踪串联定时器、步进和子程序。可从检查点续跑。仿真覆盖已支持的指令，实际时序仍需验证。</p>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-offline-xh.md">离线仿真 GR7 程序<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>按网络区间或子程序扫描。默认严格模式下会提示缺少的条件。选择 FP-XH 模型可注入收发事件，K0 时序另选。</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18M6 4v4M13 10v4M18 16v4"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/v023.md">监视变量与梯形图<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/mewtocol.md">监视变量与梯形图<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
           <p>独立通讯服务可按梯形图坐标显示授权点值。已在 FP-XH 台架验证短时 RUN 后回 PROG。实机整项目传输仍需 GR7。</p>
         </article>
         <article>
@@ -256,7 +256,7 @@ Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
         <ol class="steps">
           <li>
             <h3>解压 Windows x64 免安装包</h3>
-            <p>下载<a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-x64-portable.zip">免安装包</a>，核对 <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/SHA256SUMS">SHA-256 校验清单</a>后解压。在含有 <code>runtime</code> 的目录打开 PowerShell。已有 Python 时，可选用 <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-amd64-cpython312-offline.zip">CPython 3.12 离线包</a>或<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#快速安装">从源码安装</a>。</p>
+            <p>下载<a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-x64-portable.zip">免安装包</a>，核对 <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/SHA256SUMS">SHA-256 校验清单</a>后解压。在含有 <code>runtime</code> 的目录打开 PowerShell。已有 Python 时，可选用 <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-amd64-cpython312-offline.zip">CPython 3.12 离线包</a>或<a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#快速安装">从源码安装</a>。</p>
           </li>
           <li>
             <h3>选择 AI 可以执行的操作</h3>

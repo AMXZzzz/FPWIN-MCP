@@ -3,6 +3,7 @@
 import json
 from copy import deepcopy
 
+from . import fpx_serial
 from .analysis import hash_json
 from .fpx import Native
 from .fpx_motion import Axes
@@ -23,6 +24,10 @@ IMAGE_KEYS = {
     "scan_state",
     "zero_timer_mode",
     "position_state",
+    "dt_ranges",
+    "offline_model",
+    "network_range",
+    "serial_state",
     "programs",
     "subroutine",
 }
@@ -51,10 +56,10 @@ def next_image(result, previous):
         timer_state=result["timer_state"],
         scan_state=result["scan_state"],
     )
-    for key in ("position_state", "process_state"):
+    for key in ("position_state", "process_state", "dt_ranges", "serial_state"):
         if key in result:
             image[key] = result[key]
-    for key in ("zero_timer_mode", "programs", "subroutine"):
+    for key in ("zero_timer_mode", "programs", "subroutine", "offline_model", "network_range"):
         if key in previous:
             image[key] = previous[key]
     return image
@@ -151,14 +156,20 @@ class Controller:
                 isinstance(replay, dict)
                 and replay.keys() == {"previous", "params", "base"}
                 and isinstance(replay["params"], dict)
-                and replay["params"].keys() == REPLAY_KEYS,
+                and replay["params"].keys() in (REPLAY_KEYS, REPLAY_KEYS | {"serial_inputs"}),
                 "检查点回放参数不完整",
             )
             base = replay["base"]
             check(type(base) is int and base >= 0, "检查点回放起点错误")
             if base:
                 load(replay["previous"])
-                for key in ("programs", "subroutine", "zero_timer_mode"):
+                for key in (
+                    "programs",
+                    "subroutine",
+                    "zero_timer_mode",
+                    "offline_model",
+                    "network_range",
+                ):
                     check(
                         candidate.image.get(key) == reset_image.get(key),
                         "检查点执行范围或定时策略不一致",
@@ -211,6 +222,11 @@ class Controller:
         zero_timer_mode=None,
         position_state=None,
         position_inputs=None,
+        offline_model=None,
+        network_range=None,
+        dt_ranges=None,
+        serial_state=None,
+        serial_inputs=None,
         programs=None,
         subroutine=None,
         scans=None,
@@ -242,6 +258,10 @@ class Controller:
                         scan_state,
                         zero_timer_mode,
                         position_state,
+                        offline_model,
+                        network_range,
+                        serial_state,
+                        dt_ranges,
                         programs,
                         subroutine,
                     )
@@ -250,7 +270,10 @@ class Controller:
             )
         if not running:
             check(
-                all(v is None for v in (scans, elapsed_ms, points, stop_when, position_inputs)),
+                all(
+                    v is None
+                    for v in (scans, elapsed_ms, points, stop_when, position_inputs, serial_inputs)
+                ),
                 "仅 step/run 接收扫描参数",
             )
         if action == "status":
@@ -291,7 +314,10 @@ class Controller:
                 native = Native(ws.fpx().padded_data())
             else:
                 _, native, _ = _prepare(spec)
-            program, required = _compile(_active(native, programs), 1, subroutine, native.profile)
+            model = "strict" if offline_model is None else offline_model
+            program, required = _compile(
+                _active(native, programs), 1, subroutine, native, model, network_range
+            )
             axes = Axes(program, native, position_state)
             processes = ProcessState(program, process_state)
             bits, words, edges = initial_state(
@@ -300,10 +326,18 @@ class Controller:
                 {} if dt_values is None else dt_values,
                 edge_memory,
                 external_timers(program),
+                dt_ranges,
             )
+            serial = fpx_serial.Serial(native, model, serial_state, None, 1)
             policy = "strict" if zero_timer_mode is None else zero_timer_mode
             timers, _ = clock(program, [{}], [0], timer_state, {}, policy)
-            origin = dict(bit_values=bits, dt_values=words, edge_memory=edges, timer_state=timers)
+            origin = dict(bit_values=bits, **words.snapshot(), edge_memory=edges, timer_state=timers)
+            if network_range is not None:
+                origin["network_range"] = network_range.copy()
+            if model != "strict":
+                origin["offline_model"] = model
+            if serial.ports:
+                origin["serial_state"] = serial.ports
             if policy != "strict":
                 origin["zero_timer_mode"] = policy
             if axes.enabled:
@@ -358,6 +392,7 @@ class Controller:
                 position_inputs=position_inputs,
                 native=self.native,
                 debug=debug,
+                serial_inputs=serial_inputs,
             )
             return (
                 self._status()
@@ -374,6 +409,8 @@ class Controller:
         params = dict(
             scans=scans, elapsed_ms=elapsed_ms, stop_when=stop_when, position_inputs=position_inputs
         )
+        if serial_inputs is not None:
+            params["serial_inputs"] = serial_inputs
         result = trace_project(
             self.native, **self.image, **params, points=points, offset=offset, limit=limit
         )

@@ -178,7 +178,7 @@ class ArithmeticTests(unittest.TestCase):
 
     def test_reject_undefined_words_division_error_and_overflow(self):
         for net, dt in [
-            (data("F11", "K1", "DT0", "DT256"), {}),
+            (data("F11", "K1", "DT256", "DT0"), {}),
             (data("F11", "K2", "WR1", "WR256"), {}),
             (data("F31", "DT0", "K1", "DT65533"), words(0, 1)),
             (data("F30", "DT0", "K3", "DT65535"), words(0, 1)),

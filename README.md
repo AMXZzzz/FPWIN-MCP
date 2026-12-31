@@ -10,19 +10,19 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0"><img src="docs/assets/readme-checks.svg" alt="v0.23.0 · 912 local tests passed"></a>
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.24.0"><img src="docs/assets/readme-checks.svg" alt="v0.24.0 · 935 local tests passed"></a>
   <a href="#快速安装"><img src="docs/assets/readme-runtime.svg" alt="Python 3.11+ · MCP stdio"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-x64-portable.zip"><strong>下载免安装包</strong></a> ·
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-demo.zip">Demo</a> ·
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0">发布</a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-x64-portable.zip"><strong>下载免安装包</strong></a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-demo.zip">Demo</a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.24.0">发布</a> ·
   <a href="https://amxzzzz.github.io/FPWIN-MCP/">官网</a> ·
   <a href="README.en.md">English</a>
 </p>
 
-**[v0.23.0](docs/v023.md) · GR7 指令解析与定时器查重**　让 AI 追踪跨 PB 的定时器定义和触点，核对变址传送、ASCII 字符常量及同块子程序调用。可先做离线扫描，再将修改另存为副本。实机整项目传输仍由原厂 GR7 操作。
+**[v0.24.0](docs/v024.md) · 让 AI 离线复现 GR7 串口收发**　给 AI 一段模拟回包，逐扫查看接收缓冲区和完成位。也可以指定网络区间，单独复查一段逻辑。默认使用严格模式，模拟串口需选择 `offline_model="fp_xh"`。[试跑两次扫描](docs/gr7-offline-xh.md)
 
 [读回件复核](docs/gr7-readback.md) · [GR7 离线仿真](docs/gr7-extra-ops.md) · [FP0R 轴控制字](docs/axis-control.md) · [Pro7 导入网络编辑](docs/pro-edits-extra.md) · [DT 快照核对](docs/dt-recovery.md)
 
@@ -33,17 +33,17 @@
 把下面整段复制给能在本机下载文件、运行命令和配置 MCP 的 AI 助手。首次接入只读随包 Demo，也可以[手动安装](#先用-demo-试一次)。
 
 ```text
-请在本机为当前 AI 客户端安装并配置 FPWIN-MCP v0.23.0，使用 stdio，服务名为 fpwin。
+请在本机为当前 AI 客户端安装并配置 FPWIN-MCP v0.24.0，使用 stdio，服务名为 fpwin。
 只读访问随包 demo。不要开启副本写入或独立通讯服务，不连接 PLC。
 
-从 https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0 获取发布文件。
-Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
+从 https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.24.0 获取发布文件。
+Windows x64 下载 FPWIN-MCP-0.24.0-win-x64-portable.zip 和同版 SHA256SUMS。
 核对压缩包的 SHA-256，校验失败就停止。通过后解压到用户目录中的独立文件夹。
 在含 runtime 的目录运行下方自检命令。
 .\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --doctor
 其他平台按该版 README 检查兼容性，支持时用独立 Python 环境安装并做同样的只读自检。
 
-确认自检返回 0.23.0、74 个只读工具。将 --doctor 换成 --config toml（Codex）或 --config json（mcpServers）。
+确认自检返回 0.24.0、74 个只读工具。将 --doctor 换成 --config toml（Codex）或 --config json（mcpServers）。
 先备份客户端配置，只合并 fpwin。相同配置直接复用，同名配置不一致时先问我。
 重新加载后，通过 fpwin 调用 get_project_status 和 list_projects，确认只读且能看到 9 份 Demo。
 打开 Mixed.pro，检查 Program_1 的第 2 网，报告 DT100 和 DT101 的赋值。
@@ -54,7 +54,7 @@ Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
 
 下面用 `Mixed.pro` 测试客户端能否找到梯形图中的 ST 网络。这个示例无需安装松下软件。
 
-1. **解压**　下载[免安装包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-x64-portable.zip)，在含有 `runtime` 的目录打开 PowerShell。
+1. **解压**　下载[免安装包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-x64-portable.zip)，在含有 `runtime` 的目录打开 PowerShell。
 2. **接入**　运行下方命令，将 `[mcp_servers.fpwin]` 合并到 Codex 配置并重新加载服务。其他客户端可用 [JSON](#连接客户端)。
 3. **提问**　把下方问题发给 AI，核对它能否找到内嵌 ST 网络。
 
@@ -79,7 +79,7 @@ Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
 | 核对 PLC 配置 | 区分电脑参数与 PLC 参数，检查串口、缓冲区、保持区、定位表和换型影响 | [硬件配置](docs/plc-configuration.md) · [PMX](docs/pmx.md) |
 | 编写 GR7 | 无模板规划六组机型，批量修改 PB 和网络。读写完整 `.fpx` 需要兼容的本地文件后端 | [建档与编辑](#让-ai-从零创建-gr7-工程) |
 | 核对 GR7 | 定位首处程序字或网络边界变化，单列网格、注释、启用标志和时间戳差异 | [读回件复核](docs/gr7-readback.md) |
-| 离线仿真 | 指定输入和初值，追踪扫描、断点、步进与子程序。复查分批续跑结果 | [虚拟控制器](docs/gr7-extra-ops.md) · [定位与定时器](examples/verify_gr7_motion.py) |
+| 离线仿真 | 按网络区间或子程序扫描，追踪收发事件、断点与分批续跑结果 | [串口示例](docs/gr7-offline-xh.md) · [虚拟控制器](docs/gr7-extra-ops.md) · [定位与定时器](examples/verify_gr7_motion.py) |
 | 分析轴控制 | 解读 FP0R 的 F171、F172 控制字，定位调用，估算单轴脉冲曲线 | [轴控制](docs/axis-control.md) |
 | 查松下手册 | 在本机建立 Pro7 和 GR7 索引，查指令、机型支持和原文位置 | [知识库](docs/offline-manual.md) |
 | 离线编译 | 调用已安装的 Pro7 编译独立副本，读取错误、警告、步数并复核结果 | [编译与导出](docs/pro7-automation.md) |
@@ -125,6 +125,12 @@ Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
 
 ## 对话示例
 
+**试试 FP-XH 串口仿真**　以下提问只用内存里的合成数据，无需安装 GR7 或准备工程。
+
+> 用 fpwin 的 trace_gr7_program 在内存模拟 FP_XH_T，选 fp_xh 模型和 watch 视图。保持 X0 接通，驱动 R1。DT0、DT1 初值为 0，COM1 初始发送未就绪。扫描两次，第二扫注入 tx_complete=true 和 rx_hex="4142"。逐扫列出 DT0、DT1、R9038、R913A、R913B。不连接设备，不写文件。
+
+第二扫应读到 `DT0 = 2`、`DT1 = 16961`，三个触点都接通。[查看完整请求和模型假设](docs/gr7-offline-xh.md)
+
 下面的例子只使用随包 Demo 或新建工程。按当前模式展开，复制一条指令即可。
 
 <details>
@@ -165,15 +171,15 @@ Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
 
 ## 快速安装
 
-| 下载 v0.23.0 | 适用环境 | 如何开始 |
+| 下载 v0.24.0 | 适用环境 | 如何开始 |
 | --- | --- | --- |
-| **[Windows x64 免安装包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-x64-portable.zip)** | 希望直接接入 AI 的 Windows 用户 | 解压后按[首次试用](#先用-demo-试一次)操作，内含 Python 运行环境 |
-| [Python 3.12 离线包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-amd64-cpython312-offline.zip) | 已装 64 位 CPython 3.12 的 Windows x64 工作站 | 内含依赖，在 `install.py` 所在目录安装 |
-| [源码 ZIP](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-source.zip) | 开发或使用其他受支持的 Python 3.11+ 环境 | 安装时从本机配置的软件源获取依赖 |
-| [Python wheel](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/fpwin_mcp-0.23.0-py3-none-any.whl) | 已有独立 Python 环境 | 使用 pip 安装，依赖另行提供 |
-| [仅下载 9 份 Demo](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-demo.zip) | 已经接入 MCP 的用户 | 解压后将 `--root` 指向 `demo` |
+| **[Windows x64 免安装包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-x64-portable.zip)** | 希望直接接入 AI 的 Windows 用户 | 解压后按[首次试用](#先用-demo-试一次)操作，内含 Python 运行环境 |
+| [Python 3.12 离线包](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-amd64-cpython312-offline.zip) | 已装 64 位 CPython 3.12 的 Windows x64 工作站 | 内含依赖，在 `install.py` 所在目录安装 |
+| [源码 ZIP](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-source.zip) | 开发或使用其他受支持的 Python 3.11+ 环境 | 安装时从本机配置的软件源获取依赖 |
+| [Python wheel](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/fpwin_mcp-0.24.0-py3-none-any.whl) | 已有独立 Python 环境 | 使用 pip 安装，依赖另行提供 |
+| [仅下载 9 份 Demo](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-demo.zip) | 已经接入 MCP 的用户 | 解压后将 `--root` 指向 `demo` |
 
-[SHA-256 校验清单](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/SHA256SUMS)　·　[查看发布记录](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0)　·　[免安装包说明](docs/portable.md)
+[SHA-256 校验清单](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/SHA256SUMS)　·　[查看发布记录](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.24.0)　·　[免安装包说明](docs/portable.md)
 
 ### 免安装包
 
@@ -191,7 +197,7 @@ Windows x64 下载 FPWIN-MCP-0.23.0-win-x64-portable.zip 和同版 SHA256SUMS。
 在含有 `install.py` 的目录打开 PowerShell。使用 Git 可直接获取本次发布的源码。已解压源码包或 Python 离线包的用户可跳过此步。
 
 ```powershell
-git clone --branch v0.23.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
+git clone --branch v0.24.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
 Set-Location FPWIN-MCP
 ```
 
@@ -209,7 +215,7 @@ py -3.12 .\install.py --root ".\demo" --output ".\work\demo-copies" --skip-index
 
 如果电脑未安装 `py` 启动器，可以用 `& "D:\Python312\python.exe"` 替代 `py -3.12`。直接运行 `install.py` 时默认为副本模式，输出位置为项目内的 `work/`。
 
-安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。v0.23.0 只读模式为 **74** 个，副本模式为 **119** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
+安装程序创建或复用项目内的 `.venv/`，执行依赖检查并通过真实 stdio 子进程完成握手。成功时打印版本、模式和工具数量。v0.24.0 只读模式为 **74** 个，副本模式为 **119** 个。程序随后生成 `fpwin.local.toml` 和 `fpwin.local.json`，不会改动任何客户端的全局设置。
 
 **只查工程结构**　取得源码后可直接用 Python 标准库检查工程。下面的命令不安装依赖，也不启动 MCP 服务。
 
@@ -277,7 +283,7 @@ $python = ".\.venv\Scripts\python.exe"
 <details>
 <summary><strong>用随包 Demo 新增程序并复核</strong></summary>
 
-从 Python 离线包或源码安装 v0.23.0 后，在含有 `install.py` 的目录运行以下命令。示例通过真实 MCP 会话读取 `demo/Mixed.pro`，导入三个变量，给已有的 `Program_1` 追加外部声明，新增 `DemoStep` 并绑定到 `Programs`。接着将内嵌 ST 的两个直接地址替换成指向相同地址的变量。示例只生成副本。重复运行请换一个空输出目录。
+从 Python 离线包或源码安装 v0.24.0 后，在含有 `install.py` 的目录运行以下命令。示例通过真实 MCP 会话读取 `demo/Mixed.pro`，导入三个变量，给已有的 `Program_1` 追加外部声明，新增 `DemoStep` 并绑定到 `Programs`。接着将内嵌 ST 的两个直接地址替换成指向相同地址的变量。示例只生成副本。重复运行请换一个空输出目录。
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 examples/native_program.py --output .\work\Named
@@ -551,7 +557,7 @@ demo-copies/
 
 ## 验证与限制
 
-[v0.23.0 验收说明](docs/v023.md)覆盖 **912 项自动回归**。另用两份非公开副本核对了 3,058 个有程序字的网络，均通过程序字与图形重建核验。仿真只覆盖已实现的指令和显式输入，不能替代目标 IDE 编译、实际时序和机械验证。
+[v0.24.0 验收说明](docs/v024.md)记录了 **935 项自动化测试**。两份非公开副本各有 44 处原先无法执行的指令。严格模式下仍有 38 处需要明确假设，选择 FP-XH 模型和 K0 当扫接通后，每份均逐处执行并核对了 **44/44**。测试使用合成输入，只验证指定网络，整机时序与通信仍需实机验证。
 
 免安装包可直接运行 `.\runtime\python.exe -I -B -X utf8 .\examples\verify_v022.py`，演练备份、模拟下载、扫描和恢复。示例只用合成文件，不连接设备。
 

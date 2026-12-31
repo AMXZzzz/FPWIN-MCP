@@ -169,6 +169,11 @@ def inspect_body(
     zero_timer_mode="strict",
     position_state=None,
     position_inputs=None,
+    offline_model="strict",
+    network_range=None,
+    dt_ranges=None,
+    serial_state=None,
+    serial_inputs=None,
 ):
     """Pure PB compiler, decoder, or export from an already opened native file."""
     from .fpx_instructions import instruction_page
@@ -179,6 +184,7 @@ def inspect_body(
     check(
         view == "trace"
         or zero_timer_mode == "strict"
+        and offline_model == "strict"
         and all(
             v is None
             for v in (
@@ -191,6 +197,10 @@ def inspect_body(
                 scan_state,
                 position_state,
                 position_inputs,
+                network_range,
+                dt_ranges,
+                serial_state,
+                serial_inputs,
             )
         ),
         "扫描、计时、步进和定位参数仅适用于 trace 视图",
@@ -268,6 +278,11 @@ def inspect_body(
             position_state,
             position_inputs,
             native if origin == "project" else None,
+            offline_model=offline_model,
+            network_range=network_range,
+            dt_ranges=dt_ranges,
+            serial_state=serial_state,
+            serial_inputs=serial_inputs,
         )
     elif view == "layouts":
         result = page([dict(number=i, layout=spec) for i, spec in enumerate(diagrams, 1)], offset, limit)

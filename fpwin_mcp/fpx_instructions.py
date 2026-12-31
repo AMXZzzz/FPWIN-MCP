@@ -550,7 +550,7 @@ def _record(group, words=None, *, logic=None, literal=None):
     if name == "F159":
         meta.update(port=int(operands[-1][1:]), communication_boundary=True)
     if name == "F6" and operands[1] == "H22":
-        meta["execution_limit"] = "源数位超出单字，不能推断跨界结果"
+        meta["execution_limit"] = "源数位超出单字。仅 offline_model=fp_xh 按源字内回绕假设执行"
     data.extend([0xFD00] * (expected - len(data)))
     if words is None:
         return data
