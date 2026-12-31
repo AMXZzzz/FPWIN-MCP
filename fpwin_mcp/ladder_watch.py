@@ -7,30 +7,36 @@ import struct
 from pydantic import StrictBool, StrictInt
 
 from .analysis import hash_json
+from .fpx_calls import BRANCHES
 from .fpx_instructions import FUNCTIONS, decode, flow, matches
+from .fpx_motion import MOTION
+from .fpx_motion import layout as motion_layout
 from .fpx_parallel import CONTACTS
 from .fpx_runtime import TIMED
 from .fpx_trace import COMPARE, DATA, IN_PLACE, _layout, _value
-from .fpx_words import WR, dt, relay_bits, signed, span
+from .fpx_words import INDEX, INDEXED, WR, dt, relay_bits, signed, span
+from .mewtocol import AUX
 from .project import check
 
-BIT = re.compile(r"[RXY][0-9]{0,3}[0-9A-F]")
+BIT = re.compile(r"[RXYL][0-9]{0,3}[0-9A-F]")
+TIMED_CONTACT = re.compile(r"[TC][0-9]{1,4}")
 WORD = re.compile(r"(DT|SD)(0|[1-9][0-9]{0,4})")
 TYPES = {"INT": "h", "UINT": "H", "DINT": "i", "UDINT": "I", "REAL": "f"}
 COILS = {"OT", "SET", "RST", "ALT"}
 STACK = {"ANS", "ORS", "PSHS", "RDS", "POPS"}
 
 
-EXTRA = {f"F{n}" for n in FUNCTIONS} | TIMED | {"DF", "DF/", "NOT", "SSTP", "NSTL", "SCLR", "MC"}
+CONTROL = BRANCHES | {"SSTP", "NSTL", "SCLR", "STPE", "MC", "MCE"}
+EXTRA = {f"F{n}" for n in FUNCTIONS} | MOTION | TIMED | CONTROL | {"DF", "DF/", "NOT"}
 BASE = {"row", "column", "mnemonic"}
 
 
 def _sources(arg, bits):
-    if dt(arg):
+    if dt(arg) or INDEX.fullmatch(arg) or INDEXED.fullmatch(arg):
         return span(arg, bits)
     if WR.fullmatch(arg):
         return [p for word in span(arg, bits) for p in relay_bits(word)]
-    check(arg.startswith(("K", "H")), "比较只支持 DT、WR、K 和 H")
+    check(arg.startswith(("K", "H")), "比较只支持 DT、I、WR、K 和 H")
     _value(arg, {}, bits)
     return []
 
@@ -60,6 +66,28 @@ def _word_groups(entry):
     """Transport permissions apply to complete DT inputs and destinations, never partial pairs."""
     name = entry["mnemonic"]
     args = entry["operands"]
+    if name in MOTION:
+        check(
+            isinstance(args, list)
+            and len(args) <= 4
+            and all(isinstance(a, str) and len(a) <= 16 for a in args),
+            "定位参数格式错误",
+        )
+        spec = motion_layout(name, args)
+        return {
+            role: [a for a in spec.get(key, ()) if dt(a)]
+            for role, key in (("source", "sources"), ("destination", "destinations"))
+        }
+    if name == "LOOP":
+        check(
+            isinstance(args, list)
+            and len(args) == 2
+            and all(isinstance(a, str) for a in args)
+            and re.fullmatch(r"\d{1,3}", args[0])
+            and dt(args[1]),
+            "循环指令的计数器地址无效",
+        )
+        return dict(source=[args[1]], destination=[args[1]])
     check(
         name in DATA
         and isinstance(args, list)
@@ -67,22 +95,95 @@ def _word_groups(entry):
         and all(
             isinstance(a, str)
             and len(a) <= 20
-            and (dt(a) or re.fullmatch(r"K-?[0-9]{1,10}|H[0-9A-F]{1,8}|float_bits:[0-9A-F]{1,8}", a))
+            and (
+                dt(a)
+                or (name == "F95" and re.fullmatch(r"M[ -~]{12}", a))
+                or INDEX.fullmatch(a)
+                or INDEXED.fullmatch(a)
+                or re.fullmatch(r"K-?[0-9]{1,10}|H[0-9A-F]{1,8}|float_bits:[0-9A-F]{1,8}", a)
+            )
             for a in args
         ),
         "功能指令只监视直接 DT 和常量",
     )
     bits, sources, targets = _layout(entry)
-    check(all(dt(a) for a in targets), "功能指令只监视直接 DT 目标")
+    check(
+        all(dt(a) or INDEX.fullmatch(a) or INDEXED.fullmatch(a) for a in targets),
+        "功能指令只监视 DT、I 目标",
+    )
     reads = []
     for source in sources:
-        if dt(source):
+        if dt(source) or INDEX.fullmatch(source) or INDEXED.fullmatch(source):
             reads.extend(span(source, bits))
         else:
             _value(source, {}, bits)
     if name in IN_PLACE:
         reads.extend(targets)
     return dict(source=list(dict.fromkeys(reads)), destination=targets)
+
+
+OPERANDS = DATA | MOTION | {"LOOP"}
+
+
+def control_sites(net, pb, number):
+    """An address-free marker is an offline event site, never a sampled PLC condition."""
+    ops = decode(net)
+    if not any(op.get("mnemonic") in CONTROL for op in ops) or not matches(net, ops, step_ladder=True):
+        return []
+    return [
+        dict(
+            mnemonic=op["mnemonic"],
+            operands=op["operands"],
+            row=op["row"],
+            column=op["column"],
+            debug=dict(pb=pb, network=number, offset=op["offset"]),
+            live_state_verified=False,
+        )
+        for op in ops
+        if op.get("mnemonic") in CONTROL and op.get("row")
+    ]
+
+
+def network_tables(native, sha, requested):
+    """Resolve PB aliases once and bind every table to the same open file."""
+    check(isinstance(requested, list) and 1 <= len(requested) <= 16, "请指定 1..16 个网络")
+    seen = set()
+    maps = []
+    index = []
+    for item in requested:
+        check(
+            isinstance(item, dict)
+            and item.keys() == {"name", "number"}
+            and isinstance(item["name"], str)
+            and type(item["number"]) is int,
+            "每个网络需要 name 和整数 number",
+        )
+        number = item["number"]
+        pb = native.index(item["name"]) + 1
+        key = (pb, number)
+        check(key not in seen, "不能重复同一个网络")
+        seen.add(key)
+        alias = f"#{pb}"
+        net = native.select(alias, number)
+        program = native.programs[pb - 1]
+        table = describe(net, alias, number, sha)
+        if table is not None:
+            maps.append(table)
+        index.append(
+            dict(
+                table=len(maps) if table else None,
+                pb=pb,
+                name=program["name"],
+                number=number,
+                enabled=program["enabled"],
+                control_sites=control_sites(net, pb, number),
+            )
+        )
+    return dict(
+        watch=dict(networks=maps) if maps else None,
+        network_index=index,
+        unmapped=len(requested) - len(maps),
+    )
 
 
 def describe(net, name, number, sha):
@@ -105,7 +206,9 @@ def describe(net, name, number, sha):
                 continue
             logic.append(item)
         elif mnemonic in EXTRA:
-            if mnemonic in DATA:
+            if mnemonic in TIMED and TIMED_CONTACT.fullmatch(op["operands"][0]):
+                item.update(done=op["operands"][0])
+            if mnemonic in OPERANDS:
                 try:
                     _word_groups(item | dict(operands=op["operands"]))
                 except ValueError:
@@ -118,7 +221,7 @@ def describe(net, name, number, sha):
             if BIT.fullmatch(point):
                 logic.append(len(cells))
                 cells.append([op["row"], op["column"], mnemonic, point])
-            elif mnemonic in CONTACTS and re.fullmatch(r"T[0-9]{1,4}", point):
+            elif mnemonic in CONTACTS and TIMED_CONTACT.fullmatch(point):
                 logic.append(item | dict(timer=point))
     if len(cells) > 128:
         return None
@@ -128,8 +231,10 @@ def describe(net, name, number, sha):
     if not cells and not any(
         isinstance(e, dict)
         and (
-            (e["mnemonic"] == "CMP" and _cmp_inputs(e))
-            or (e["mnemonic"] in DATA and "operands" in e and any(_word_groups(e).values()))
+            "timer" in e
+            or "done" in e
+            or (e["mnemonic"] == "CMP" and _cmp_inputs(e))
+            or (e["mnemonic"] in OPERANDS and "operands" in e and any(_word_groups(e).values()))
         )
         for e in payload.get("logic", [])
     ):
@@ -163,17 +268,28 @@ def _graph(cells, logic, include_operands=False):
             if name == "CMP":
                 check(entry.keys() == BASE | {"bits", "logic", "operator", "operands"}, "比较字段无效")
                 groups.extend(_cmp_inputs(entry))
-            elif name in DATA and entry.keys() == BASE | {"operands"}:
+            elif name in OPERANDS and entry.keys() == BASE | {"operands"}:
                 addresses = _word_groups(entry)
                 if include_operands:
                     groups.extend(addresses.values())
+            elif name in TIMED and "done" in entry:
+                check(
+                    entry.keys() == BASE | {"done"}
+                    and isinstance(entry["done"], str)
+                    and re.fullmatch(r"T[0-9]{1,4}", entry["done"]),
+                    "无效的定时器完成点",
+                )
+                groups.append([entry["done"]])
+                if include_operands:
+                    groups.extend([[prefix + str(int(entry["done"][1:]))] for prefix in ("SV", "EV")])
             elif name in CONTACTS:
                 check(
                     entry.keys() == BASE | {"timer"}
                     and isinstance(entry["timer"], str)
-                    and re.fullmatch(r"T[0-9]{1,4}", entry["timer"]),
+                    and TIMED_CONTACT.fullmatch(entry["timer"]),
                     "定时触点无效",
                 )
+                groups.append([entry["timer"]])
             else:
                 check(entry.keys() == BASE and name in EXTRA, "未验证的条件元件")
             ops.append(entry | dict(offset=i))
@@ -186,7 +302,9 @@ def _graph(cells, logic, include_operands=False):
     return flow(ops, step_ladder=True), groups
 
 
-def _conditions(display, logic, graph, readings, include_operands=False, previous=None):
+def _conditions(
+    display, logic, graph, readings, include_operands=False, previous=None, *, interval=False
+):
     # A timer's input can be evaluated, but it does not imply its done contact.
     results = {}
     extra = {i: e.copy() for i, e in enumerate(logic) if isinstance(e, dict)}
@@ -195,22 +313,43 @@ def _conditions(display, logic, graph, readings, include_operands=False, previou
         entry = logic[offset]
         inputs = [results[key] for key in node["inputs"]]
         if type(entry) is int:
-            inputs.append(display[entry]["contact_closed"])
+            cell = display[entry]
+            if interval and "sample_transition" in cell:
+                inputs.append(_interval_edge(cell["sample_transition"], cell["mnemonic"]))
+            else:
+                inputs.append(cell["contact_closed"])
         elif isinstance(entry, dict) and entry["mnemonic"] == "CMP":
             bits = entry["bits"]
-            values = [
-                _value(arg, readings, bits, readings)
-                if all(k in readings for k in _sources(arg, bits))
-                else None
-                for arg in entry["operands"]
-            ]
+            values = []
+            for arg in entry["operands"]:
+                if INDEXED.fullmatch(arg):
+                    val = signed(readings[arg], 16) if arg in readings else None
+                elif all(k in readings for k in _sources(arg, bits)):
+                    val = _value(arg, readings, bits, readings)
+                else:
+                    val = None
+                values.append(val)
             cmp = None if None in values else COMPARE[entry["operator"]](*values)
             extra[offset].update(inputs=values, comparison=cmp)
             inputs.append(cmp)
         elif isinstance(entry, dict) and "timer" in entry:
-            inputs.append(None)
+            sampled = readings.get(entry["timer"])
+            contact = None
+            if entry["mnemonic"].endswith(("↑", "↓")) and previous is not None:
+                key = ("timer", offset)
+                if interval:
+                    contact = _interval_edge(_transition(previous.get(key), sampled), entry["mnemonic"])
+                    previous[key] = sampled
+                else:
+                    extra[offset]["sample_transition"] = _transition(previous.get(key), sampled)
+            elif sampled is not None and not entry["mnemonic"].endswith(("↑", "↓")):
+                contact = not sampled if entry["mnemonic"].endswith("/") else sampled
+            extra[offset].update(value=sampled, contact_closed=contact)
+            inputs.append(contact)
         if node["join"] == "START":
             value = inputs[0]
+        elif node["join"] == "TIMER_DONE":
+            value = readings.get(entry.get("done"))
         elif node["join"] == "OR":
             value = True if True in inputs else None if None in inputs else False
         elif node["join"] == "AND":
@@ -220,10 +359,13 @@ def _conditions(display, logic, graph, readings, include_operands=False, previou
         else:
             value = None
             if node["join"] == "EDGE" and previous is not None:
-                old = previous.get(offset)
+                key = ("interval", offset) if interval else offset
+                old = previous.get(key)
                 current = inputs[0]
                 extra[offset]["sample_transition"] = _transition(old, current)
-                previous[offset] = current
+                if interval:
+                    value = _interval_edge(extra[offset]["sample_transition"], entry["mnemonic"])
+                previous[key] = current
         results[offset] = value
         if type(entry) is int:
             display[entry]["sample_condition"] = value
@@ -234,10 +376,17 @@ def _conditions(display, logic, graph, readings, include_operands=False, previou
         entry = logic[offset]
         target = display[entry] if type(entry) is int else extra[offset]
         target["sample_condition"] = results.get(sink["condition"])
+        if isinstance(entry, dict) and "done" in entry:
+            target["sample_done"] = readings.get(entry["done"])
+            if include_operands:
+                n = str(int(entry["done"][1:]))
+                target["timer_words"] = dict(
+                    set_value=readings.get("SV" + n), elapsed_value=readings.get("EV" + n)
+                )
         if (
             include_operands
             and isinstance(entry, dict)
-            and entry["mnemonic"] in DATA
+            and entry["mnemonic"] in OPERANDS
             and "operands" in entry
         ):
             target["sample_operands"] = {
@@ -249,14 +398,21 @@ def _conditions(display, logic, graph, readings, include_operands=False, previou
     return list(extra.values())
 
 
+def _interval_edge(transition, mnemonic):
+    if transition is None:
+        return None
+    return transition == ("falling" if mnemonic.endswith(("↓", "/")) else "rising")
+
+
 def _transition(old, new):
     if old is None or new is None:
         return None
     return "stable" if old == new else "rising" if new else "falling"
 
 
-def ladder(monitor, watch, samples=1, interval_ms=500, include_operands=False):
+def _watch_plan(monitor, watch, samples, include_operands):
     check(type(include_operands) is bool, "include_operands 需要布尔值")
+    check(isinstance(watch, dict), "需要原始网络监视表")
     payload = dict(watch)
     checksum = payload.pop("mapping_sha256", None)
     check(
@@ -290,16 +446,27 @@ def ladder(monitor, watch, samples=1, interval_ms=500, include_operands=False):
                 points[addr] = True
     graph, groups = _graph(cells, payload.get("logic"), include_operands)
     check(sum(len(group) for group in groups) <= 2048, "元件采样展开后超过 2048 个地址")
+    indexed = set()
     for group in groups:
         if not group:
             continue
+        indirect = {key: match[1] for key in group if (match := INDEXED.fullmatch(key))}
+        if indirect and not include_operands:
+            for key in group:
+                points.setdefault(key, False)
+            continue
+        requested = list(dict.fromkeys(indirect.get(key, key) for key in group))
         try:
-            monitor._groups(group)
+            monitor._groups(requested)
         except ValueError:
             for addr in group:
                 points.setdefault(addr, False)
         else:
-            points.update(dict.fromkeys(group, True))
+            indexed.update(indirect)
+            points.update(dict.fromkeys(requested, True))
+    for name in indexed:
+        points.pop(name, None)
+    indirect_names = sorted(indexed)
     selected = [a for a, allowed in points.items() if allowed]
     check(selected, "网络没有已授权的可读点位")
     count = len(cells) + sum(isinstance(e, dict) for e in (payload.get("logic") or []))
@@ -307,9 +474,8 @@ def ladder(monitor, watch, samples=1, interval_ms=500, include_operands=False):
         type(samples) is int and 1 <= samples <= 16 and count * samples <= 512,
         "网络采样超过 16 次或 512 个元件读数",
     )
-    trace = monitor.trend(selected, samples, interval_ms)
-    previous = {}
-    for sample in trace["samples"]:
+
+    def overlay(sample, previous):
         display = []
         for row, col, op, addr in cells:
             val = sample["values"].get(addr)
@@ -323,19 +489,133 @@ def ladder(monitor, watch, samples=1, interval_ms=500, include_operands=False):
                 display[-1]["sample_transition"] = _transition(previous.get((row, col)), val)
                 previous[row, col] = val
         if graph:
+            linked = {
+                key: r["value"]
+                for key, r in sample.get("indexed_reads", {}).items()
+                if r["status"] == "sampled"
+            }
+            readings = sample["values"] | linked
             sample["elements"] = _conditions(
-                display, payload["logic"], graph, sample["values"], include_operands, previous
+                display, payload["logic"], graph, readings, include_operands, previous
             )
+            if any("sample_transition" in x for x in display + sample["elements"]):
+                # Re-evaluate without overwriting the conservative actual scan view.
+                cells_copy = [cell.copy() for cell in display]
+                inferred = _conditions(
+                    cells_copy, payload["logic"], graph, readings, False, previous, interval=True
+                )
+                for original, computed in zip(
+                    display + sample["elements"], cells_copy + inferred, strict=True
+                ):
+                    original["interval_condition"] = computed.get("sample_condition")
         sample["cells"] = display
-    return trace | dict(
+
+    meta = dict(
         mapping_sha256=checksum,
         project_sha256=payload["project_sha256"],
         name=payload["name"],
         number=payload["number"],
-        program_match_verified=False,
         condition_overlay=graph is not None,
         not_sampled=[p for p in points if not points[p]],
-        note="sample_condition 表示局部条件或输出使能，未知为 null。sample_operands 为分组采样的有符号 DT 字，sample_transition 只比较相邻样本。多帧有时间差，未核对在线程序、扫描内边沿、步进状态或实际写入。",
+    )
+    return selected, indirect_names, overlay, count, meta
+
+
+def ladder(
+    monitor, watch, samples=1, interval_ms=500, include_operands=False, *, stop_at=None, post_samples=0
+):
+    multi = isinstance(watch, dict) and "networks" in watch
+    tables = watch["networks"] if multi else [watch]
+    if multi:
+        check(
+            set(watch) == {"networks"} and isinstance(tables, list) and 1 <= len(tables) <= 16,
+            "一次采样需同一工程的 1..16 个网络",
+        )
+    plans = [_watch_plan(monitor, item, samples, include_operands) for item in tables]
+    metas = [plan[-1] for plan in plans]
+    check(
+        all(
+            isinstance(meta["project_sha256"], str)
+            and isinstance(meta["name"], str)
+            and type(meta["number"]) is int
+            and meta["number"] > 0
+            for meta in metas
+        )
+        and len({m["project_sha256"] for m in metas}) == 1
+        and len({(m["name"].casefold(), m["number"]) for m in metas}) == len(metas),
+        "监视表必须来自同一工程且网络不能重复",
+    )
+    check(sum(plan[3] for plan in plans) * samples <= 512, "所有网络共计不得超过 512 个元件读数")
+    selected = list(dict.fromkeys(a for plan in plans for a in plan[0]))
+    indirect_names = sorted({a for plan in plans for a in plan[1]})
+    if stop_at is None:
+        check(type(post_samples) is int and post_samples == 0, "仅触发采样可指定后续样本数")
+        trace = monitor.trend(selected, samples, interval_ms, indexed=indirect_names)
+    else:
+        check(
+            isinstance(stop_at, dict)
+            and set(stop_at) == ({"row", "column", "field", "equals"} | ({"table"} if multi else set()))
+            and type(stop_at.get("table", 1)) is int
+            and 1 <= stop_at.get("table", 1) <= len(plans)
+            and type(stop_at["row"]) is int
+            and type(stop_at["column"]) is int
+            and stop_at["field"]
+            in ("sample_condition", "interval_condition", "contact_closed", "value", "sample_done")
+            and type(stop_at["equals"]) is bool,
+            "触发条件需为行、列、布尔字段及目标布尔值",
+        )
+
+        trigger_history = {}
+
+        def locate(values, dynamic):
+            sample = {"values": values, "indexed_reads": dynamic}
+            plans[stop_at.get("table", 1) - 1][2](sample, trigger_history)
+            matches = [
+                item
+                for item in sample["cells"] + sample.get("elements", [])
+                if (item["row"], item["column"]) == (stop_at["row"], stop_at["column"])
+            ]
+            check(len(matches) == 1 and stop_at["field"] in matches[0], "触发位置或字段不存在")
+            return matches[0][stop_at["field"]] is stop_at["equals"]
+
+        locate({}, {})
+        trigger_history.clear()
+        trace = monitor.trend(
+            selected,
+            samples,
+            interval_ms,
+            condition=locate,
+            post_samples=post_samples,
+            indexed=indirect_names,
+        )
+        trace["trigger"]["stop_at"] = stop_at
+    previous = [{} for _ in plans]
+    for row_sample in trace["samples"]:
+        if multi:
+            row_sample["networks"] = []
+        for i, (_, _, overlay, _, _) in enumerate(plans):
+            if multi:
+                temp = dict(
+                    values=row_sample["values"], indexed_reads=row_sample.get("indexed_reads", {})
+                )
+                overlay(temp, previous[i])
+                row_sample["networks"].append(
+                    dict(table=i + 1, cells=temp["cells"], elements=temp.get("elements", []))
+                )
+            else:
+                overlay(row_sample, previous[i])
+    meta = (
+        dict(networks=metas, project_sha256=metas[0]["project_sha256"], distinct_points=len(selected))
+        if multi
+        else metas[0]
+    )
+    return (
+        trace
+        | meta
+        | dict(
+            program_match_verified=False,
+            note="sample_condition 表示局部条件或输出使能，未知为 null。sample_operands 为分组采样的有符号 DT 字。sample_transition 和 interval_condition 仅按相邻采样差异推算边沿及其下游条件。多帧有时间差，未核对在线程序、扫描内边沿、步进状态或实际写入。",
+        )
     )
 
 
@@ -353,7 +633,10 @@ def variables(monitor, fields, samples=1, interval_ms=500):
         )
         addr, kind = pair
         if kind == "BOOL":
-            check(BIT.fullmatch(addr), "BOOL 仅支持 X/Y/R")
+            check(BIT.fullmatch(addr) or TIMED_CONTACT.fullmatch(addr), "BOOL 仅支持 X/Y/R/L/T/C")
+            keys = [addr]
+        elif AUX.fullmatch(addr):
+            check(kind in ("INT", "UINT"), "辅助字仅支持 INT 或 UINT")
             keys = [addr]
         else:
             word = WORD.fullmatch(addr)
@@ -388,7 +671,7 @@ def register(app, monitor, read):
         """变量名映射到 [地址,类型]，支持 BOOL、INT、UINT、DINT、UDINT、REAL。只读取启动时授权范围。"""
         return variables(monitor, fields, samples, interval_ms)
 
-    if monitor.target.contacts or monitor.target.read_dt:
+    if monitor.target.contacts or monitor.target.read_dt or monitor.target.read_aux:
 
         @app.tool(annotations=read)
         def monitor_mewtocol_ladder(
@@ -396,6 +679,16 @@ def register(app, monitor, read):
             samples: StrictInt = 1,
             interval_ms: StrictInt = 500,
             include_operands: StrictBool = False,
+            stop_at: dict | None = None,
+            post_samples: StrictInt = 0,
         ) -> dict[str, object]:
-            """用 get_gr7_network 的 watch 查看触点、比较、局部使能和相邻采样变化。include_operands 可选读取已授权的功能指令 DT 源和目标。"""
-            return ladder(monitor, watch, samples, interval_ms, include_operands)
+            """采样 watch，或用 {"networks":[watch1,watch2]} 合并同一工程最多 16 张表的点位。include_operands 可读授权操作数和 SV/EV，变址 DT 需同时授权索引字和实际地址。可用 stop_at={row:1,column:10,field:"sample_condition",equals:true} 触发并保留 post_samples 个后续样本，多表时另传 table（从 1 开始）。仅停止采样，不暂停 PLC。"""
+            return ladder(
+                monitor,
+                watch,
+                samples,
+                interval_ms,
+                include_operands,
+                stop_at=stop_at,
+                post_samples=post_samples,
+            )

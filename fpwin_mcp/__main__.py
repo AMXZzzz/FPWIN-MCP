@@ -87,6 +87,9 @@ def main():
     parser.add_argument("--output", type=Path, help="副本输出目录，写入模式必需")
     parser.add_argument("--read-only", action="store_true", help="隐藏所有修改和保存工具")
     parser.add_argument(
+        "--pro7-ide", action="store_true", help="在副本模式额外启用隔离的 Pro7 窗口和原生 CSV 导出"
+    )
+    parser.add_argument(
         "--approve-pro7-once",
         metavar="OPERATION:SHA256",
         help="仅供用户临时启动，一次性授权首个匹配的无外部库离线任务确认启动弹窗，5 分钟内有效。勿写入常驻配置",
@@ -108,6 +111,8 @@ def main():
         "--doctor", action="store_true", help="启动已安装的 stdio 子进程，验证握手和工具列表"
     )
     args = parser.parse_args()
+    if args.pro7_ide and (args.read_only or args.demo or args.build_index or args.index_status):
+        parser.error("--pro7-ide 仅适用于副本模式")
     if args.approve_pro7_once is not None:
         if (
             args.read_only
@@ -148,6 +153,8 @@ def main():
     except (ValueError, OSError, sqlite3.Error) as e:
         parser.error(str(e))
     config = client_config(ws, path)
+    if args.pro7_ide:
+        config["args"].append("--pro7-ide")
     if args.config == "json":
         print(json.dumps({"mcpServers": {"fpwin": config}}, indent=2, ensure_ascii=False))
     elif args.config == "toml":
@@ -157,7 +164,9 @@ def main():
     elif args.doctor:
         print(json.dumps(asyncio.run(doctor(config)), indent=2, ensure_ascii=False))
     else:
-        create_server(ws, path, approve_once=args.approve_pro7_once).run(transport="stdio")
+        create_server(ws, path, approve_once=args.approve_pro7_once, pro7_ide=args.pro7_ide).run(
+            transport="stdio"
+        )
 
 
 if __name__ == "__main__":

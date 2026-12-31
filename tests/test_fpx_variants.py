@@ -125,6 +125,26 @@ class FileVariants(unittest.TestCase):
 
         asyncio.run(verify())
 
+    def test_audit_uses_staged_gr7_content_and_never_edits_source(self):
+        _, _, data = _prepare(dict(model="FP_XH_T", programs=[dict(name="A", networks=[RUNG, RUNG])]))
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        source = folder / "duplicate.fpx"
+        source.write_bytes(data)
+        ws = Workspace([folder], folder / "copies")
+        ws.load(source.name)
+
+        async def read():
+            server = create_server(ws)
+            _, result = await server.call_tool("get_gr7_program", {"audit_timers": ["T3"]})
+            self.assertEqual(result["definition_audit"]["duplicate_groups"]["coil"], 1)
+            ws.stage_fpx(ws.opened.sha256, "rung", name="#1", number=2, contacts=["R0"], coil="R2")
+            self.assertFalse(ws.preview()["definition_audit"]["hold_for_review"])
+            _, result = await server.call_tool("get_gr7_program", {"include_audit": True})
+            self.assertEqual(result["definition_audit"]["duplicate_groups"]["coil"], 0)
+
+        asyncio.run(read())
+        self.assertEqual(source.read_bytes(), data)
+
     def test_reject_invalid_flags_reserved_bytes_and_order(self):
         end = Native(self.aligned).sections[2][1]
         for distance, value in ((23, 0), (23, 2), (21, 2), (20, 0), (19, 2), (1, 1)):
@@ -162,6 +182,18 @@ class FileVariants(unittest.TestCase):
         self.assertEqual(updated.summary()["comment_records"], 6)
         with self.assertRaises(ValueError):
             export_spec(doc)
+
+    def test_tag_020b_has_own_identity_and_survives_comment_edits(self):
+        rows = [(0x020B, 65535, 31, "Program"), (0x0216, 65535, 31, "Other")]
+        doc = Native(tagged_project(rows))
+        self.assertEqual(doc.devices("#523/65535/31", "")[0]["comments"][0], "Program")
+        _, fresh, _ = doc.set_comment("R1", "Edited")
+        self.assertEqual(
+            {key: labels for key, (_, labels) in doc.special_comments.items()},
+            {key: labels for key, (_, labels) in fresh.special_comments.items()},
+        )
+        with self.assertRaisesRegex(ValueError, "注释"):
+            Native(tagged_project([(0x020B, 2, 31, "Invalid")]))
 
     def test_malformed_special_comments(self):
         good = (0x0218, 65535, 1, "Test")
@@ -236,4 +268,5 @@ class LadderVariants(unittest.TestCase):
         self.assertEqual(field(2**64 - 32769, 40, 8192), "")
         self.assertEqual(field(65535, 40, 8192), "K65535")
         self.assertEqual(field(2**64 - 1, 42, 8192), "")
-        self.assertEqual(field(1, 21, 0x140), "")
+        self.assertEqual(field(1, 21, 0x140), "I4DT1")
+        self.assertEqual(field(1, 21, 0x1E0), "")

@@ -35,6 +35,11 @@ FUNCTIONS = {
     35: ("INC", 1, 3),
     36: ("DINC", 1, 3),
     39: ("DMULD", 3, 11),
+    64: ("BCMP", 3, 7),
+    73: ("BCDA", 3, 7),
+    74: ("ABCD", 3, 7),
+    95: ("ASC", 2, 15),
+    159: ("MTRN", 3, 7),
     **PULSE_CODES,
     311: ("FSUB", 3, 14),
     312: ("FMUL", 3, 14),
@@ -204,21 +209,31 @@ DT_PAIRS = {
     0x110: (0xFC00, 0xFB00),
     0x120: (0xFA00, 0xD900),
     0x130: (0xFB00, 0xD900),
+    0x140: (0xFC00, 0xD900),
     0x150: (0xFD00, 0xD900),
     0x160: (0xD800, 0xFB00),
     0x170: (0xD800, 0xD900),
     0x180: (0xD900, 0xFB00),
+    0x190: (0xD900, 0xD900),
+    0x1A0: (0xDA00, 0xFB00),
+    0x1B0: (0xDA00, 0xD900),
+    0x1C0: (0xDB00, 0xFB00),
+    0x1D0: (0xDB00, 0xD900),
 }
-DT_PREFIXES = {f: f"I{(f - 0x100) >> 4}DT" if f else "DT" for f in DT_PAIRS}
+DT_PREFIXES = {f: f"I{(f - 0x100) >> 4:X}DT" if f else "DT" for f in DT_PAIRS}
 
 
 def field(value, device, flags):
     if not operand_code(value, device, flags):
         return ""
-    if _signed_k16(value, device, flags):
+    if _signed_k16(value, device, flags) or _signed_k32(value, device, flags):
         return f"K{value - (1 << 64)}"
     prefix = DT_PREFIXES[flags] if device == 21 else PREFIXES[device]
-    return prefix + (f"{value:X}" if device in (42, 45) else str(value))
+    return prefix + (f"{value:X}" if device in (29, 42, 45) else str(value))
+
+
+def _signed_k32(value, device, flags):
+    return device == 40 and flags == 0x4000 and (1 << 64) - (1 << 31) <= value < (1 << 64)
 
 
 def _signed_k16(value, device, flags):
@@ -233,6 +248,8 @@ def operand_code(v, d, f):
         size = 2 if f == 0x2000 else 4
         if _signed_k16(v, d, f):
             v &= 0xFFFF
+        if _signed_k32(v, d, f):
+            v &= 0xFFFFFFFF
         if not 0 <= v < 1 << (size * 8):
             return None
         a, b = {40: (0xFA00, 0xFC00), 42: (0xFA00, 0xFD00), 45: (0xFD00, 0xFB00)}[d]
@@ -243,7 +260,7 @@ def operand_code(v, d, f):
             return [pair[0] | lo, pair[1] | hi]
     if not f and d in (17, 18) and v <= 255:
         return [0xFA00 | lo, 0xFA02 if d == 17 else 0xFA01]
-    if d == 29 and v <= 9 and not f:
+    if d == 29 and 0 <= v <= 13 and not f:
         return [0xFA00, 0xFA0F | (v << 4)]
     return None
 
@@ -257,6 +274,38 @@ def _timer_prefix(v, device):
     if device == 3:
         return page + [0xF8F9, 0xFA00 + (v & 255)]
     return page + [(0xDD00 if device == 2 else 0xDC00) + (v & 255)]
+
+
+def _data_variant(code, cells):
+    """Observed extended block layouts. Never infer writable fields from an opcode alone."""
+    if code == 10:
+        left, end, target = cells
+        if not all(c[3] == 21 and c[5] in DT_PAIRS for c in cells) or left[5] != end[5]:
+            return False
+        distance = end[0] - left[0]
+        return 0 <= distance <= 65535 - target[0] and (
+            any(c[5] for c in cells) or abs(left[0] - target[0]) <= distance
+        )
+    if code in (80, 81):
+        return {(c[3], c[5]) for c in cells} == {(21, 0), (29, 0)}
+    return False
+
+
+def _text_form(code, cells):
+    kinds = [(c[3], c[5]) for c in cells]
+    if code == 64:
+        return kinds[0] == (42, 0x2000) and all(d == 21 and f in DT_PAIRS for d, f in kinds[1:])
+    if code in (73, 74):
+        return kinds == [(21, 0), (42, 0x2000), (21, 0)]
+    if code == 159:
+        return (
+            kinds[0] == (21, 0)
+            and kinds[1] in ((21, 0), (40, 0x2000))
+            and kinds[2] == (40, 0x2000)
+            and cells[2][0] in (1, 2)
+            and (kinds[1][0] == 21 or not cells[1][0])
+        )
+    return False
 
 
 def _describe(group):
@@ -276,6 +325,8 @@ def _describe(group):
         alias, argc, length = FUNCTIONS[v]
         if flags or len(group) != argc + 1 or any(c[2] != 32 for c in group[1:]):
             return None
+        if v in (64, 73, 74, 95, 159) and not _text_form(v, group[1:]):
+            return None
         if v == 310 and any(c[3] != 21 or c[5] or c[0] >= 65535 for c in group[1:]):
             return None
         if v in fpx_catalog.FORMATS:
@@ -288,8 +339,11 @@ def _describe(group):
             try:
                 fpx_catalog.validate(v, args)
             except ValueError:
-                return None
-        if v in DT_STEPS:
+                # The measured DGT H22 form crosses the source word. Preserve
+                # the exact encoding but never infer CPU wrap behaviour.
+                if v != 6 or args[1] != "H22" or any(c[3] != 21 for c in (group[1], group[-1])):
+                    return None
+        if v in DT_STEPS and not _data_variant(v, group[1:]):
             if any(c[3] != 21 or c[5] for c in group[1:]):
                 return None
             try:
@@ -411,7 +465,41 @@ def _structural_function(group, words):
     return item
 
 
-def _record(group, words=None, *, logic=None):
+def _ascii_record(group, words, literal):
+    # F95 stores the text in twelve FDxx words. The grid contains a separate
+    # string-table number, never the text. Preserve embedded and trailing spaces.
+    if (
+        len(group) != 3
+        or [c[1:4] for c in group] != [(9, 32, 31), (9, 32, 11), (9, 32, 21)]
+        or any(c[5] for c in group)
+    ):
+        return None
+    dst = group[2][0]
+    if dst > 65530:
+        return None
+    if words is not None:
+        if len(words) != 15 or any(not 0xFD20 <= x <= 0xFD7E for x in words[1:13]):
+            return None
+        literal = "".join(chr(v & 255) for v in words[1:13])
+    if not isinstance(literal, str) or not re.fullmatch(r"[ -~]{12}", literal):
+        return None
+    data = [0xF85F, *(0xFD00 | ord(c) for c in literal), *operand_code(dst, 21, 0)]
+    if words is None:
+        return data
+    if data == words:
+        return dict(
+            mnemonic="F95",
+            function="F95_ASC",
+            operands=["M" + literal, f"DT{dst}"],
+            ascii_literal=literal,
+            string_index=group[1][0],
+            fields=[],
+        )
+
+
+def _record(group, words=None, *, logic=None, literal=None):
+    if group[0][:4] == (95, 9, 32, 31):
+        return _ascii_record(group, words, literal)
     spec = _describe(group)
     if not spec:
         return None
@@ -441,16 +529,28 @@ def _record(group, words=None, *, logic=None):
         if not text or block is None:
             return None
         read_only = (
-            d == 21
-            and flags not in (0, 0x100, 0x150)
-            and (name not in ("F0", "CMP") or any(_signed_k16(c[0], c[3], c[5]) for c in group))
-        ) or (_signed_k16(v, d, flags) and not signed_operand_allowed(name, group))
+            (
+                d == 21
+                and flags not in (0, 0x100, 0x150)
+                and (name not in ("F0", "CMP") or any(_signed_k16(c[0], c[3], c[5]) for c in group))
+            )
+            or (_signed_k16(v, d, flags) and not signed_operand_allowed(name, group))
+            or _signed_k32(v, d, flags)
+        )
+        if name in ("F10", "F80", "F81") and _data_variant(int(name[1:]), group[1:]):
+            read_only = True
         if name != "LOOP" and not read_only and (d != 45 or flags == 0x4000):
             spans.append(dict(index=len(operands) + 1, cell=index, start=len(data), size=len(block)))
         operands.append(text)
         data.extend(block)
     if len(data) > expected:
         return None
+    if name in ("F64", "F73", "F74", "F159") or (name == "F6" and operands[1] == "H22"):
+        spans = []
+    if name == "F159":
+        meta.update(port=int(operands[-1][1:]), communication_boundary=True)
+    if name == "F6" and operands[1] == "H22":
+        meta["execution_limit"] = "源数位超出单字，不能推断跨界结果"
     data.extend([0xFD00] * (expected - len(data)))
     if words is None:
         return data
@@ -481,6 +581,12 @@ def instruction_cells(kind, parts, offset, logic=None):
 def basic(cell, mnemonic):
     """Validate the encoded bank, device, bit and mode against the grid."""
     value, kind, mode, dev, *_ = cell
+    flags = cell[5] if len(cell) > 5 else 0
+    if flags:
+        if dev == 2 and kind == 2 and mode == 0 and flags == 0x160 and value < 8192:
+            return [0xF8EE, 0xD800 | (value & 255), 0xFC40 + (value >> 8)]
+        if kind != 1 or mode or dev != 2 or flags not in (0x1C0, 0x1D0) or value >= 0x700:
+            return None
     if kind == 2:
         if mode == 8 and mnemonic == "ALT":
             fixed = fixed_structure([(*cell, 1, 0, 0x1111) if len(cell) == 4 else cell])
@@ -499,6 +605,8 @@ def basic(cell, mnemonic):
     if bank > 15:
         return None
     prefix = [0xFFFF - bank] if bank else []
+    if flags:
+        prefix = [0xE80F | (flags - 0x100)]
     if mode in (2, 3):
         prefix = [(0xE8EF if mode == 2 else 0xE8FF) - bank]
     if kind == 3:
@@ -567,7 +675,6 @@ def decode(net):
                 and layout == 0x1111
                 and k in (1, 2, 3)
                 and not (k == 2 and m == 8)
-                and not flags
                 and row.get("mnemonic")
                 and row.get("operand")
                 and basic(cells[i], row["mnemonic"]) == values[start:cursor]
@@ -711,7 +818,9 @@ def assemble(image, ops, *, step_ladder=False):
         elif cell[1] in (1, 2, 3):
             block = basic(cell, name)
         else:
-            block = _record(cells[start : start + width], logic=item.get("logic"))
+            block = _record(
+                cells[start : start + width], logic=item.get("logic"), literal=item.get("ascii_literal")
+            )
         check(block and len(block) == cell[7] and cell[8] == len(code), "程序步与网格边界不一致")
         code.extend(block)
     return struct.pack(f">{len(code)}H", *code)
@@ -825,7 +934,7 @@ def set_operand(native, name, number, offset, index, operand):
         operand = fpx_catalog.literal_token(operand)
     timer = origin[1] == 11 and part["cell"] == 0
     prefix = "T" if timer else DT_PREFIXES[flags] if dev == 21 else PREFIXES[dev]
-    hexadecimal = dev in (42, 45)
+    hexadecimal = dev in (29, 42, 45)
     negative = (
         dev == 40
         and flags == 0x2000
@@ -842,7 +951,9 @@ def set_operand(native, name, number, offset, index, operand):
         and (
             negative
             or re.fullmatch(
-                prefix.upper() + (r"[0-9A-F]{1,8}" if hexadecimal else r"[0-9]{1,10}"), operand.upper()
+                prefix.upper()
+                + (r"[0-9A-D]" if dev == 29 else r"[0-9A-F]{1,8}" if hexadecimal else r"[0-9]{1,10}"),
+                operand.upper(),
             )
         ),
         f"仅替换同类同宽的 {prefix} 操作数",

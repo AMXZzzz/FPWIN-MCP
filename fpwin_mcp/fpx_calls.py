@@ -81,7 +81,7 @@ def validate_project(native):
     )[1]
 
 
-def _inspect(blocks):
+def _inspect(blocks, *, standalone=False):
     program = []
     for pb, block, nets in blocks:
         for n, net in enumerate(nets, 1):
@@ -106,12 +106,14 @@ def _inspect(blocks):
                     {s["offset"]: s["condition"] for s in graph["outputs"]},
                 )
             )
-    return program, link(program)
+    return program, link(program, standalone=standalone)
 
 
 def regions(blocks):
     """Report subroutine locations in original PB coordinates. No code is run."""
-    program, _ = _inspect([(pb, dict(name=name, enabled=True), nets) for pb, name, nets in blocks])
+    program, _ = _inspect(
+        [(pb, dict(name=name, enabled=True), nets) for pb, name, nets in blocks], standalone=True
+    )
     entries = []
     for pb, _, number, ops, _, _ in program:
         for op in ops:
@@ -138,13 +140,23 @@ def regions(blocks):
 def select_region(blocks, subroutine):
     check(len(blocks) == 1, "单独调用 SUB 请用 programs 指定一个启用的 PB")
     target = _identifier(subroutine)
-    rows = regions(blocks)
-    row = next((r for r in rows if r["subroutine"] == target), None)
-    check(row and not row["calls"], "请指定同一 PB 内无嵌套调用的完整 SUB")
-    return row["start"], row["end"]
+    entries = {r["subroutine"]: r for r in regions(blocks)}
+    check(target in entries, "请指定同一 PB 内完整的 SUB")
+    # link() validates the call graph before this traversal. Keep the selected
+    # entry first even when its callees precede it in the original block.
+    order = []
+
+    def include(label):
+        if label not in order:
+            order.append(label)
+            for callee in entries[label]["calls"]:
+                include(callee)
+
+    include(target)
+    return [n for label in order for n in range(entries[label]["start"], entries[label]["end"] + 1)]
 
 
-def link(program, *, isolated=False):
+def link(program, *, isolated=False, standalone=False):
     """Annotate a fresh decoded program, never the underlying PB or published layouts."""
     if not any(op["mnemonic"] in BRANCHES for _, _, _, ops, _, _ in program for op in ops):
         return {}
@@ -152,7 +164,7 @@ def link(program, *, isolated=False):
     labels, bodies = {}, {}
     targets = defaultdict(set)
     inside = False
-    ended = isolated
+    ended = isolated or (standalone and program[0][3][0]["mnemonic"] == "SUB")
     master = 0
     protected = [0]
     sub = None
@@ -166,7 +178,14 @@ def link(program, *, isolated=False):
                 master += 1 if m == "MC" else -1
             if m in TIMED or m in STEP_OPS | {"MC", "MCE", "DF", "DF/", "ALT"} or m.endswith(("↑", "↓")):
                 forbidden = True
-                check(sub is None, "子程序内的计时、边沿、步进或 MC 时序未核实")
+                check(
+                    sub is None
+                    or (
+                        (standalone or (isolated and bodies[sub] == 0))
+                        and m not in STEP_OPS | {"MC", "MCE"}
+                    ),
+                    "子程序内的计时、边沿、步进或 MC 时序未核实",
+                )
             if m in MARKERS:
                 check(
                     len(ops) == 1 and not inside and not master and op["column"] == 10,
@@ -185,6 +204,8 @@ def link(program, *, isolated=False):
                 bodies[sub] = pc
             elif m == "RET":
                 check(sub is not None, "RET 缺少 SUB")
+                if isolated and bodies[sub] == 0:
+                    op["isolated_return"] = True
                 sub = None
             else:
                 check(not ended or sub is not None, "ED 之后只能写完整的 SUB 至 RET")
@@ -213,10 +234,9 @@ def link(program, *, isolated=False):
     check(sub is None, "子程序未以 RET 闭合")
     if isolated:
         check(
-            len(bodies) == 1 and not calls and program[-1][3][-1]["mnemonic"] == "RET",
+            bodies and program[0][3][0]["mnemonic"] == "SUB" and program[-1][3][-1]["mnemonic"] == "RET",
             "隔离子程序不完整",
         )
-        program[-1][3][-1]["isolated_return"] = True
     for op in calls:
         target = op["operands"][0]
         check(target in bodies, f"CALL {target} 找不到 SUB")

@@ -50,7 +50,7 @@ KINDS = {
 PREFIX = {0: "X", 1: "Y", 2: "R", 3: "L", 4: "T", 21: "DT"}
 # Section 61 also stores tagged comments. The second field is a sentinel,
 # not a device number. No address or runtime semantics are inferred.
-SPECIAL_COMMENT_TAGS = {0x0216, 0x0218, 0x0229}
+SPECIAL_COMMENT_TAGS = {0x020B, 0x0216, 0x0218, 0x0229}
 MODES = ("normally_open", "normally_closed", "rising_edge", "falling_edge")
 # Inferred from the sampled networks, not a vendor-specified binary encoding.
 # Never interpret a word inside a multiword instruction as a stack operation.
@@ -214,6 +214,8 @@ class Network:
             )
             if kind in (1, 2, 3):
                 row.update(operand=addr(device, value), usage="contact" if kind == 1 else "coil")
+                if flags and device == 2 and flags in (0x160, 0x1C0, 0x1D0):
+                    row["operand"] = f"I{(flags - 0x100) >> 4:X}" + row["operand"]
                 if kind == 1 and mode < len(MODES):
                     row["mode"] = MODES[mode]
                 elif kind == 2 and mode in (0, 4):
@@ -222,7 +224,7 @@ class Network:
                     row["mode"] = "alternate"
                 elif kind == 3 and not mode:
                     row["mode"] = "normal"
-                if mnemonic := self.mnemonic(kind, mode, offset, size):
+                if mnemonic := self.mnemonic(kind, mode, offset, size, flags):
                     row["mnemonic"] = mnemonic
                 row["editable"] = self.editable_device(fields) is not None
             elif kind == 9 and mode == 32 and device == 31:
@@ -236,7 +238,7 @@ class Network:
                     row.update(operand=operand, usage="argument")
             yield row
 
-    def mnemonic(self, kind, mode, start, size):
+    def mnemonic(self, kind, mode, start, size, flags=0):
         """Cross-check a measured contact or output word pattern against its grid mode."""
         if not size or size > 3 or start + size > self.count:
             return None
@@ -251,7 +253,12 @@ class Network:
             return "OT"
         if kind != 1 or mode >= len(MODES) or last >> 14 == 3 or bool(last & 0x2000) == (mode == 1):
             return None
-        if mode < 2 and size == 2 and prefix != 0xFFF0:
+        if (
+            mode < 2
+            and size == 2
+            and prefix != 0xFFF0
+            and not (flags in (0x1C0, 0x1D0) and first == 0xE80F | (flags - 0x100))
+        ):
             return None
         if mode >= 2 and (size != 2 or prefix not in (0xE8E0, 0xE8F0, 0xFFF0)):
             return None

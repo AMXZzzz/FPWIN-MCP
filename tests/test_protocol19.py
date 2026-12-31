@@ -11,6 +11,58 @@ def packet(body, station=1):
 
 
 class Captures(unittest.IsolatedAsyncioTestCase):
+    async def test_split_chunks_reassemble_without_echo(self):
+        chunks = [
+            dict(direction=d, hex=data.hex())
+            for d, data in [
+                ("tx", b"%01#RDD"),
+                ("tx", b"001000010154\r"),
+                ("rx", b"%01$RD123412&\r"),
+                ("tx", b"%0124&\r"),
+                ("rx", b"%01BEEF20\r"),
+                ("tx", _frame(1, "#RCSR0001")),
+                ("rx", _frame(1, "$RC1")),
+                ("tx", _frame(2, "#RCSR0001")),
+                ("rx", _frame(2, "$RC0")),
+                ("tx", b"\xff\xaa\x00"),
+                ("rx", b"\x81"),
+            ]
+        ]
+        app = create_server(Target((100, 105), serial_port="COM29"))
+        with patch("serial.Serial", side_effect=AssertionError):
+            result = (
+                await app.call_tool(
+                    "identify_panasonic_protocol", dict(connection_label="C-NET", chunks=chunks)
+                )
+            )[1]
+        self.assertEqual((result["confirmed_mewtocol"], result["successful_reads"]), (2, 2))
+        self.assertEqual(result["transactions"][0]["response_frames"], 2)
+        self.assertEqual(result["transactions"][2]["reason"], "wrong_station")
+        self.assertFalse(result["cnet_programming_verified"] or result["opened"])
+        self.assertNotIn("BEEF", str(result))
+
+    def test_chunks_do_not_splice_across_directions(self):
+        from fpwin_mcp.mewtocol import _capture_session
+
+        chunks = [
+            dict(direction=d, hex=data.hex())
+            for d, data in [
+                ("tx", b"%01"),
+                ("rx", b"\r"),
+                ("tx", b"#RT01\r"),
+                ("rx", _frame(1, "$RT2016328100600000")),
+            ]
+        ]
+        result = _capture_session(1, "C-NET", chunks)
+        self.assertEqual(result["confirmed_mewtocol"], 0)
+        for bad in [
+            [],
+            [dict(direction="tx", hex="01" * 16385)],
+            [dict(direction="rx", hex="0")],
+            chunks * 140,
+        ]:
+            self.assertRaises(ValueError, _capture_session, 1, "", bad)
+
     async def test_serial_capture_with_ack_is_never_dispatched(self):
         args = dict(
             connection_label="C-NET",

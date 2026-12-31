@@ -125,6 +125,15 @@ def inventory(query=""):
                 112,
                 113,
             )
+        elif code in (64, 73, 74, 95, 159):
+            item["note"] = {
+                64: "H 控制字、两个 DT 块，比较结果在 R900B。",
+                73: "DT、H、DT，模拟正向 1..4 字节。",
+                74: "DT、H、DT，模拟正向 2/4/6/8 个字符。",
+                95: "保留 12 个可打印 ASCII 字符和字符串索引，输出 6 个 DT 字。",
+                159: "保留 DT、DT/K0、K1/K2 报文边界。无串口执行或隐式应答。",
+            }[code]
+            item["editable_operands"] = []
         rows.append(item)
     return result | dict(items=rows)
 

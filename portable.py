@@ -115,6 +115,8 @@ def stage(folder, runtime, wheel, wheels):
         "verify_v022.py",
         "verify_v023.py",
         "verify_v023_session.py",
+        "verify_v023_dev2.py",
+        "verify_v023_dev3.py",
         "verify_gr7_scans.py",
         "verify_gr7_readback.py",
         "verify_gr7_blocks.py",
@@ -144,8 +146,11 @@ def stage(folder, runtime, wheel, wheels):
         "mewtocol.md",
         "v021.md",
         "v022.md",
+        "v023.md",
         "v023-dev0.md",
         "v023-dev1.md",
+        "v023-dev2.md",
+        "v023-dev3.md",
         "axis-control.md",
         "gr7-readback.md",
         "gr7-extra-ops.md",
@@ -164,7 +169,7 @@ def stage(folder, runtime, wheel, wheels):
     if ".dev" in __version__:
         guide = (
             f"# FPWIN-MCP {__version__} Windows x64 开发包\n\n"
-            "[本版使用说明与离线验收](./v023-dev1.md)\n" + guide.split("\n", 1)[1]
+            "[本版使用说明与验收范围](./v023-dev3.md)\n" + guide.split("\n", 1)[1]
         )
     (folder / "README.md").write_text(guide.replace("](./", "](docs/"), encoding="utf-8")
     (folder / "demo-check.cmd").write_text(
@@ -277,7 +282,12 @@ def verify(folder):
     ):
         raise RuntimeError("Unexpected v0.23 mixed network verification")
     print("verify_v023 verified")
-    for cmd in (["examples/verify_v023.py", "--catalog"], ["examples/verify_v023_session.py"]):
+    for cmd in (
+        ["examples/verify_v023.py", "--catalog"],
+        ["examples/verify_v023_session.py"],
+        ["examples/verify_v023_dev2.py"],
+        ["examples/verify_v023_dev3.py"],
+    ):
         report = json.loads(
             subprocess.check_output([str(engine), "-I", "-B", "-X", "utf8", *cmd], cwd=folder)
         )
@@ -297,6 +307,26 @@ def verify(folder):
                 )
             ):
                 raise RuntimeError("Unexpected restricted instruction verification")
+        elif cmd[0] == "examples/verify_v023_dev2.py":
+            if (
+                report["ide_mode_tools"] != COPY_MODE_TOOLS + 5
+                or report["csv_changes"] != 3
+                or report["memory_values"] != 12
+                or not report["restored"]
+                or not report["transfer_rollback"]
+            ):
+                raise RuntimeError("Unexpected v0.23 dev2 integration result")
+        elif cmd[0] == "examples/verify_v023_dev3.py":
+            if (
+                not report["mock_file_roundtrip"]
+                or not report["migrated"]
+                or report["watch_tables"] != 2
+                or report["breakpoint"] != "OT"
+                or report["k0_match"] != ["next_scan"]
+                or not report["mismatch_detected"]
+                or not report["reopened_and_restored"]
+            ):
+                raise RuntimeError("Unexpected v0.23 dev3 transfer or monitoring result")
         elif report["simulated_words"] != 32765 or not report["event_preview"]:
             raise RuntimeError("Unexpected v0.23 session result")
         print(" ".join(cmd), "verified")

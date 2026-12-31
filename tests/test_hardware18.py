@@ -243,6 +243,19 @@ class Hardware18Tests(unittest.TestCase):
         self.assertEqual(saved.config.rows[1600].value, "1")
         self.assertEqual(saved.config.rows[1624].value, "65535")
 
+    def test_pc_link_and_ethernet_error_policy_are_independent(self):
+        for version in (PRO775, VERSION):
+            _, target = plan(dict(version=version, model="ET"))
+            donor = raw_copy(target, {159: "8", 166: "7", 498: "#1", 499: "#1", 596: "9"})
+            for group, expected in (("serial.pc_link", {159, 166}), ("ethernet.errors", {498, 499})):
+                report, saved = hardware.plan(target, {}, donor, [group])
+                self.assertEqual({c["id"] for c in report["changes"]}, expected)
+                for key, row in saved.config.rows.items():
+                    original = donor if key in expected else target
+                    self.assertEqual(row.raw, original.config.rows[key].raw)
+                self.assertEqual(saved.sources, target.sources)
+                self.assertEqual(saved.tasks, target.tasks)
+
     def test_buffer_preflight_warning_is_not_a_compilation_error(self):
         _, p = plan(dict(settings=network()))
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

@@ -28,6 +28,8 @@ OPS = {
     "insert_pair": (2, 6),
     "move_pair": (8,),
     "move_segment": (8,),
+    "transfer_segment": (8,),
+    "reorder_segment": (8,),
     "remove_pair": (8,),
     "set_body": (2, 6, 8),
 }
@@ -399,6 +401,8 @@ def graph(p, e, changes):
             "insert_pair": {"name", "condition", "actions"},
             "move_pair": {"after_step"},
             "move_segment": {"after_step", "count"},
+            "transfer_segment": {"after_step", "count"},
+            "reorder_segment": {"order"},
             "remove_pair": set(),
             "swap_branches": {"other"},
             "reorder_branches": {"order"},
@@ -505,7 +509,53 @@ def graph(p, e, changes):
                 actions=_actions(p, body, item.get("actions", [])),
             )
             detail.update(transition=a, step=b, after=name, condition=nodes[a]["name"])
-        elif op in ("move_pair", "move_segment"):
+        elif op == "reorder_segment":
+            # Reconnect complete (incoming transition, step) pairs within one linear lane.
+            order = item.get("order")
+            check(
+                isinstance(order, list)
+                and 2 <= len(order) <= len(nodes) // 2
+                and all(type(v) is int for v in order)
+                and len(order) == len(set(order)),
+                "order 需为同一直线段中至少两个不同的步编号",
+            )
+            start = node["previous"]
+            check(start in nodes and nodes[start]["type_code"] in (2, 6), "片段必须紧接一个步")
+            transitions = {}
+            cursor = i
+            for _ in order:
+                check(cursor in nodes and nodes[cursor]["type_code"] == 8, "片段不能跨越分支或标签")
+                step = nodes[cursor]["next"]
+                check(
+                    step in nodes
+                    and nodes[step]["type_code"] == 6
+                    and step not in transitions
+                    and step != start
+                    and nodes[step]["previous"] == cursor,
+                    "片段内需要连续转移和步",
+                )
+                transitions[step] = cursor
+                cursor = nodes[step]["next"]
+            check(
+                set(order) == transitions.keys() and list(transitions) != order,
+                "步编号不完整、不属于片段或顺序未改变",
+            )
+            check(
+                cursor in nodes
+                and nodes[cursor]["type_code"] == 8
+                and cursor not in transitions.values(),
+                "末步必须连接到片段外的转移",
+            )
+            previous = start
+            for step in order:
+                transition = transitions[step]
+                nodes[previous]["next"] = transition
+                nodes[transition]["previous"] = previous
+                previous = step
+            nodes[previous]["next"] = cursor
+            nodes[cursor]["previous"] = previous
+            detail.update(before=list(transitions), after=list(order))
+        elif op in ("move_pair", "move_segment", "transfer_segment"):
             # Transport an incoming transition and its step as one unit. Do not
             # detach labels, parallel paths, branches or jump destinations.
             a, b = node["previous"], node["next"]
@@ -522,9 +572,13 @@ def graph(p, e, changes):
                 "请选直线段内的转移和不同的目标步",
             )
             moved = [(i, b)]
-            if op == "move_segment":
+            if op in ("move_segment", "transfer_segment"):
                 count = item.get("count")
-                check(type(count) is int and 2 <= count <= len(nodes) // 2, "连续移动至少两组转移和步")
+                check(
+                    type(count) is int
+                    and (1 if op == "transfer_segment" else 2) <= count <= len(nodes) // 2,
+                    "请指定有效的连续移动组数",
+                )
                 seen = {a, i, b}
                 for _ in range(1, count):
                     link = nodes[b]["next"]
@@ -548,7 +602,30 @@ def graph(p, e, changes):
                 all(j in nodes and nodes[j]["type_code"] == 8 for j in (nxt, tail)),
                 "移动前后都要保留后续转移",
             )
-            cursor = a
+            if op == "transfer_segment":
+                paths = _lane_paths(nodes)
+                src, dst = paths[a], paths[dest]
+                check(
+                    src
+                    and dst
+                    and src[:-1] == dst[:-1]
+                    and src[-1][0] == dst[-1][0]
+                    and src[-1][1] != dst[-1][1]
+                    and src[-1][2] == dst[-1][2],
+                    "跨支路移动仅允许同一选择或并行分组内不同的兄弟支路",
+                )
+                check(
+                    all(paths[k] == src for k in (*seen, nxt)) and paths[tail] == dst,
+                    "片段不得包含嵌套支路或跨越汇合口",
+                )
+                check(
+                    not any(
+                        n.get("target") in seen for n in nodes.values() if n["type_code"] in (9, 10)
+                    ),
+                    "不移动被跳转或标签引用的片段",
+                )
+                detail.update(split=src[-1][0], source_lane=src[-1][1], destination_lane=dst[-1][1])
+            cursor = dest if op == "transfer_segment" else a
             visited = set()
             while cursor != dest:
                 check(cursor not in visited, "SFC 连线存在环路")
@@ -570,6 +647,15 @@ def graph(p, e, changes):
             nodes[a]["next"], nodes[nxt]["previous"] = nxt, a
             nodes[dest]["next"], node["previous"] = i, dest
             nodes[b]["next"], nodes[tail]["previous"] = tail, b
+            if op == "transfer_segment":
+                current_paths = _lane_paths(nodes)
+                check(
+                    all(
+                        path == (dst if k in seen and k != a else paths[k])
+                        for k, path in current_paths.items()
+                    ),
+                    "交换后其他图元所属分支异常",
+                )
             detail.update(step=b, previous_step=a, after_step=dest)
         elif op == "remove_pair":
             a, b = node["previous"], node["next"]

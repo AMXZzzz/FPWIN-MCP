@@ -138,18 +138,22 @@ def _empty(block):
     return all(re.fullmatch(r"L\(1,0,1,\d+\);", line) for line in rows)
 
 
-def _statements(code, bools):
-    """Keep each guard on a single assignment. Never re-evaluate it across multiple rungs."""
+def _statements(code, bools, local_names=()):
+    """Repeat a guard only when its unaddressed local inputs stay constant in the branch."""
+    if re.search(
+        r"(?i)\bELSIF\b|\bIF\b(?:(?!\bEND_IF\b).)*?\bIF\b|\bIF\b[^;]*?(?:\bOR\b|\bXOR\b|\()", code, re.S
+    ):
+        from .st_conditions import structured_moves
+
+        yield from structured_moves(code, bools, local_names, ASSIGN)
+        return
     statements = iter(code[:-1].split(";"))
     for raw in statements:
         statement = raw.strip()
         guard = []
         if re.match(r"(?i)^IF\b", statement):
             branch = re.fullmatch(r"IF\s+(.+?)\s+THEN\s+(.+)", statement, re.I | re.S)
-            check(
-                branch and next(statements, "").strip().upper() == "END_IF",
-                "仅转换单条赋值且无 ELSE 的 IF",
-            )
+            check(branch, "IF 需要条件和赋值")
             terms = re.split(r"\s+AND\s+", branch[1], flags=re.I)
             check(len(terms) <= 3, "条件赋值最多串联三个触点")
             for t in terms:
@@ -162,15 +166,50 @@ def _statements(code, bools):
                 )
                 guard.append((term[2], "N" if term[1] else ""))
             statement = branch[2].strip()
+            true_arm = [statement]
+            false_arm = []
+            for part in statements:
+                part = part.strip()
+                if part.upper() == "END_IF":
+                    break
+                other = re.fullmatch(r"ELSE\s+(.+)", part, re.I | re.S)
+                if other:
+                    check(not false_arm, "IF 包含重复 ELSE")
+                    false_arm.append(other[1].strip())
+                else:
+                    (false_arm if false_arm else true_arm).append(part)
+                check(len(true_arm) + len(false_arm) <= 16, "单个 IF 最多转换 16 条赋值")
+            else:
+                raise ValueError("IF 缺少 END_IF")
+            if false_arm or len(true_arm) > 1:
+                controls = {k.casefold() for k, _ in guard}
+                check(controls <= set(local_names), "多赋值与 ELSE 的条件仅支持未绑定地址的本地 BOOL")
+                for arm in true_arm + false_arm:
+                    match = ASSIGN.fullmatch(arm)
+                    check(
+                        match
+                        and match[1].casefold() in local_names
+                        and match[1].casefold() not in controls,
+                        "分支只允许写独立本地变量，不能改变条件或别名",
+                    )
+                for arm in true_arm:
+                    yield guard, arm
+                # For A AND B, use disjoint paths (NOT A), (A AND NOT B).
+                # A downstream read/modify/write in ELSE must run at most once.
+                for j, (name, flag) in enumerate(guard):
+                    inverse = guard[:j] + [(name, "" if flag else "N")]
+                    for arm in false_arm:
+                        yield inverse, arm
+                continue
         yield guard, statement
 
 
-def _moves(block, number, indices=(), bools=()):
-    """Use series contacts on EN for supported single-assignment guards."""
+def _moves(block, number, indices=(), bools=(), local_names=()):
+    """Use series contacts on EN for supported assignment guards."""
     code = clean(st_code(block)).strip()
     check(code.endswith(";"), "ST 语句缺少结束符")
     out = []
-    for guard, statement in _statements(code, bools):
+    for guard, statement in _statements(code, bools, local_names):
         m = ASSIGN.fullmatch(_compact_references(statement.strip()))
         check(
             m
@@ -219,7 +258,7 @@ def _moves(block, number, indices=(), bools=()):
     return "\r\n".join(out)
 
 
-def lower(source, language, indices=(), bools=()):
+def lower(source, language, indices=(), bools=(), local_names=()):
     """Keep real LD networks. When graphics are just placeholders, retain all ST as one POU."""
     nets = networks(source)
     inline = [i for i, n in enumerate(nets, 1) if network_type(n[0]) == "ST"]
@@ -263,7 +302,7 @@ def lower(source, language, indices=(), bools=()):
     check(language == "LD", "混合 FBD 的图形逻辑无法自动转换")
     for i in reversed(inline):
         n = nets[i - 1]
-        source = source[: n.start()] + _moves(n[0], i, indices, bools) + source[n.end() :]
+        source = source[: n.start()] + _moves(n[0], i, indices, bools, local_names) + source[n.end() :]
     return "LD", source, inline
 
 
@@ -292,7 +331,12 @@ def inspect_sources(project, report, origin):
                 if v["type"].upper() in ("INT", "UINT", "DINT", "UDINT")
             }
             bools = {v["name"].casefold() for v in obj["variables"] if v["type"].upper() == "BOOL"}
-            new_lang, new_src, inline = lower(src, lang, indices, bools)
+            local_names = {
+                v["name"].casefold()
+                for v in obj["variables"]
+                if v["scope"] == "VAR" and not v["address"]
+            }
+            new_lang, new_src, inline = lower(src, lang, indices, bools, local_names)
             if inline:
                 check(not obj["library"], "请先用兼容库重新生成工程缓存，不能单独转换外部库缓存")
                 changes[key] = (new_lang, new_src)

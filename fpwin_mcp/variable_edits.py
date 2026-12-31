@@ -73,6 +73,11 @@ def _encode(old, row):
 
 def plan(p, libraries, owner, changes=None, variables_csv="", add_missing=False):
     check(isinstance(p, Project), "请选择原生 .pro")
+    if owner == "*":
+        from .project_csv import plan as project_csv_plan
+
+        check(not changes and not add_missing, "全部项目 CSV 仅更新已有声明的初值和注释")
+        return project_csv_plan(p, libraries, variables_csv)
     obj = p.find(owner)
     check(not obj["library"], "用户库缓存只读")
     rows = {v["name"].casefold(): v for v in obj["variables"]}

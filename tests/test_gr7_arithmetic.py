@@ -55,7 +55,7 @@ class ArithmeticTests(unittest.TestCase):
             self.assertEqual(other["final_dt"]["DT101"], 5)
             self.assertFalse(other["final_bits"]["R1"])
         for n, values in [
-            ("I4DT100", dict(I4=0)),
+            ("IEDT100", dict(IE=0)),
             ("I0DT0", dict(I0=-1)),
             ("I1DT65535", dict(I1=1)),
             ("I0DT0", {}),

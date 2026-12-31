@@ -41,6 +41,43 @@ MOVE = network(380, "H0", "K1", "K0")
 
 
 class Debug(unittest.TestCase):
+    def test_watch_actual_writes_and_instruction_power(self):
+        c = load(network(35, "DT0"), network(0, "K10", "DT0"), dt_values=dict(DT0=10))
+        opts = dict(state_sha256=c.token, points=["DT0"], scans=[{"X0": False}, {"X0": True}, {}])
+        r = c.call(None, "debug", debug=dict(written_to="DT0", occurrence=2), **opts)
+        self.assertEqual(
+            (r["event"]["mnemonic"], r["event"]["cycle"], r["values"]["DT0"]), ("F0", 2, 10)
+        )
+        hit = c.call(None, "debug", debug=dict(mnemonic="F35", power=False), **opts)
+        self.assertFalse(hit["event"]["write"])
+        step = c.call(
+            None, "debug", debug=dict(written_to="DT0", mnemonic="F35", power=True, occurrence=2), **opts
+        )
+        self.assertEqual((step["event"]["cycle"], step["values"]["DT0"]), (3, 11))
+        self.assertEqual(c.token, opts["state_sha256"])
+        for bad in [
+            dict(power=True),
+            dict(written_to="DT0", power=0),
+            dict(written_to="DT0", offset=1),
+            dict(written_to="bad"),
+            dict(mnemonic=[]),
+            dict(mnemonic="F35", occurrence=0),
+        ]:
+            self.assertRaises(ValueError, c.call, None, "debug", debug=bad, **opts)
+
+    def test_word_alias_and_same_value_write(self):
+        c = load(dict(stages=["X0"], outputs=[dict(coil="R10")]))
+        hit = c.call(
+            None,
+            "debug",
+            state_sha256=c.token,
+            scans=[{}, {}],
+            points=["R10"],
+            debug=dict(written_to="WR1", occurrence=2),
+        )
+        self.assertEqual(hit["event"]["cycle"], 2)
+        self.assertTrue(hit["values"]["R10"])
+
     def test_break_before_error(self):
         c = load(network(35, "DT0"), network(32, "DT0", "DT1", "DT2"), dt_values=dict(DT0=12, DT1=0))
         token = c.token

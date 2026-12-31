@@ -27,6 +27,7 @@ MAX_READ = 16
 MAX_BLOCK = 1024
 MAX_WRITE = 8
 TTL = 60
+AUX = re.compile(r"(?:I[0-9]|(?:SV|EV)(?:0|[1-9][0-9]{0,3}))")
 LOCAL = [
     ipaddress.IPv4Network(s) for s in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 ]
@@ -174,10 +175,14 @@ def _serial(target, packet):
 
 
 def _point(label):
+    if isinstance(label, str) and (timed := re.fullmatch(r"([TC])([0-9]{1,4})", label.upper())):
+        return f"{timed[1]}{int(timed[2]):04d}"
     match = (
-        re.fullmatch(r"([RXY])([0-9]{0,3})([0-9A-F])", label.upper()) if isinstance(label, str) else None
+        re.fullmatch(r"([RXYL])([0-9]{0,3})([0-9A-F])", label.upper())
+        if isinstance(label, str)
+        else None
     )
-    check(match, "触点须用松下地址，例如 X0、Y10、R12F")
+    check(match, "触点须用松下地址，例如 X0、Y10、R12F、L0、T10、C20")
     return f"{match[1]}{int(match[2] or '0'):03d}{match[3]}"
 
 
@@ -229,6 +234,7 @@ class _Simulator:
     def __init__(self, station):
         self.station = station
         self.words = {}
+        self.aux = {}
         self.contacts = {}
         self.cpu = "2015328100000000"
 
@@ -236,6 +242,12 @@ class _Simulator:
         command = _parse(self.station, packet)
         if command == "#RT":
             return _frame(self.station, "$RT" + self.cpu)
+        if match := re.fullmatch(r"#RDI([XY])0{9}", command):
+            name = "I0" if match[1] == "X" else "I1"
+            return _frame(self.station, "$RD" + _words([self.aux.get(name, 0)]))
+        if match := re.fullmatch(r"#(RS|RK)([0-9]{4})\2", command):
+            name = ("SV" if match[1] == "RS" else "EV") + str(int(match[2]))
+            return _frame(self.station, "$" + match[1] + _words([self.aux.get(name, 0)]))
         if command in ("#RMR", "#RMP"):
             flags = int(self.cpu[6:8], 16)
             if not flags & 128 or flags & 2:
@@ -244,9 +256,9 @@ class _Simulator:
             self.cpu = self.cpu[:6] + f"{flags:02X}" + self.cpu[8:]
             return _frame(self.station, "$RM")
         if command.startswith("#WCP"):
-            # WUME-MEWCP 1.3.5. Only the in-memory peer accepts this exercise.
+            # WUME-MEWCP 1.3.5. Inputs and timer/counter contacts are never WCP destinations.
             check(
-                re.fullmatch(r"#WCP[1-8](?:R[0-9]{3}[0-9A-F][01]){1,8}", command),
+                re.fullmatch(r"#WCP[1-8](?:[RYL][0-9]{3}[0-9A-F][01]){1,8}", command),
                 "模拟 WCP 触点格式错误",
             )
             count = int(command[4])
@@ -260,7 +272,7 @@ class _Simulator:
             check(
                 1 <= count <= 8
                 and len(data) == count * 5
-                and re.fullmatch(r"(?:[RXY][0-9]{3}[0-9A-F])+", data),
+                and re.fullmatch(_CAPTURE_CONTACT + "+", data),
                 "模拟触点请求错误",
             )
             return _frame(
@@ -308,6 +320,11 @@ class Target:
     axis_family: str | None = None
     mode_control: bool = False
     watch: bool = False
+    simulate_contacts: tuple[str, ...] = ()
+    simulate_sd: tuple[int, int] | None = None
+    usb_write_r: tuple[str, ...] = ()
+    read_aux: tuple[str, ...] = ()
+    simulate_aux: tuple[str, ...] = ()
 
     @property
     def mode(self):
@@ -317,8 +334,30 @@ class Target:
 
     def __post_init__(self):
         _station_code(self.station)
+        check(
+            len(self.read_aux) <= 128
+            and len(set(self.read_aux)) == len(self.read_aux)
+            and all(
+                AUX.fullmatch(k)
+                and (self.mode == "simulation" or not k.startswith("I") or k in ("I0", "I1"))
+                for k in self.read_aux
+            ),
+            "辅助字限 SV0..9999、EV0..9999、I0、I1，仿真另支持 I2..I9",
+        )
+        check(
+            not self.simulate_aux
+            or (
+                self.mode == "simulation"
+                and set(self.simulate_aux) <= set(self.read_aux)
+                and len(set(self.simulate_aux)) == len(self.simulate_aux)
+            ),
+            "辅助字赋值仅限明确授权的模拟读取点",
+        )
         if self.watch:
-            check(self.read_dt or self.read_sd or self.contacts, "--watch 需要明确的读取范围")
+            check(
+                self.read_dt or self.read_sd or self.contacts or self.read_aux,
+                "--watch 需要明确的读取范围",
+            )
         if self.mode_control:
             check(
                 self.cpu
@@ -355,7 +394,7 @@ class Target:
         check(not self.udp or self.host, "UDP 须指定目标")
         if self.backup_dir is not None:
             check(
-                self.read_dt
+                (self.read_dt or self.usb_write_r)
                 and self.cpu
                 and self.mode in {"simulation", "serial"}
                 and (not self.serial_port or self.station == "EE"),
@@ -415,6 +454,10 @@ class Target:
                     self.write_dt[1] < left or self.write_dt[0] > right, "写入范围不能覆盖指定的特殊 DT"
                 )
         normalized = tuple(_point(label) for label in self.contacts)
+        if self.simulate_contacts or self.simulate_sd or self.usb_write_r or self.simulate_aux:
+            from .memory_write import validate
+
+            validate(self, normalized)
         if self.simulate_write_r:
             allowed = [_point(p) for p in self.simulate_write_r]
             check(
@@ -466,6 +509,11 @@ class Target:
             read_sd=list(self.read_sd) if self.read_sd else None,
             contacts=list(self.contacts),
             simulate_write_r=list(self.simulate_write_r),
+            simulate_write_contacts=list(self.simulate_contacts),
+            simulate_write_sd=list(self.simulate_sd) if self.simulate_sd else None,
+            usb_write_r=list(self.usb_write_r),
+            read_aux=list(self.read_aux),
+            simulate_write_aux=list(self.simulate_aux),
             cpu=self.cpu,
             station=self.station,
             addressing="usb_one_to_one" if self.station == "EE" else "numbered",
@@ -493,6 +541,11 @@ class Monitor:
         self.pending = None
         self._usb_plan = None
         self._channel = None
+
+    @property
+    def has_simulator(self):
+        # A -m entry point and the imported module have distinct class identities.
+        return self.target.mode == "simulation" and isinstance(self.peer, _Simulator)
 
     def _exchange(self, text):
         t = self.target
@@ -622,12 +675,31 @@ class Monitor:
             int16=[v if v < 32768 else v - 65536 for v in values],
         )
 
+    def _aux(self, name):
+        check(name in self.target.read_aux and AUX.fullmatch(name), "未授权的辅助字")
+        if name.startswith("I"):
+            if name not in ("I0", "I1"):
+                check(
+                    self.has_simulator,
+                    "设备只支持 IX、IY",
+                )
+                return self.peer.aux.get(name, 0)
+            code = "RD"
+            body = ("IX" if name == "I0" else "IY") + "0" * 9
+        else:
+            code = "RS" if name.startswith("SV") else "RK"
+            body = f"{int(name[2:]):04d}" * 2
+        response = self._exchange("#" + code + body)
+        check(response.startswith("$" + code), "辅助字返回指令不符")
+        return _decode(response[3:], 1)[0]
+
     def _groups(self, points):
         check(isinstance(points, list) and 1 <= len(points) <= 128, "请选择 1..128 个点")
         labels = []
         allowed = {_point(label) for label in self.target.contacts}
         words = {"DT": [], "SD": []}
         contacts = {}
+        aux = []
         for name in points:
             check(isinstance(name, str) and len(name) <= 7, "点名无效")
             name = name.upper()
@@ -635,6 +707,9 @@ class Monitor:
                 pos = int(m[2])
                 self._range(pos, 1, special=m[1] == "SD")
                 words[m[1]].append(pos)
+            elif AUX.fullmatch(name):
+                check(name in self.target.read_aux, "辅助字未授权")
+                aux.append(name)
             else:
                 label = _point(name)
                 check(label in allowed and label not in contacts, "触点重复或未授权")
@@ -654,7 +729,47 @@ class Monitor:
                 groups[-1][1].append(pos)
         for i in range(0, len(contacts), 8):
             groups.append(("RC", list(contacts.values())[i : i + 8]))
+        groups.extend(("aux", [key]) for key in aux)
         return labels, groups
+
+    def _indexed_words(self, operands, values):
+        """Sample a previously authorized index, bounded DT, then the index again."""
+        from .fpx_words import INDEXED, resolve, signed
+
+        reads, words, registers = {}, {}, {}
+        limits = self.target.read_dt
+        for name in operands:
+            key = INDEXED.fullmatch(name)[1]
+            delta = signed(values[key], 16)
+            item = reads[name] = dict(index=key, displacement=delta, address=None, value=None)
+            try:
+                address = resolve(name, {key: delta})
+            except ValueError:
+                item["status"] = "out_of_range"
+                continue
+            pos = int(address[2:])
+            item["address"] = address
+            if (
+                not limits
+                or not limits[0] <= pos <= limits[1]
+                or (self.target.read_sd and self.target.read_sd[0] <= pos <= self.target.read_sd[1])
+            ):
+                item["status"] = "not_authorized"
+                continue
+            if address not in words:
+                words[address] = self._read(pos, 1)[0]
+            registers[key] = None
+        for key in registers:
+            registers[key] = self._aux(key)
+        for item in reads.values():
+            if "status" in item:
+                continue
+            key = item["index"]
+            if values[key] != registers[key]:
+                item["status"] = "index_changed"
+            else:
+                item.update(status="sampled", value=words[item["address"]])
+        return reads, len(words) + len(registers)
 
     def trend(
         self,
@@ -666,12 +781,24 @@ class Monitor:
         stop_when=None,
         stop_on_change=None,
         post_samples=0,
+        condition=None,
+        indexed=(),
     ):
         labels, groups = self._groups(points)
         check(type(samples) is int and type(include_csv) is bool, "采样参数错误")
         if samples != 1:
             _sample_limits(samples, interval_ms)
-        check(len(groups) * samples <= 256, "总请求超过 256 帧，请减少离散点或采样次数")
+        extra = 0
+        if indexed:
+            from .fpx_words import INDEXED
+
+            registers = set()
+            for name in indexed:
+                match = INDEXED.fullmatch(name)
+                check(match and match[1] in labels, "变址需同时授权对应索引字")
+                registers.add(match[1])
+            extra = len(indexed) + len(registers)
+        check((len(groups) + extra) * samples <= 256, "总请求超过 256 帧，请减少离散点或采样次数")
         # Validate before opening any transport. Only already selected points can trigger.
         predicates = {}
         if stop_when is not None:
@@ -679,8 +806,8 @@ class Monitor:
             for point, value in stop_when.items():
                 name = point.upper() if isinstance(point, str) else ""
                 check(name in labels and name not in predicates, "条件点重复或未列入 points")
-                if name.startswith(("DT", "SD")):
-                    check(type(value) is int and 0 <= value <= 65535, "DT/SD 条件需为无符号字")
+                if name.startswith(("DT", "SD")) or AUX.fullmatch(name):
+                    check(type(value) is int and 0 <= value <= 65535, "字条件需为无符号字")
                 else:
                     check(type(value) is bool, "触点条件需为布尔值")
                 predicates[name] = value
@@ -697,7 +824,7 @@ class Monitor:
         check(
             type(post_samples) is int
             and 0 <= post_samples < samples
-            and (post_samples == 0 or predicates or changes),
+            and (post_samples == 0 or predicates or changes or condition is not None),
             "触发后采样次数无效",
         )
         fired = None
@@ -714,9 +841,12 @@ class Monitor:
                 for area, items in groups:
                     if area == "RC":
                         values.update(self._read_contacts(items))
+                    elif area == "aux":
+                        values[items[0]] = self._aux(items[0])
                     else:
                         data = self._read(items[0], len(items), area == "SD")
                         values.update((area + str(k), v) for k, v in zip(items, data, strict=True))
+                dynamic, used = self._indexed_words(indexed, values) if indexed else ({}, 0)
                 rows.append(
                     dict(
                         start_ms=start,
@@ -725,8 +855,12 @@ class Monitor:
                         changed=[n for n in labels if i and rows[-1]["values"][n] != values[n]],
                     )
                 )
-                if fired is None and (predicates or changes):
+                if indexed:
+                    rows[-1].update(indexed_reads=dynamic, frames=len(groups) + used)
+                if fired is None and (predicates or changes or condition is not None):
                     matched = all(values[n] == expected for n, expected in predicates.items())
+                    if condition is not None:
+                        matched = matched and condition(rows[-1]["values"], dynamic)
                     if matched and (not changes or any(n in changes for n in rows[-1]["changed"])):
                         fired = i + 1
                 if fired is not None and len(rows) >= fired + post_samples:
@@ -747,7 +881,10 @@ class Monitor:
             samples=rows,
             summary=summary,
         )
-        if changes or predicates:
+        if indexed:
+            result["frames_per_sample"] = None
+            result["max_frames_per_sample"] = len(groups) + extra
+        if changes or predicates or condition is not None:
             result["trigger"] = dict(
                 sample=fired,
                 matched=fired is not None,
@@ -791,9 +928,7 @@ class Monitor:
             plan, self.pending = self.pending, None
             peer = self.peer
             check(
-                self.target.mode == "simulation"
-                and isinstance(peer, _Simulator)
-                and self.target.simulate_write_r,
+                self.has_simulator and self.target.simulate_write_r,
                 "未启用内部继电器模拟写入",
             )
             check(
@@ -1187,6 +1322,12 @@ def _read_shape(command, frame_limit):
     """Describe the expected response to an offline read, without dispatching it."""
     if command == "#RT":
         return "RT", 1, "status", "RT"
+    if re.fullmatch(r"#RDI[XY]0{9}", command):
+        return "RD", 1, "words", command[1:5]
+    if m := re.fullmatch(r"#(RS|RK)([0-9]{4})([0-9]{4})", command):
+        count = int(m[3]) - int(m[2]) + 1
+        if count >= 1 and 9 + 4 * count <= frame_limit:
+            return m[1], count, "words", m[1]
     if (m := re.fullmatch(r"#RD[DLF]([0-9]{5})([0-9]{5})", command)) or (
         m := re.fullmatch(r"#RCC[XYRLTC]([0-9]{4})([0-9]{4})", command)
     ):
@@ -1314,6 +1455,104 @@ def identify_protocol(station, connection_label="", request="", reply="", contin
     )
 
 
+def _capture_session(station, label, chunks):
+    """Reassemble passive, ordered half-duplex logs. Never send, echo or infer opaque data."""
+    check(isinstance(chunks, list) and 1 <= len(chunks) <= 512, "需要 1..512 条带方向的十六进制片段")
+    frames = []
+    direction = None
+    buf = bytearray()
+    total = 0
+
+    def flush(complete):
+        if not buf:
+            return
+        check(len(frames) < 256, "最多分析 256 帧")
+        frames.append((direction, buf.decode("ascii") if complete and buf.isascii() else None))
+        buf.clear()
+
+    for chunk in chunks:
+        check(
+            isinstance(chunk, dict)
+            and chunk.keys() == {"direction", "hex"}
+            and chunk["direction"] in ("tx", "rx")
+            and isinstance(chunk["hex"], str)
+            and len(chunk["hex"]) <= 32768,
+            "片段需含 direction=tx/rx 和 hex",
+        )
+        raw = bytes.fromhex(chunk["hex"])
+        total += len(raw)
+        check(raw and total <= 65536, "片段不得为空，抓取总量不超过 65536 字节")
+        if direction != chunk["direction"]:
+            flush(False)
+            direction = chunk["direction"]
+        for byte in raw:
+            buf.append(byte)
+            if byte == 13:
+                flush(True)
+    flush(False)
+    items = []
+    i = 0
+    while i < len(frames):
+        start = i
+        d, request = frames[i]
+        i += 1
+        if d != "tx" or request is None:
+            item = dict(reason="unpaired_reply" if d == "rx" else "opaque_or_incomplete")
+        elif i == len(frames) or frames[i][0] != "rx":
+            item = dict(reason="missing_reply")
+        else:
+            reply = frames[i][1]
+            i += 1
+            current = reply
+            extra = []
+            while (
+                current
+                and current.endswith("&\r")
+                and i + 1 < len(frames)
+                and frames[i][0] == "tx"
+                and frames[i + 1][0] == "rx"
+            ):
+                ack = frames[i][1]
+                if not ack or not ack.endswith("&\r"):
+                    break
+                current = frames[i + 1][1]
+                extra.append(dict(request=ack, reply=current))
+                i += 2
+            if reply is None or current is None:
+                item = dict(reason="opaque_or_incomplete")
+            else:
+                detail = identify_protocol(station, label, request, reply, extra)
+                item = {
+                    k: detail[k]
+                    for k in (
+                        "reason",
+                        "operation",
+                        "protocol_reply",
+                        "read_succeeded",
+                        "response_frames",
+                        "station_error_code",
+                    )
+                    if k in detail
+                }
+        items.append(dict(first_frame=start + 1, frames=i - start, **item))
+    matched = sum(x.get("protocol_reply", False) for x in items)
+    return dict(
+        source="offline_capture_session",
+        connection_label=identify_protocol(station, label)["connection_label"],
+        station=station,
+        opened=False,
+        live_verified=False,
+        cnet_programming_verified=False,
+        frames=len(frames),
+        bytes=total,
+        transactions=items,
+        confirmed_mewtocol=matched,
+        successful_reads=sum(x.get("read_succeeded", False) for x in items),
+        unconfirmed=len(items) - matched,
+        note="仅核对已有读报文。未确认片段不推断为 C-NET 编程协议，不回放或返回报文内容。",
+    )
+
+
 def create_server(target):
     from mcp.types import ToolAnnotations
 
@@ -1345,8 +1584,12 @@ def create_server(target):
         request: str = "",
         reply: str = "",
         continuations: list[dict[str, str]] | None = None,
+        chunks: list[dict[str, str]] | None = None,
     ) -> dict[str, object]:
-        """离线区分 C-NET 标签和 MEWTOCOL-COM。传入已记录的 RT、RDD/RDL/RDF、RCS/RCP/RCC 读请求及首帧应答，% 或 < 帧头，含 BCC 和结尾 CR。按字分帧时在 continuations 顺序传入每组后续 request 和 reply，含原始 & 分隔符，总计最多 64 帧应答。按启动站号核对，不发报、不返回读数。"""
+        """离线区分 C-NET 标签和 MEWTOCOL-COM。传入已记录的 RT、RDD/RDL/RDF、RCS/RCP/RCC 读请求及首帧应答，% 或 < 帧头，含 BCC 和结尾 CR。按字分帧时在 continuations 顺序传入每组后续 request 和 reply，含原始 & 分隔符，总计最多 64 帧应答。也可单独传 chunks=[{"direction":"tx","hex":"..."},{"direction":"rx","hex":"..."}] 重组串口分片。按启动站号核对，不发报、不返回读数。"""
+        if chunks is not None:
+            check(not request and not reply and continuations is None, "分片输入不能混用单次报文参数")
+            return _capture_session(target.station, connection_label, chunks)
         return identify_protocol(target.station, connection_label, request, reply, continuations)
 
     @app.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
@@ -1382,7 +1625,7 @@ def create_server(target):
             """在已授权 DT 或 SD 绝对编号范围内分帧连续读取 1..1024 字。每帧至多 16 字，跨帧不保证同一扫描。"""
             return monitor.read_range(start, count, area)
 
-    if target.read_dt or target.read_sd or target.contacts:
+    if target.read_dt or target.read_sd or target.contacts or target.read_aux:
 
         @app.tool(annotations=read)
         def monitor_mewtocol_points(
@@ -1418,7 +1661,7 @@ def create_server(target):
         def monitor_mewtocol_contacts(
             points: list[str], samples: StrictInt = 1, interval_ms: StrictInt = 500
         ) -> dict[str, object]:
-            """读启动时授权的 1..8 个 R、X、Y 触点。默认单次，2..20 次时列出每次变动点。"""
+            """读启动时授权的 1..8 个 R、X、Y、L、T、C 触点。默认单次，2..20 次时列出每次变动点。"""
             return monitor.contacts(points, samples, interval_ms)
 
     if target.read_sd:
@@ -1445,6 +1688,11 @@ def create_server(target):
         def apply_simulated_relays(changes: dict[str, StrictBool], plan_id: str) -> dict[str, object]:
             """仅在内存模拟器内按计划修改 R 值并回读，无串口和网络操作。"""
             return monitor.simulate_relays(changes, plan_id)
+
+    if target.simulate_contacts or target.simulate_sd or target.usb_write_r or target.simulate_aux:
+        from .memory_write import register as register_memory
+
+        register_memory(app, monitor)
 
     if target.usb_test_dt is not None:
 
@@ -1484,7 +1732,7 @@ def create_server(target):
             """仅在用户明确同意目标和数值后执行。复查原值，发送一次并回读。以 verified 为准，禁止自动重试。"""
             return monitor.apply(plan_id, start, values)
 
-    if target.backup_dir:
+    if target.backup_dir and target.read_dt:
         from .dt_recovery import register as register_recovery
         from .dt_snapshot import register
 
@@ -1535,7 +1783,14 @@ def parse_target(argv=None):
     parser.add_argument("--serial-timeout", type=int, help="串口应答期限，1..10 秒，默认 2 秒")
     parser.add_argument("--udp", action="store_true")
     parser.add_argument("--read-sd", type=_interval, help="机型手册指定的特殊 DT 绝对编号范围")
-    parser.add_argument("--contacts", nargs="+", help="仅读指定的 R、X、Y 触点")
+    parser.add_argument("--read-aux", nargs="+", help="逐点读取 I0、I1、SV、EV，模拟另支持 I2..I9")
+    parser.add_argument("--simulate-write-aux", nargs="+", help="只在模拟器给选定的 I、SV、EV 初值")
+    parser.add_argument("--contacts", nargs="+", help="仅读指定的 R、X、Y、L、T、C 触点")
+    parser.add_argument("--simulate-write-contacts", nargs="+", help="仅模拟，授权指定触点的离线赋值")
+    parser.add_argument("--simulate-write-sd", type=_interval, help="仅模拟，特殊 DT 的绝对编号子区间")
+    parser.add_argument(
+        "--usb-write-r", nargs="+", help="仅隔离 FP-XH 32k 直连台架 PROG 模式的普通 R 点"
+    )
     parser.add_argument("--cpu", action="store_true", help="允许 RT 查询")
     parser.add_argument("--watch", action="store_true", help="在授权读取范围内监视变量和 GR7 网络")
     parser.add_argument(
@@ -1607,6 +1862,11 @@ def parse_target(argv=None):
             read_sd=args.read_sd,
             contacts=tuple(args.contacts or ()),
             simulate_write_r=tuple(args.simulate_write_r or ()),
+            simulate_contacts=tuple(args.simulate_write_contacts or ()),
+            simulate_sd=args.simulate_write_sd,
+            usb_write_r=tuple(args.usb_write_r or ()),
+            read_aux=tuple(args.read_aux or ()),
+            simulate_aux=tuple(args.simulate_write_aux or ()),
             cpu=args.cpu,
             mode_control=args.mode_control,
             watch=args.watch,

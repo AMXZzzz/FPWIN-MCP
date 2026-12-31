@@ -1,6 +1,6 @@
 """Direct DT arithmetic and block instructions. WUME-FP0RPGR-01 chapters 10, 12 and 15."""
 
-from .fpx_words import dt, signed
+from .fpx_words import block_words, dt, signed
 from .project import check
 
 # GR7 instruction step counts. Multiword destinations are checked separately.
@@ -54,13 +54,16 @@ def direct_layout(code, numbers):
 
 
 def block_layout(m, args):
+    if m == "F10":
+        # FP-XH §10.10 copies in the direction that preserves unread source words.
+        # The simulator reads the complete source before publishing any destination.
+        source = block_words(args[0], args[1])
+        return 16, source, block_words(args[2], count=len(source))
     check(all(dt(arg) for arg in args), "块操作仅支持直接 DT")
     a, b, count = direct_layout(int(m[1:]), [int(arg[2:]) for arg in args])
     check(count <= 256, "单次块仿真最多 256 个字")
     left = [f"DT{a + i}" for i in range(count)]
     right = [f"DT{b + i}" for i in range(count)]
-    if m == "F10":
-        return 16, left, right
     # Every source is read before either side of an exchange is overwritten.
     return 16, right + left, left + right
 

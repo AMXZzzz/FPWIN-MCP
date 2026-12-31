@@ -5,7 +5,7 @@ import re
 from collections import Counter
 
 from . import fpx_catalog as catalog
-from . import fpx_logic
+from . import fpx_logic, fpx_text
 from . import fpx_motion as motion
 from . import fpx_words as mem
 from .fpx import device_address
@@ -39,7 +39,7 @@ COILS = {"OT", "SET", "RST", "ALT"}
 DOUBLE = {"F1", "F23", "F28", "F31", "F33", "F36", "F39"} | REAL
 DOUBLE |= {"F3", "F21", "F26", "F38", "F86", "F88"}
 DOUBLE |= {f"F{i}" for i in WIDE}
-DATA = {"F0", "F11", "F20", "F22", "F25", "F27", "F30", "F35"} | DOUBLE
+DATA = {"F0", "F11", "F20", "F22", "F25", "F27", "F30", "F35"} | DOUBLE | fpx_text.MODELED
 DATA |= {"F2", "F17", "F32", "F34", "F37", "F65", "F66", "F67", "F68", "F84", "F85", "F87"}
 DATA |= BCD | BLOCK | catalog.SPECIAL
 DOUBLE.discard("F325")
@@ -101,8 +101,8 @@ def _value(operand, words, bits, state=None):
         from .fpx_runtime import _packed
 
         return _packed(float(catalog.decimal_value(int(operand[11:], 16))))[0]
-    if bits == 16 and re.fullmatch(r"K-[1-9][0-9]{0,4}", operand):
-        check(int(operand[1:]) >= -32768, "负 K 值超出 16 位范围")
+    if bits in (16, 32) and re.fullmatch(r"K-[1-9][0-9]{0,9}", operand):
+        check(int(operand[1:]) >= -(1 << (bits - 1)), f"负 K 值超出 {bits} 位范围")
         return int(operand[1:])
     check(re.fullmatch(r"K[0-9]{1,10}|H[0-9A-F]{1,8}", operand), f"不支持索引或其他存储区 {operand}")
     n = int(operand[1:], 16 if operand.startswith("H") else 10)
@@ -113,6 +113,8 @@ def _value(operand, words, bits, state=None):
 def _layout(op):
     """Use identical read widths and destinations in requirements, execution and watch."""
     m, args = op["mnemonic"], op["operands"]
+    if m in fpx_text.MODELED:
+        return fpx_text.layout(op)
     if m in BLOCK:
         return block_layout(m, args)
     if m in catalog.SPECIAL:
@@ -135,6 +137,8 @@ def _layout(op):
         check(_dt(args[-1]), "浮点输出只支持直接 DT")
     if m == "F11":
         src, first, last = args
+        if mem.INDEXED.fullmatch(first):
+            return bits, [src], mem.block_words(first, last)
         check(
             (_dt(first) and _dt(last))
             or (
@@ -153,6 +157,8 @@ def _layout(op):
 
 def _write_word(op, power, words, state):
     m, args = op["mnemonic"], op["operands"]
+    if m in fpx_text.MODELED:
+        return fpx_text.execute(op, power, words)
     if m in catalog.SPECIAL:
         return fpx_logic.execute(op, power, words)
     bits, sources, targets = op["layout"]
@@ -461,6 +467,9 @@ def _execute(program, state, words, memory, cycle, timers, delta, processes, bud
             else:
                 check(m in CONTACTS or m in COILS, f"第 {number} 网 {m} 无单周期语义，不提供推测结果")
                 bit = op["operands"][0]
+                if mem.INDEXED_R.fullmatch(bit):
+                    event["indexed_address"] = bit
+                    bit = mem.resolve_relay(bit, words)
                 if bit in catalog.FLAGS:
                     check(bit in relays and m in CONTACTS, f"{bit} 缺少本扫描内可确认的运算标志")
                 if (bit in relays or bit == "R9015") and m in CONTACTS:
@@ -532,13 +541,16 @@ def external_timers(program):
 def _compile(blocks, cycles, subroutine=None, profile=None):
     program, edge_keys = [], set()
     write_words = 0
-    first, last = select_region(blocks, subroutine) if subroutine is not None else (1, None)
-    steps = sum(net.count for _, _, nets in blocks for net in nets[first - 1 : last])
+    selected = select_region(blocks, subroutine) if subroutine is not None else None
+    steps = sum(
+        nets[i - 1].count for _, _, nets in blocks for i in (selected or range(1, len(nets) + 1))
+    )
     check(steps <= 65535 and steps * cycles <= 131072, "每次扫描最多 65535 步，累计最多 131072 步")
     for pb, name, nets in blocks:
         active = []
         seen = set()
-        for number, net in enumerate(nets[first - 1 : last], first):
+        for number in selected or range(1, len(nets) + 1):
+            net = nets[number - 1]
             if not net.count:
                 continue
             ops = decode(net)
@@ -550,7 +562,9 @@ def _compile(blocks, cycles, subroutine=None, profile=None):
                 m = op["mnemonic"]
                 check(
                     m in SUPPORTED and (not op.get("structural_only") or m in STEP_OPS),
-                    f"PB{pb} 第 {number} 网 {m} 暂无跟踪语义",
+                    f"PB{pb} 第 {number} 网 F159 需要外部通讯，离线扫描不发送报文或模拟设备应答"
+                    if m == "F159"
+                    else f"PB{pb} 第 {number} 网 {m} 暂无跟踪语义",
                 )
                 if m in EDGES or m == "ALT" or m.endswith(("↑", "↓")):
                     edge_keys.add(f"{pb}/{number}/{op['offset']}")
@@ -607,6 +621,53 @@ def _watch_points(points):
         )
 
 
+def _written(event):
+    """Same physical words, aliases and flag writes for watch counters and data breakpoints."""
+    yield from event.get("flags", {})
+    if event["write"]:
+        for address in event["destinations"] if "destinations" in event else (event["device"],):
+            yield address
+            yield from mem.aliases(address)
+
+
+def _check_debug(debug):
+    check(isinstance(debug, dict) and debug, "debug 需要一个事件断点")
+    if len(debug) == 1 and next(iter(debug)) in ("event_index", "step_over", "step_out", "next_network"):
+        value = next(iter(debug.values()))
+        check(type(value) is int and 0 <= value <= 131072, "事件号须为 0..131072 的整数")
+        return
+    check(
+        debug.keys() <= {"pb", "network", "offset", "occurrence", "written_to", "mnemonic", "power"}
+        and ({"pb", "network"} <= debug.keys() or "mnemonic" in debug or "written_to" in debug)
+        and ("network" not in debug or "pb" in debug)
+        and ("offset" not in debug or "network" in debug),
+        "断点需要 pb 和 network、mnemonic 或 written_to，可指定 occurrence 和 power",
+    )
+    for key in ("pb", "network", "offset", "occurrence"):
+        if key in debug:
+            check(
+                type(debug[key]) is int and (0 if key == "offset" else 1) <= debug[key] <= 131072,
+                "断点位置或命中次数无效",
+            )
+    if "written_to" in debug:
+        _watch_points([debug["written_to"]])
+    if "mnemonic" in debug:
+        check(
+            isinstance(debug["mnemonic"], str)
+            and re.fullmatch(r"[A-Z][A-Z0-9/↑↓]{0,23}", debug["mnemonic"]),
+            "mnemonic 需为大写指令名",
+        )
+    check("power" not in debug or type(debug["power"]) is bool, "power 需为布尔值")
+
+
+def _debug_hit(debug, event):
+    if not all(
+        event.get(k) == debug[k] for k in ("pb", "network", "offset", "mnemonic", "power") if k in debug
+    ):
+        return False
+    return "written_to" not in debug or debug["written_to"] in _written(event)
+
+
 def _scan(
     blocks,
     bit_values,
@@ -630,22 +691,8 @@ def _scan(
 ):
     page((), offset, limit)
     if debug is not None:
-        check(
-            isinstance(debug, dict)
-            and debug.keys() <= {"pb", "network", "offset", "occurrence", "event_index"}
-            and all(type(x) is int and 0 <= x <= 131072 for x in debug.values())
-            and (
-                debug.keys() == {"event_index"}
-                or (
-                    "event_index" not in debug
-                    and debug.get("pb")
-                    and debug.get("network")
-                    and debug.get("occurrence", 1)
-                )
-            )
-            and stop_when is None,
-            "debug 需要 event_index 或 pb、network 及可选 offset、occurrence",
-        )
+        check(stop_when is None, "debug 不接受扫描停止条件")
+        _check_debug(debug)
     if points is not None:
         _watch_points(points)
     if stop_when is not None:
@@ -787,6 +834,8 @@ def _run(
     debug,
 ):
     event_index = matches_seen = 0
+    stepping = next((k for k in ("step_over", "step_out", "next_network") if debug and k in debug), None)
+    origin = None
     events = []
     total = 0
     previous = None
@@ -812,9 +861,21 @@ def _run(
                 axes,
             ):
                 if debug is not None:
-                    if "event_index" in debug:
+                    if stepping:
+                        depth = event.get("call_depth", 0)
+                        location = (cycle, event["pb"], event["network"])
+                        if event_index == debug[stepping]:
+                            origin = depth, location
+                        elif origin is not None:
+                            if stepping == "next_network":
+                                hit = location != origin[1]
+                            else:
+                                hit = depth < origin[0] or (
+                                    stepping == "step_over" and depth == origin[0]
+                                )
+                    elif "event_index" in debug:
                         hit = event_index == debug["event_index"]
-                    elif all(event[k] == debug[k] for k in ("pb", "network", "offset") if k in debug):
+                    elif _debug_hit(debug, event):
                         matches_seen += 1
                         hit = matches_seen == debug.get("occurrence", 1)
                     if hit:
@@ -831,16 +892,9 @@ def _run(
                     event_index += 1
                     continue
                 if points is not None:
-                    for flag in event.get("flags", {}):
-                        if flag in writes:
-                            writes[flag] += 1
-                    if event["write"]:
-                        for address in event.get("destinations", [event["device"]]):
-                            if address in writes:
-                                writes[address] += 1
-                            for alias in mem.aliases(address):
-                                if alias in writes:
-                                    writes[alias] += 1
+                    for address in _written(event):
+                        if address in writes:
+                            writes[address] += 1
                     continue
                 if offset <= total < offset + limit:
                     events.append(event)
@@ -1067,6 +1121,8 @@ def blockers(
                         raise ValueError("网络未能逐字复原，请先检查完整网络")
                     if m not in SUPPORTED or op.get("structural_only") and m not in STEP_OPS:
                         issue = "instruction"
+                        if m == "F159":
+                            raise ValueError("已识别 MTRN 通讯，离线扫描不发送报文或模拟设备应答")
                         raise ValueError("尚无离线执行语义")
                     if m in DATA or m == "CMP":
                         bits, sources, _ = _layout(op) if m in DATA else (op["bits"], op["operands"], [])
@@ -1077,6 +1133,8 @@ def blockers(
                                 _value(source, {}, bits)
                     elif m in CONTACTS | COILS:
                         bit = op["operands"][0]
+                        if mem.INDEXED_R.fullmatch(bit):
+                            continue
                         dev, num = device_address(bit)
                         check(
                             (m in CONTACTS and (bit in SYSTEM | catalog.FLAGS or bit == "R9015"))
@@ -1278,6 +1336,11 @@ def requirements(
                 point(timer, "timer_state", False, where, True)
             elif m in CONTACTS or m in COILS:
                 bit = op["operands"][0]
+                if match := mem.INDEXED_R.fullmatch(bit):
+                    point(match[1], "dt_values", True, where)
+                    point(bit, "indexed_bit", False, where, m in COILS)
+                    records[bit]["dynamic"] = True
+                    continue
                 if (bit in SYSTEM | catalog.FLAGS or bit == "R9015") and m in CONTACTS:
                     check(bit != "R9015" or inside, "R9015 仅能在步进区域读取")
                     point(bit, "system_relay", False, where)
@@ -1303,6 +1366,8 @@ def requirements(
                 if m in catalog.TESTS:
                     for flag in ("R900A", "R900B", "R900C"):
                         point(flag, "system_relay", False, where, True)
+                if m == "F64":
+                    point("R900B", "system_relay", False, where, True)
                 if m in ("F60", "F61", "F100", "F101", "F102", "F103"):
                     point("R9009", "system_relay", False, where, True)
                 if m in IN_PLACE:
@@ -1340,7 +1405,61 @@ def requirements(
             + (("position_state.words",) if any(k in motion.XH_MOTION for k in modeled) else ())
         },
         multiple_writers=sum(r["writes"] > 1 for r in rows),
-        note="initial 为静态初值需求。indexed_addresses 需按实际变址结果补充 DT 初值。WR、WY 展开为 R、Y 位。writes 统计写入位置，不表示实际执行次数。",
+        note="initial 为静态初值需求。indexed_addresses 需按实际变址结果补充 DT 字和 R 位初值。WR、WY 展开为 R、Y 位。writes 统计写入位置，不表示实际执行次数。",
+    )
+
+
+def compare_k0(native, points, observed=None, **inputs):
+    """Compare hypotheses against the same scans. No inference of PLC timing from polling."""
+    frames = inputs.get("scans")
+    n = 1 if frames is None else len(frames)
+    check(
+        isinstance(points, list) and 1 <= len(points) <= 16 and 1 <= n <= 64,
+        "比较限 1..16 个点、1..64 次扫描",
+    )
+    if observed is not None:
+        check(
+            isinstance(observed, list)
+            and len(observed) == n
+            and all(
+                isinstance(row, dict)
+                and row
+                and row.keys() <= set(points)
+                and all(type(value) in (bool, int) for value in row.values())
+                for row in observed
+            ),
+            "观测行必须和扫描一一对应，且只含 points 中的点位",
+        )
+    predictions, first_mismatch = {}, {}
+    for model in ("immediate", "next_scan"):
+        result = trace_project(native, points=points, zero_timer_mode=model, **inputs)
+        timers = [key for key, t in result["timer_state"].items() if t.get("zero_timer_mode") == model]
+        check(timers, "所选程序中没有 TMX K0")
+        values = [item["values"] for item in result["items"]]
+        check(len(values) == n, "扫描记录不完整")
+        predictions[model] = values
+        if observed is not None:
+            for i, (want, got) in enumerate(zip(observed, values, strict=True), 1):
+                for k, val in want.items():
+                    check(type(val) is type(got[k]), "观测值类型与点位不符")
+                    if val != got[k] and model not in first_mismatch:
+                        first_mismatch[model] = dict(cycle=i, point=k, observed=val, predicted=got[k])
+    rows = []
+    for i, (early, late) in enumerate(zip(*predictions.values(), strict=True), 1):
+        changed = [k for k in points if early[k] != late[k]]
+        if changed:
+            rows.append(dict(cycle=i, points=changed, immediate=early, next_scan=late))
+    matches = None if observed is None else [k for k in predictions if k not in first_mismatch]
+    return dict(
+        mode="compare_k0",
+        timers=timers,
+        cycles=n,
+        differences=rows,
+        first_mismatch=first_mismatch,
+        matching_models=matches,
+        hardware_access=False,
+        live_verified=False,
+        note="仅比较复位起点与给定扫描输入。观测来源、扫描同步与硬件行为未核实，不会更改默认策略。",
     )
 
 

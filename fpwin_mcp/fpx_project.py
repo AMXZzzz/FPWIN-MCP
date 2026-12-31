@@ -189,23 +189,48 @@ def network_notes(native, index):
         return {}
 
 
+@dataclass(frozen=True)
+class _PreservedPB:
+    """Read-only proof. Both original flag bytes are opaque and position-bound."""
+
+    ordinal: int
+    raw: bytes
+    records: list
+    local: dict[int, bytes]
+
+    def descriptor(self, index):
+        check(index == self.ordinal, "启用状态未确认，禁止改变 PB 顺序")
+        return self.raw
+
+
 def _blocks(native):
     native.require_known_flags()
+    return _verification_records(native)
+
+
+def _verification_records(native):
     n = len(native.programs)
     a, b = native.sections[2]
     names = native.spans(a + 41, n, b, 10)
     parts = {k: _parts(native, k) for k in LOCAL}
-    return [
-        Block(
-            p["names"],
-            native.data[x : y - 25],
-            native.data[y - 25 : y - 23],
-            p["enabled"],
-            [_record(net) for net in native.networks[i]],
-            {k: parts[k][i] for k in LOCAL},
+    blocks = []
+    for i, ((x, y), p) in enumerate(zip(names, native.programs, strict=True)):
+        records = [_record(net) for net in native.networks[i]]
+        local = {k: parts[k][i] for k in LOCAL}
+        if p["enabled"] is None:
+            blocks.append(_PreservedPB(i + 1, native.data[x:y], records, local))
+            continue
+        blocks.append(
+            Block(
+                p["names"],
+                native.data[x : y - 25],
+                native.data[y - 25 : y - 23],
+                p["enabled"],
+                records,
+                local,
+            )
         )
-        for i, ((x, y), p) in enumerate(zip(names, native.programs, strict=True))
-    ]
+    return blocks
 
 
 def _header(profile):
@@ -432,6 +457,41 @@ def export_spec(native, *, include_report=False):
     check(expected == preview["plan_sha256"], "项目含默认配置外的元数据、布局或注释，不能无损导出")
     return (preview if include_report else {}) | dict(
         spec=spec, plan_sha256=expected, matching_except_timestamps=True
+    )
+
+
+def verify_file_roundtrip(file):
+    """Repack the PB records with the original non-program sections. Never publish a file."""
+    native = file.native()
+    provider = native.provider
+    backend = provider.status()["backend"] if provider is not None else "panasonic"
+    check(backend != "records", "记录型后端不支持独立文件往返核验")
+    blocks = _verification_records(native)
+    settings = {k: native.data[a:b] for k, (a, b) in native.sections.items() if k not in VARIABLE}
+    comments = native.data[native.comment_start : native.comment_end]
+    rebuilt = _assemble(native.profile, blocks, settings, comments, native)
+    # Normal saves change two timestamps. A no-op proof must preserve them too.
+    rebuilt = rebuilt[:380] + native.data[380:416] + rebuilt[416:]
+    check(rebuilt == native.padded_data(), "程序块重组未能精确保留原文件内容，停止往返核验")
+    encoded = _encode(rebuilt, provider)
+    check(encoded == file.binary, "全文件重编码结果不同")
+    other = Gr7File(encoded, provider).native()
+    check(
+        _verification_records(other) == blocks and other.padded_data() == rebuilt,
+        "重组文件再次读取不一致",
+    )
+    return dict(
+        backend=backend,
+        sha256=file.sha256,
+        bytes=len(encoded),
+        sections=len(native.sections),
+        programs=len(blocks),
+        opaque_pb_descriptors=[b.ordinal for b in blocks if isinstance(b, _PreservedPB)],
+        read_only_reason=native.read_only_reason,
+        padding_bytes=native.padding_bytes,
+        exact_match=True,
+        saved=False,
+        ide_verified=False,
     )
 
 

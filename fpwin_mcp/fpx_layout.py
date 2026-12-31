@@ -46,7 +46,7 @@ def _index(item, rows):
 
 def _order(ops):
     """Keep only the execution order, operation and anchor. No original words or spans."""
-    keys = ("mnemonic", "row", "column", "logic", "structural_only", "padding_count")
+    keys = ("mnemonic", "row", "column", "logic", "structural_only", "padding_count", "ascii_literal")
     return [{k: op[k] for k in keys if k in op} for op in ops]
 
 
@@ -137,6 +137,8 @@ def _assemble(cells, rows, ops):
         elif name == "CMP":
             keys.add("logic")
             check(op.get("logic") in ("ST", "AN", "OR"), "比较指令需要 ST、AN 或 OR")
+        elif name == "F95":
+            keys.add("ascii_literal")
         check(set(op) == keys, "助记符或指令字段异常")
         i = _index(op, rows)
         head = cells[i]
@@ -164,7 +166,7 @@ def _assemble(cells, rows, ops):
             block = basic(head, name)
         else:
             check(kind in (9, 10, 11, 12), "指令起点不是可执行元件")
-            block = _record(cells[i : i + width], logic=op.get("logic"))
+            block = _record(cells[i : i + width], logic=op.get("logic"), literal=op.get("ascii_literal"))
         check(block and len(words) + len(block) <= 65535, "指令编码、长度或操作数不符")
         cells[i] = (*head[:7], len(block), len(words))
         words.extend(block)

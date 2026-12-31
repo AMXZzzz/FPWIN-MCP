@@ -348,6 +348,53 @@ def _pulse_request(name, spec, words):
 
 
 RAMP_KEYS = {"speed", "direction", "target", "start", "elapsed_ms", "initial", "accel_ms", "decel_ms"}
+JOG_KEYS = RAMP_KEYS | {"from_mpps", "fraction", "stopping"}
+
+
+def jog_at(seg):
+    """F381 linear-ramp estimate. Only quantize at a phase change, never once per scan."""
+    initial, speed = seg["initial"], seg["speed"]
+    start, direction, elapsed = seg["start"], seg["direction"], seg["elapsed_ms"]
+    begin, fraction, stopping = seg["from_mpps"], seg["fraction"], seg["stopping"]
+    check(
+        seg["target"] is None
+        and type(stopping) is bool
+        and _in_range(initial, SPEED)
+        and _in_range(speed, (initial, SPEED[1]))
+        and _in_range(start, POSITION)
+        and type(direction) is int
+        and direction in (-1, 1)
+        and _in_range(elapsed, (0, 1 << 48))
+        and _in_range(fraction, (0, 999999))
+        and _in_range(begin, (initial * 1000, SPEED[1] * 1000))
+        and all(_in_range(seg[key], (0, 10000)) for key in ("accel_ms", "decel_ms")),
+        "F381 点动参数、坐标或状态无效",
+    )
+    # Speed in millipulses/s times ms gives millionths of a pulse.
+    end = (initial if stopping else speed) * 1000
+    duration = seg["accel_ms" if begin < end else "decel_ms"] if begin != end else 0
+    t = min(elapsed, duration)
+    if t < duration:
+        v = begin + (end - begin) * t / duration
+        phase = "accelerate" if end > begin else "decelerate"
+    else:
+        v = 0 if stopping else end
+        phase = "done" if stopping else "cruise"
+    distance = begin * t + ((end - begin) * t * t // (2 * duration) if duration else 0)
+    if not stopping:
+        distance += (elapsed - t) * end
+    pulses, remain = divmod(distance + fraction, 1000000)
+    current = start + direction * pulses
+    check(_in_range(current, POSITION), "F381 点动模拟超出坐标范围")
+    return dict(
+        phase=phase,
+        position=current,
+        signed_pps=direction * v / 1000,
+        elapsed_ms=elapsed,
+        ramp_ms=duration,
+        fraction=remain,
+        stopping=stopping,
+    )
 
 
 def ramp_at(seg):
@@ -484,7 +531,7 @@ class Axes:
                 and isinstance(segment, dict)
                 and segment.keys()
                 == (
-                    RAMP_KEYS
+                    (JOG_KEYS if self.sites[key]["mnemonic"] == "F381" else RAMP_KEYS)
                     if self.mode == "trapezoid"
                     else {"speed", "direction", "target", "residue"}
                 ),
@@ -496,11 +543,18 @@ class Axes:
             direction = segment["direction"]
             current = _pair(self.image, ch, 1, 2)
             if self.mode == "trapezoid":
-                profile = ramp_at(segment)
+                jog = op["mnemonic"] == "F381"
+                profile = jog_at(segment) if jog else ramp_at(segment)
                 check(
                     ch not in self.active
-                    and op["mnemonic"] == "F380"
-                    and not op["layout"]["calculation_only"]
+                    and (
+                        (
+                            jog
+                            and direction == op["layout"]["direction"]
+                            and segment["stopping"] == (key not in self.held)
+                        )
+                        or (op["mnemonic"] == "F380" and not op["layout"]["calculation_only"])
+                    )
                     and profile["phase"] != "done"
                     and profile["position"] == current,
                     "梯形在途段与坐标或指令不符",
@@ -554,10 +608,11 @@ class Axes:
             )
             if self.mode == "trapezoid":
                 seg["elapsed_ms"] += delta
-                self.profiles[key] = profile = ramp_at(seg)
+                jog = seg["target"] is None
+                self.profiles[key] = profile = jog_at(seg) if jog else ramp_at(seg)
                 if profile["phase"] == "done":
                     del self.active[ch]
-                    self.counts["trapezoid_arrival"] += 1
+                    self.counts["jog_stopped" if jog else "trapezoid_arrival"] += 1
                 self._put(_coordinate(ch, profile["position"]))
                 continue
             current = _pair(self.image, ch, 1, 2)
@@ -572,6 +627,32 @@ class Axes:
             self._put(_coordinate(ch, current))
         self._put(frame)
 
+    def _jog_update(self, ch, key, seg):
+        if seg["stopping"]:
+            return
+        stopping = key not in self.seen
+        speed = _field(self.image, ch, "jog_speed")
+        current = self.profiles[key]
+        if not stopping:
+            if speed == seg["speed"] or current["phase"] != "cruise":
+                return
+            if not _in_range(speed, (seg["initial"], SPEED[1])):
+                self.counts["jog_speed_ignored"] += 1
+                return
+            seg["speed"] = speed
+            self.counts["jog_speed_change"] += 1
+        seg.update(
+            start=current["position"],
+            fraction=current["fraction"],
+            from_mpps=round(abs(current["signed_pps"]) * 1000),
+            elapsed_ms=0,
+            stopping=stopping,
+        )
+        self.profiles[key] = jog_at(seg)
+        if self.profiles[key]["phase"] == "done":
+            del self.active[ch]
+            self.counts["jog_stopped"] += 1
+
     def end(self):
         # A skipped process / CALL / MC cannot keep requesting a jog.
         for key in self.held - self.seen:
@@ -582,6 +663,9 @@ class Axes:
                 self.counts["pwm_stop"] += 1
         for ch, (key, seg) in list(self.active.items()):
             if seg["target"] is not None:
+                continue
+            if self.mode == "trapezoid":
+                self._jog_update(ch, key, seg)
                 continue
             if key not in self.seen:
                 del self.active[ch]
@@ -684,7 +768,6 @@ class Axes:
             if spec["calculation_only"]:
                 return event
         if self.mode != "requests":
-            check(self.mode != "trapezoid" or not jog, "梯形模型只支持 F380 单轴 E 点，不模拟 F381 点动")
             check(ch not in self.active, f"CH{ch} 仍有在途段，请先停止再切换")
             check(not self.image.get("PM0.0.0", 0) & (0x100 << (ch // 2)), "匀速模型不接受插补轴")
             check(
@@ -709,10 +792,17 @@ class Axes:
                     start=current,
                     elapsed_ms=0,
                     initial=_field(self.image, ch, "startup_speed"),
-                    accel_ms=_field(self.image, ch, "accel_ms", t),
-                    decel_ms=_field(self.image, ch, "decel_ms", t),
+                    accel_ms=_field(self.image, ch, "jog_accel_ms")
+                    if jog
+                    else _field(self.image, ch, "accel_ms", t),
+                    decel_ms=_field(self.image, ch, "jog_decel_ms")
+                    if jog
+                    else _field(self.image, ch, "decel_ms", t),
                 )
-                self.profiles[op["site"]] = ramp_at(seg)
+                if jog:
+                    check(_in_range(seg["initial"], SPEED), "点动需有效启动速度")
+                    seg.update(from_mpps=seg["initial"] * 1000, fraction=0, stopping=False)
+                self.profiles[op["site"]] = jog_at(seg) if jog else ramp_at(seg)
                 event.update(assumed=True, profile=self.profiles[op["site"]])
             else:
                 seg["residue"] = 0
@@ -769,7 +859,7 @@ class Axes:
             **(dict(position_profiles=self.profiles) if self.mode == "trapezoid" else {}),
             position_note="FP0R 仅记录定位上升沿、点动释放和 PWM 参数请求。未验证硬件可执行性，不计算在途变速、坐标、脉冲或忙标志。"
             if self.pulse
-            else "仅离线。trapezoid 按 F380 单轴 E 点启动速度、目标速度和加减速时间估算连续梯形或三角形曲线。未模拟脉冲量化时序、使能、限位或硬件完成标志。"
+            else "仅离线。trapezoid 估算 F380 单轴 E 点和 F381 点动。点动匀速后才响应变速，释放按锁定的减速时间降至启动速度后停止。未模拟真实脉冲、限位或硬件完成标志。"
             if self.mode == "trapezoid"
             else "仅离线。requests 记录请求和定位字传送。linear 近似单轴匀速及 H6 坐标设定，忽略加减速、通道使能及限位。其他回原方式需外部反馈，未生成硬件完成标志。",
         )

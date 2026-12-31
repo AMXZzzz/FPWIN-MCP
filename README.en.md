@@ -10,19 +10,19 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.22.0"><img src="docs/assets/readme-checks.svg" alt="v0.22.0 · 782 local tests passed"></a>
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0"><img src="docs/assets/readme-checks.svg" alt="v0.23.0 · 912 local tests passed"></a>
   <a href="#connect"><img src="docs/assets/readme-runtime.svg" alt="Python 3.11+ · MCP stdio"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.22.0/FPWIN-MCP-0.22.0-win-x64-portable.zip"><strong>Download ZIP</strong></a> ·
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.22.0/FPWIN-MCP-0.22.0-demo.zip">Demo</a> ·
-  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.22.0">Release</a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-x64-portable.zip"><strong>Download ZIP</strong></a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-demo.zip">Demo</a> ·
+  <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0">Release</a> ·
   <a href="https://amxzzzz.github.io/FPWIN-MCP/en/">Site</a> ·
   <a href="README.md">中文</a>
 </p>
 
-**[v0.22.0](docs/v022.md) · Backup, readback and bench testing.** Archive GR7 files, rehearse a download and restore in memory, and map authorized samples to ladder coordinates. The separate communications service offers an opt-in FP-XH RUN test that requests PROG on exit. Physical project transfers still use GR7.
+**[v0.23.0](docs/v023.md) · GR7 instruction decoding and timer checks.** Ask your AI assistant to trace timer references across blocks, inspect indexed addresses and ASCII literals, or simulate nested calls within one program block. Physical project transfers still use GR7.
 
 [Readback checks](docs/gr7-readback.md) · [GR7 simulation](docs/gr7-extra-ops.md) · [FP0R motion](docs/axis-control.md) · [Imported Pro7 networks](docs/pro-edits-extra.md) · [DT snapshot comparison](docs/dt-recovery.md)
 
@@ -33,19 +33,19 @@
 Copy the entire prompt into an AI assistant that can download files, run local commands and configure MCP. It starts with read-only access to the bundled demos. You can also [set up the demo manually](#demo).
 
 ```text
-Install and verify FPWIN-MCP v0.22.0 for the current AI client. Name the stdio service fpwin.
+Install and verify FPWIN-MCP v0.23.0 for the current AI client. Name the stdio service fpwin.
 Allow read-only access to the bundled demo folder only. Keep the communication service off.
 Do not connect to a PLC.
 
-Get the release files from https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.22.0
-On Windows x64, download FPWIN-MCP-0.22.0-win-x64-portable.zip and SHA256SUMS.
+Get the release files from https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0
+On Windows x64, download FPWIN-MCP-0.23.0-win-x64-portable.zip and SHA256SUMS.
 Verify the archive against that checksum list. Stop if verification fails.
 Extract into a new folder under my user directory. From the folder containing runtime, run
 .\runtime\python.exe -I -X utf8 -m fpwin_mcp --root .\demo --read-only --doctor
 On other platforms, check the release README for compatibility. If supported, install
 in an isolated Python environment and run the equivalent read-only check.
 
-Confirm version 0.22.0 and 74 read-only tools. Replace --doctor with --config toml (Codex)
+Confirm version 0.23.0 and 74 read-only tools. Replace --doctor with --config toml (Codex)
 or --config json (mcpServers).
 Back up the client settings and merge only fpwin. Reuse a matching entry.
 Ask before replacing a conflicting entry. Reload the service and call get_project_status
@@ -59,7 +59,7 @@ the client, tell me what remains unverified.
 
 Try the first prompt with `Mixed.pro`. It works without Panasonic software or a PLC connection.
 
-1. **Extract** the [portable package](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.22.0/FPWIN-MCP-0.22.0-win-x64-portable.zip) and open PowerShell in the folder containing `runtime`.
+1. **Extract** the [portable package](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-x64-portable.zip) and open PowerShell in the folder containing `runtime`.
 2. **Connect** by running the command below. Merge the printed `[mcp_servers.fpwin]` section into your Codex configuration and reload the service. Other clients can use [JSON](#connect).
 3. **Ask** your assistant to inspect the demo and check its answer.
 
@@ -96,15 +96,15 @@ Try the first prompt with `Mixed.pro`. It works without Panasonic software or a 
 
 ## Connect
 
-| Download v0.22.0 | Choose this if you want to… |
+| Download v0.23.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows x64 portable](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.22.0/FPWIN-MCP-0.22.0-win-x64-portable.zip)** | Use the bundled Python runtime and [start with the demo](#demo) |
-| [Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.22.0/FPWIN-MCP-0.22.0-win-amd64-cpython312-offline.zip) | Install offline with 64-bit CPython 3.12 |
-| [Source ZIP](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.22.0/FPWIN-MCP-0.22.0-source.zip) | Develop with Python 3.11+ and install dependencies from your package index |
-| [Python wheel](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.22.0/fpwin_mcp-0.22.0-py3-none-any.whl) | Use an existing environment and supply dependencies separately |
-| [Demo only](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.22.0/FPWIN-MCP-0.22.0-demo.zip) | Point an existing fpwin service at the nine test files |
+| **[Windows x64 portable](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-x64-portable.zip)** | Use the bundled Python runtime and [start with the demo](#demo) |
+| [Windows x64 offline kit](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-win-amd64-cpython312-offline.zip) | Install offline with 64-bit CPython 3.12 |
+| [Source ZIP](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-source.zip) | Develop with Python 3.11+ and install dependencies from your package index |
+| [Python wheel](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/fpwin_mcp-0.23.0-py3-none-any.whl) | Use an existing environment and supply dependencies separately |
+| [Demo only](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/FPWIN-MCP-0.23.0-demo.zip) | Point an existing fpwin service at the nine test files |
 
-[SHA-256 checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.22.0/SHA256SUMS) · [Release notes](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.22.0) · [Portable guide](docs/portable.md)
+[SHA-256 checksums](https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.23.0/SHA256SUMS) · [Release notes](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.23.0) · [Portable guide](docs/portable.md)
 
 In the portable folder, run `.\demo-check.cmd` to check the connection and print a read-only JSON configuration. To generate just the configuration, choose `--config toml` for Codex or `--config json` for clients using `mcpServers`.
 
@@ -120,7 +120,7 @@ Merge the `fpwin` entry into your existing settings. Reload the service and try 
 On Windows x64, install 64-bit CPython 3.12. Extract the offline kit and open PowerShell in the folder containing `install.py`. To use Git instead, get the tagged source with the commands below. The source installer uses the configured package index.
 
 ```powershell
-git clone --branch v0.22.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
+git clone --branch v0.23.0 --depth 1 https://github.com/AMXZzzz/FPWIN-MCP.git
 Set-Location FPWIN-MCP
 ```
 
@@ -161,7 +161,7 @@ Try these read-only prompts with the supplied files.
 Expect the increment to change from 1 to 2 in `FB_Count`. The call is in `Main`, network 1, instance `counter`.
 
 <details>
-<summary><strong>More prompts for the v0.22.0 demo files and a new FP0R project</strong></summary>
+<summary><strong>More prompts for the v0.23.0 demo files and a new FP0R project</strong></summary>
 
 - “Compare FB_Count in Reference.asc and Line_B.asc against Demo.sul. Which one differs?”
 - “Open Mixed.pro. Show each network type in Program_1 and explain how ST network 2 calculates DT101.”
@@ -221,7 +221,7 @@ Use `export_variable_csv` with `dialect="pro7"` for a seven-column global variab
 | FP0R SFC example after changing the COM1 station | 187 |
 | FP0R 7.7.4.0 compatibility copy upgraded to 7.7.5.0 by the IDE | 187 |
 
-**[v0.22.0 validation](docs/v022.md)** covers **782 passing regression tests**. Synthetic tests covered F80 through F83 with direct DT operands on six GR7 profiles. The simulation uses explicit inputs and supported semantics. Check the resulting project in the target IDE before deployment. [Earlier IDE results](docs/offline-validation.md) cover 25 Pro7 builds and two GR7 save-and-reopen checks.
+**[v0.23.0 validation](docs/v023.md)** covers **912 passing regression tests**. Across two private copies, all 3,058 networks with program words passed instruction and drawing reconstruction checks. The simulation uses explicit inputs and supported semantics. Check the resulting project in the target IDE before deployment. [Earlier IDE results](docs/offline-validation.md) cover 25 Pro7 builds and two GR7 save-and-reopen checks.
 
 Run the [three-service simulation](examples/verify_v022.py) with the portable runtime using `./runtime/python.exe -I -B -X utf8 examples/verify_v022.py`. The exercise uses synthetic data and never connects to hardware.
 

@@ -7,7 +7,9 @@ import argparse
 import os
 import re
 import secrets
+import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 
@@ -17,6 +19,7 @@ from pydantic import StrictBool, StrictInt
 from . import versioned_server
 from .fpx_trace import trace_project
 from .gr7 import Gr7File
+from .gr7_audit import audit
 from .gr7_readback import _compare_files
 from .project import check, digest
 from .workspace import Workspace, read_file
@@ -45,8 +48,109 @@ def _exclusive(path, data):
     check(read_file(path) == data, "归档回读不符")
 
 
+def _review(diff, archive_only):
+    if diff["same_binary"]:
+        decision = "identical_file"
+    elif archive_only:
+        decision = "unparsed_difference"
+    elif not diff["same_profile"] or not diff["program_review"]["matching_pb_words_and_drawings"]:
+        decision = "program_or_model_difference"
+    elif diff["same_except_timestamps"]:
+        decision = "timestamp_difference"
+    else:
+        decision = "review_other_differences"
+    return dict(
+        result=decision,
+        hold_for_review=not diff["same_binary"],
+        automatic_action=False,
+        note="文件一致。仍需独立确认来源、设备及现场条件。"
+        if diff["same_binary"]
+        else "回读文件不同，请暂停后续投运。核对差异及原件备份，不自动重试、恢复或切换 PLC 模式。",
+    )
+
+
+class SimulationDisk:
+    """Append-only FPX generations. A new, nonempty directory wins publication once."""
+
+    def __init__(self, directory, seed):
+        base = Path(directory)
+        check(
+            base.is_absolute()
+            and not base.drive.startswith("\\\\")
+            and base.resolve() == base
+            and base.is_dir(),
+            "模拟设备目录须为已存在的本机非链接绝对目录",
+        )
+        self.root = base / "fpwin-gr7-simulation-v1"
+        self.root.mkdir(exist_ok=True)
+        self.seed = seed.sha256
+        if self._latest() == -1:
+            self._publish(0, seed)
+        check(self._read(0) == seed.binary, "该目录已绑定不同的初始模拟工程")
+
+    def _latest(self):
+        check(self.root.resolve() == self.root and self.root.is_dir(), "模拟设备路径改变")
+        ids = []
+        for folder in self.root.iterdir():
+            if folder.name.startswith(".pending-"):
+                continue
+            check(
+                re.fullmatch("[0-9]{8}", folder.name) and folder.resolve() == folder and folder.is_dir(),
+                "模拟目录含未知内容",
+            )
+            ids.append(int(folder.name))
+        check(sorted(ids) == list(range(len(ids))), "模拟设备代次不连续")
+        return len(ids) - 1
+
+    def _read(self, generation):
+        folder = self.root / f"{generation:08d}"
+        check(folder.resolve() == folder, "模拟设备目录已改变")
+        files = list(folder.iterdir())
+        check(
+            len(files) == 1
+            and re.fullmatch("[a-f0-9]{64}[.]fpx", files[0].name)
+            and files[0].resolve() == files[0]
+            and files[0].stat().st_nlink == 1,
+            "模拟程序记录异常",
+        )
+        data = read_file(files[0])
+        check(digest(data) == files[0].stem, "模拟程序摘要不符")
+        return data
+
+    def read(self):
+        generation = self._latest()
+        check(generation >= 0 and digest(self._read(0)) == self.seed, "模拟设备初始记录已变更")
+        return generation, self._read(generation)
+
+    def _publish(self, generation, file):
+        check(0 <= generation <= 99999999, "模拟代次超过限制")
+        dest = self.root / f"{generation:08d}"
+        staging = Path(tempfile.mkdtemp(dir=self.root, prefix=".pending-"))
+        copy = staging / (file.sha256 + ".fpx")
+        try:
+            _exclusive(copy, file.binary)
+            check(not os.path.lexists(dest), "其他会话已写入模拟设备，请重新上载")
+            try:
+                staging.rename(dest)
+            except OSError:
+                if os.path.lexists(dest):
+                    raise ValueError("其他会话已写入模拟设备，请重新上载") from None
+                raise
+        finally:
+            if staging.is_dir() and staging.resolve() == staging:
+                copy.unlink(missing_ok=True)
+                staging.rmdir()
+        check(self._read(generation) == file.binary, "已发布的模拟程序回读不符，请检查设备目录")
+
+    def commit(self, generation, before, file):
+        current, data = self.read()
+        check(current == generation and data == before.binary, "模拟目标已更新，请重新上载和预检")
+        self._publish(generation + 1, file)
+        return generation + 1
+
+
 class Transfers:
-    def __init__(self, ws, archive, simulate=None, *, archive_only=False):
+    def __init__(self, ws, archive, simulate=None, *, archive_only=False, simulation_dir=None):
         check(
             not archive_only or (simulate is None and ws.fpx_provider is None),
             "仅归档模式不可指定模拟目标或文件后端",
@@ -68,6 +172,38 @@ class Transfers:
         self.pending = None
         self.image = None if simulate is None else self._read(simulate)
         self.mode = "archive_only" if archive_only else "simulation" if self.image else "gr7_files"
+        check(simulation_dir is None or self.image is not None, "持久模拟目录需要 --simulate 初始工程")
+        self.disk = SimulationDisk(simulation_dir, self.image) if simulation_dir is not None else None
+        self.generation = None
+        self._active = False
+        if self.disk:
+            self._refresh()
+
+    def _refresh(self):
+        generation, data = self.disk.read()
+        if self.generation == generation:
+            check(data == self.image.binary, "当前模拟程序记录异常")
+            return
+        check(self.generation is None or generation > self.generation, "模拟设备记录被回退")
+        fresh = self._decode(Gr7File(data, self.ws.fpx_provider))
+        check(fresh.profile == self.image.profile, "持久模拟机型不一致")
+        self.pending = None
+        self.generation = generation
+        self.image = fresh
+
+    @contextmanager
+    def _transaction(self):
+        # Nested verify/status calls must see the staged candidate until acceptance finishes.
+        with self.lock:
+            if not self.disk or self._active:
+                yield
+                return
+            self._refresh()
+            self._active = True
+            try:
+                yield
+            finally:
+                self._active = False
 
     def _compare(self, before, after, limit):
         if not self.archive_only:
@@ -112,20 +248,22 @@ class Transfers:
 
     def _current(self, uploaded):
         if self.image is not None:
-            check(uploaded is None, "模拟器从内存上载，不接收外部上载文件")
+            check(uploaded is None, "模拟器从模拟目标上载，不接收外部上载文件")
             return self.image
         check(uploaded, "请先用 GR7 从 PLC 上载并另存，然后提供该文件")
         return self._read(uploaded)
 
     def status(self):
-        with self.lock:
+        with self._transaction():
             return dict(
                 mode=self.mode,
                 hardware_access=False,
                 provenance_verified=False,
                 program_checks_enabled=not self.archive_only,
                 target=_detail(self.image) if self.image else None,
-                note="仅操作模拟内存或 GR7 另存的文件。实机传输请用原厂 GR7。文件快照不含完整运行内存。",
+                persistent_simulation=self.disk is not None,
+                generation=self.generation,
+                note="仅操作模拟目标或 GR7 另存的文件。实机传输请用原厂 GR7。文件快照不含完整运行内存。",
             )
 
     def _reserve(self, name):
@@ -152,7 +290,7 @@ class Transfers:
             )
 
     def upload(self, uploaded=None, upload_id=None, wait_ms=0):
-        with self.lock:
+        with self._transaction():
             if upload_id is None:
                 check(wait_ms == 0, "等待新上载件需指定 upload_id")
                 f = self._current(uploaded)
@@ -171,10 +309,37 @@ class Transfers:
                 result.update(reserved_upload=True, uploaded=str(path))
             return result
 
+    def handoff(
+        self, upload_id, wait_ms, expected_readback, *, source=None, backup_id=None, uploaded_sha256=None
+    ):
+        """Await a new GR7 save, archive it, compare a staged copy and bind a second save."""
+        with self.lock:
+            check(not self.archive_only and self.image is None, "仅完整文件交接模式可联动预检")
+            check(
+                expected_readback and (source is None) != (backup_id is None),
+                "需要预定独立回读文件和唯一下载源",
+            )
+            check(self.incoming and upload_id == self.incoming[0], "上载预约不匹配或已使用")
+            check(self._reserve(expected_readback) != self.incoming[1], "上载与回读必须使用不同的路径")
+            self.pending = self.expected = None
+            snapshot = self.upload(upload_id=upload_id, wait_ms=wait_ms)
+            key = snapshot["backup_id"]
+            try:
+                check(uploaded_sha256 is None or key == uploaded_sha256, "预约上载件与预期摘要不符")
+                report = self.prepare(source, backup_id, snapshot["uploaded"], expected_readback, key)
+            except (ValueError, OSError) as exc:
+                raise ValueError(f"下载前核对停止。已保存上载件 {key}。{exc}") from exc
+            return report | dict(
+                reserved_upload=True,
+                uploaded=snapshot["uploaded"],
+                upload_id=upload_id,
+                automatic_download=False,
+            )
+
     def prepare(
         self, source=None, backup_id=None, uploaded=None, expected_readback=None, uploaded_sha256=None
     ):
-        with self.lock:
+        with self._transaction():
             self.pending = None
             self.expected = None
             expected = None
@@ -190,6 +355,7 @@ class Transfers:
             backup = self._store(before)
             staged = self._store(proposed)
             diff = self._compare(before, proposed, limit=8)
+            review = None if self.archive_only else audit(proposed.native(), limit=20)
             plan = secrets.token_hex(16)
             action = "restore" if backup_id else "download"
             if expected is not None:
@@ -208,8 +374,11 @@ class Transfers:
                 staged_path=staged,
                 proposal=_detail(proposed),
                 comparison=diff,
+                definition_audit=review,
                 simulation_expires_in_seconds=300 if self.image else None,
-                next_step="请用原厂 GR7 将新上载件另存到预定路径，再用 staged_id 和 plan_id 调用 verify_gr7_transfer。仅归档模式不判断程序。"
+                next_step="先复核 definition_audit 中的提示和未识别指令。文件预检不能确认可下装。"
+                if review and review["hold_for_review"] and not self.image
+                else "请用原厂 GR7 将新上载件另存到预定路径，再用 staged_id 和 plan_id 调用 verify_gr7_transfer。仅归档模式不判断程序。"
                 if expected
                 else "确认后调用 apply_simulated_gr7_transfer"
                 if self.image
@@ -258,7 +427,7 @@ class Transfers:
             time.sleep(min(remaining, 0.2))
 
     def verify(self, staged_id, readback=None, plan_id=None, wait_ms=0):
-        with self.lock:
+        with self._transaction():
             check(plan_id is not None or wait_ms == 0, "等待回读需指定 plan_id")
             check(plan_id is None or readback is None, "预定回读不可另传文件路径")
             if self.expected is not None and self.pending and self.pending[3] == staged_id:
@@ -285,14 +454,64 @@ class Transfers:
                 readback_id=actual.sha256,
                 readback_path=path,
                 comparison=diff,
+                review=_review(diff, self.archive_only),
                 exact_file_match=diff["same_binary"],
                 program_match=None
                 if self.archive_only
                 else diff["program_review"]["matching_pb_words_and_drawings"],
             )
 
-    def apply(self, plan_id, confirmed):
-        with self.lock:
+    def _acceptance(self, staged, cases):
+        check(isinstance(cases, list) and 1 <= len(cases) <= 8, "模拟验收需要 1..8 个独立用例")
+        results = []
+        for number, case in enumerate(cases, 1):
+            check(
+                isinstance(case, dict)
+                and set(case) == {"inputs", "expect"}
+                and isinstance(case["inputs"], dict)
+                and not ({"points", "stop_when"} & case["inputs"].keys()),
+                "用例需包含 inputs 和 expect，观测点由期望值确定",
+            )
+            expected = case["expect"]
+            check(
+                isinstance(expected, list)
+                and 1 <= len(expected) <= 64
+                and all(
+                    isinstance(row, dict)
+                    and 1 <= len(row) <= 16
+                    and all(isinstance(k, str) and type(v) in (int, bool) for k, v in row.items())
+                    for row in expected
+                ),
+                "expect 需要 1..64 个非空扫描期望值对象",
+            )
+            scans = case["inputs"].get("scans")
+            check(
+                (scans is None and len(expected) == 1)
+                or (isinstance(scans, list) and len(scans) == len(expected)),
+                "扫描轮数与期望个数不符",
+            )
+            points = list(dict.fromkeys(k for row in expected for k in row))
+            check(len(points) <= 16, "每个验收用例最多观察 16 个地址")
+            execution = self.scan(staged, case["inputs"] | dict(points=points))["scan"]
+            check(execution["cycles"] == len(expected) == len(execution["items"]), "模拟扫描结果不完整")
+            for i, (want, event) in enumerate(zip(expected, execution["items"], strict=True), 1):
+                for key, value in want.items():
+                    actual = event["values"].get(key)
+                    if type(value) is not type(actual) or actual != value:
+                        return dict(
+                            passed=False,
+                            passed_cases=results,
+                            case=number,
+                            scan=i,
+                            point=key,
+                            expected=value,
+                            actual=actual,
+                        )
+            results.append(dict(case=number, scans=len(expected), checked=sum(map(len, expected))))
+        return dict(passed=True, passed_cases=results)
+
+    def apply(self, plan_id, confirmed, acceptance=None):
+        with self._transaction():
             old, self.pending = self.pending, None
             check(
                 self.image is not None and old and confirmed is True and old[0] == plan_id,
@@ -311,6 +530,23 @@ class Transfers:
             try:
                 result = self.verify(staged)
                 check(result["exact_file_match"], "模拟目标回读与预备文件不符")
+                if acceptance is not None:
+                    report = self._acceptance(staged, acceptance)
+                    if not report["passed"]:
+                        self.image = previous
+                        return self.status() | dict(
+                            operation=action,
+                            backup_id=before,
+                            staged_id=staged,
+                            readback_id=result["readback_id"],
+                            acceptance=report,
+                            simulation_verified=False,
+                            rolled_back=True,
+                        )
+                    result.update(acceptance=report, rolled_back=False)
+                if self.disk:
+                    self.generation = self.disk.commit(self.generation, previous, self.image)
+                    result.update(generation=self.generation, disk_readback_verified=True)
             except Exception:
                 self.image = previous
                 raise
@@ -319,7 +555,7 @@ class Transfers:
             )
 
     def scan(self, expected_sha256, inputs):
-        with self.lock:
+        with self._transaction():
             check(
                 self.image is not None and self.image.sha256 == expected_sha256, "模拟目标程序摘要不符"
             )
@@ -350,8 +586,8 @@ class Transfers:
             )
 
 
-def create_server(ws, archive, simulate=None, *, archive_only=False):
-    service = Transfers(ws, archive, simulate, archive_only=archive_only)
+def create_server(ws, archive, simulate=None, *, archive_only=False, simulation_dir=None):
+    service = Transfers(ws, archive, simulate, archive_only=archive_only, simulation_dir=simulation_dir)
     app = versioned_server(
         "fpwin-gr7-transfer",
         log_level="WARNING",
@@ -362,7 +598,7 @@ def create_server(ws, archive, simulate=None, *, archive_only=False):
 
     @app.tool(annotations=ro)
     def get_gr7_transfer_status() -> dict[str, object]:
-        """检查 GR7 文件模式、仅归档模式或纯内存模拟目标。仅归档模式完全不解析程序。"""
+        """检查 GR7 文件交接、仅归档或模拟目标。persistent_simulation 表示模拟程序跨重启保留，generation 为代次。仅归档模式完全不解析程序。"""
         return service.status()
 
     if simulate is None:
@@ -376,7 +612,7 @@ def create_server(ws, archive, simulate=None, *, archive_only=False):
     def archive_gr7_upload(
         uploaded: str | None = None, upload_id: str | None = None, wait_ms: StrictInt = 0
     ) -> dict[str, object]:
-        """归档已有 uploaded 或按 upload_id 等待新上载件稳定后归档。每次等 0..30000 ms。模拟器直接从内存取完整 FPX。"""
+        """归档已有 uploaded 或按 upload_id 等待新上载件稳定后归档。每次等 0..30000 ms。模拟器直接从当前模拟目标取完整 FPX。"""
         return service.upload(uploaded, upload_id, wait_ms)
 
     @app.tool(annotations=new)
@@ -386,8 +622,21 @@ def create_server(ws, archive, simulate=None, *, archive_only=False):
         uploaded: str | None = None,
         expected_readback: str | None = None,
         uploaded_sha256: str | None = None,
+        upload_id: str | None = None,
+        wait_ms: StrictInt = 0,
     ) -> dict[str, object]:
-        """选择 source 或恢复用 backup_id。文件模式提供 GR7 另存的 uploaded，可用 uploaded_sha256 绑定其备份摘要，expected_readback 预定新回读路径。不写 PLC。"""
+        """选择 source 或恢复用 backup_id。文件模式提供 GR7 另存的 uploaded，或传 upload_id、wait_ms 和 expected_readback 自动接收新上载件、归档、预检并预定独立回读路径。可用 uploaded_sha256 绑定原件摘要。不写 PLC。"""
+        if upload_id is not None:
+            check(uploaded is None, "预约上载不能同时指定已有文件")
+            return service.handoff(
+                upload_id,
+                wait_ms,
+                expected_readback,
+                source=source,
+                backup_id=backup_id,
+                uploaded_sha256=uploaded_sha256,
+            )
+        check(wait_ms == 0, "等待新上载件需指定 upload_id")
         return service.prepare(source, backup_id, uploaded, expected_readback, uploaded_sha256)
 
     @app.tool(annotations=new)
@@ -402,9 +651,11 @@ def create_server(ws, archive, simulate=None, *, archive_only=False):
         @app.tool(
             annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
         )
-        def apply_simulated_gr7_transfer(plan_id: str, confirmed: StrictBool) -> dict[str, object]:
-            """在内存目标执行一次下载或恢复，独立回读复核。绝不访问 PLC。"""
-            return service.apply(plan_id, confirmed)
+        def apply_simulated_gr7_transfer(
+            plan_id: str, confirmed: StrictBool, acceptance: list[dict] | None = None
+        ) -> dict[str, object]:
+            """模拟整包下载或恢复后回读，可传 acceptance=[{"inputs":{"bit_values":{"X0":true}},"expect":[{"Y0":true}]}] 逐扫描验收。验收失败回滚，不访问 PLC。"""
+            return service.apply(plan_id, confirmed, acceptance)
 
         @app.tool(annotations=ro)
         def scan_simulated_gr7_transfer(expected_sha256: str, inputs: dict) -> dict[str, object]:
@@ -415,10 +666,13 @@ def create_server(ws, archive, simulate=None, *, archive_only=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="GR7 本机归档及内存传输演练", allow_abbrev=False)
+    parser = argparse.ArgumentParser(description="GR7 本机归档及整包模拟传输演练", allow_abbrev=False)
     parser.add_argument("--root", required=True, type=Path, action="append")
     parser.add_argument("--archive", required=True, type=Path)
-    parser.add_argument("--simulate", metavar="INITIAL_FPX", help="以本机已保存工程初始化内存目标")
+    parser.add_argument("--simulate", metavar="INITIAL_FPX", help="以本机已保存工程初始化独立模拟目标")
+    parser.add_argument(
+        "--simulation-dir", type=Path, help="与 --simulate 合用，保留模拟整机文件的历史代次，重启后继续"
+    )
     parser.add_argument("--fpx-profile", type=Path)
     parser.add_argument(
         "--archive-only", action="store_true", help="只归档和比对原始文件，不调用文件后端或解析程序"
@@ -427,7 +681,15 @@ def main():
     if args.archive_only and (args.simulate is not None or args.fpx_profile):
         parser.error("--archive-only 与 --simulate、--fpx-profile 互斥")
     ws = Workspace(args.root, read_only=True, fpx_profile=args.fpx_profile)
-    create_server(ws, args.archive, args.simulate, archive_only=args.archive_only).run(transport="stdio")
+    if args.simulation_dir is not None and args.simulate is None:
+        parser.error("--simulation-dir 需要 --simulate")
+    create_server(
+        ws,
+        args.archive,
+        args.simulate,
+        archive_only=args.archive_only,
+        simulation_dir=args.simulation_dir,
+    ).run(transport="stdio")
 
 
 if __name__ == "__main__":

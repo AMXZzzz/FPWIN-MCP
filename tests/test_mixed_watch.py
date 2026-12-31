@@ -23,6 +23,70 @@ class Mixed(unittest.IsolatedAsyncioTestCase):
         self.m.peer.words.update({10: 65535, 11: 65535, 12: 4, 13: 0, 14: 1})
         self.m.peer.contacts["X0000"] = True
 
+    def test_indexed_monitor_uses_signed_offset_and_rechecks_index(self):
+        monitor = Monitor(
+            parse_target("--simulate --read-dt 10:14 --contacts Y0 --read-aux I0 --watch".split())
+        )
+        monitor.peer.aux["I0"] = 65535
+        monitor.peer.words[11] = 65535
+        table = mapping([compare("I0DT12")])
+        with patch.object(monitor, "_read", side_effect=AssertionError):
+            self.assertIsNone(ladder(monitor, table)["samples"][0]["elements"][0]["comparison"])
+        stop = dict(row=1, column=10, field="sample_condition", equals=True)
+        result = ladder(monitor, table, include_operands=True, stop_at=stop)
+        row = result["samples"][0]
+        self.assertTrue(result["trigger"]["matched"])
+        self.assertEqual((row["frames"], result["max_frames_per_sample"]), (4, 4))
+        self.assertEqual(
+            row["indexed_reads"]["I0DT12"],
+            dict(index="I0", displacement=-1, address="DT11", value=65535, status="sampled"),
+        )
+        self.assertEqual(row["elements"][0]["inputs"], [-1, 0])
+        with patch.object(monitor, "_aux", side_effect=[65535, 0]):
+            drift = ladder(monitor, table, include_operands=True, stop_at=stop)
+        row = drift["samples"][0]
+        self.assertFalse(drift["trigger"]["matched"])
+        self.assertIsNone(row["indexed_reads"]["I0DT12"]["value"])
+        self.assertEqual(row["indexed_reads"]["I0DT12"]["status"], "index_changed")
+        self.assertIsNone(row["cells"][0]["sample_condition"])
+
+    def test_indexed_restricted_dt_and_special_words_not_read(self):
+        for base, offset, status in [
+            (0, 65535, "out_of_range"),
+            (65535, 1, "out_of_range"),
+            (12, 3, "not_authorized"),
+            (12, 0, "not_authorized"),
+        ]:
+            monitor = Monitor(
+                parse_target(
+                    "--simulate --read-dt 10:14 --read-sd 12:12 --contacts Y0 --read-aux I0 --watch".split()
+                )
+            )
+            monitor.peer.aux["I0"] = offset
+            operand = f"I0DT{base}"
+            with (
+                self.subTest(operand=operand, offset=offset),
+                patch.object(monitor, "_read", side_effect=AssertionError),
+            ):
+                row = ladder(monitor, mapping([compare(operand)]), include_operands=True)["samples"][0]
+                self.assertEqual(row["indexed_reads"][operand]["status"], status)
+                self.assertIsNone(row["elements"][0]["comparison"])
+        with patch.object(self.m, "_aux", side_effect=AssertionError):
+            result = ladder(self.m, mapping([compare("I1DT10")]), include_operands=True)
+            self.assertIn("I1DT10", result["not_sampled"])
+            self.assertIsNone(result["samples"][0]["elements"][0]["comparison"])
+
+    def test_indexed_output_does_not_modify_the_value(self):
+        monitor = Monitor(
+            parse_target("--simulate --read-dt 10:14 --contacts X0 --read-aux I1 --watch".split())
+        )
+        monitor.peer.words[11] = 7
+        monitor.peer.aux["I1"] = 1
+        table = mapping(["X0"], [dict(function="F0", operands=["K5", "I1DT10"])])
+        row = ladder(monitor, table, include_operands=True)["samples"][0]
+        self.assertEqual(row["elements"][0]["sample_operands"]["destination"], {"I1DT10": 7})
+        self.assertEqual(monitor.peer.words, {11: 7})
+
     def test_signed(self):
         for bits in (16, 32):
             for op, expect in [

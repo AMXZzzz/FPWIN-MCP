@@ -43,15 +43,15 @@ EDGES = {"DF": 0, "DF/": 1}
 
 def _argument(text, mode, bits, allowed=("DT", "K", "H")):
     check(isinstance(text, str), "指令操作数需要字符串")
-    if bits == 16 and "I" in allowed and (r := re.fullmatch(r"I([0-9])", text.upper())):
-        return int(r[1]), mode, 29, 0
+    if bits == 16 and "I" in allowed and (r := re.fullmatch(r"I([0-9A-D])", text.upper())):
+        return int(r[1], 16), mode, 29, 0
     if (
         bits == 16
         and "IDT" in allowed
-        and (r := re.fullmatch(r"I([0-35-8])DT(0|[1-9][0-9]{0,4})", text.upper()))
+        and (r := re.fullmatch(r"I([0-9A-D])DT(0|[1-9][0-9]{0,4})", text.upper()))
     ):
         check(int(r[2]) <= 65535, "变址 DT 超出范围")
-        return int(r[2]), mode, 21, 0x100 + 16 * int(r[1])
+        return int(r[2]), mode, 21, 0x100 + 16 * int(r[1], 16)
     if bits == 16 and "K" in allowed and re.fullmatch(r"[kK]-[1-9][0-9]{0,4}", text):
         value = int(text[1:])
         check(value >= -32768, "常量超出 16 位范围")

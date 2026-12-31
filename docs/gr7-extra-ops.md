@@ -2,6 +2,30 @@
 
 用 `simulate_gr7_controller` 可以先在内存里检查通道、方向、目标值和点动释放。运行示例不需要连接 PLC、安装 IDE 或准备工程文件。
 
+## 核对跨 PB 重号与定时器触点
+
+用 `open_project` 打开原生 `.fpx` 后，向 `get_gr7_program` 传入以下参数。读取完整文件仍需要已配置的文件后端。
+
+```json
+{
+  "include_audit": true,
+  "audit_timers": ["T0", "T300"],
+  "audit_offset": 0,
+  "audit_limit": 20
+}
+```
+
+`definition_audit` 扫描所有明确启用的 PB。`audit_timers` 可省略，指定时另列最多 16 个直接地址的定义、触点及未执行图形。PB、网络和行列从 1 起，`step` 是从零起算的块内程序字偏移。问题列表和各地址的三类明细分别提供 `total` 和 `next_offset`，共用请求的分页参数，每页 1 至 100 条。
+
+| 返回内容 | 核对方法 |
+| --- | --- |
+| `duplicate_groups` | TMX、TMY、TMR 共用定时器编号，OT 与 ALT 合查，SUB、LBL、SSTP 分别查重。重复组附最多 8 处位置。 |
+| `timer_encoding_mismatch` | 对照图形、实际程序字和预期程序字。高编号 TMY 缺页时，仅在整条低编号指令可核对时返回 `unpaged_candidate`。 |
+| `no_active_definition` | 有直接触点，但已识别的启用代码里找不到定义。复查停用 PB、零步图形、未识别区域和外部来源。 |
+| `check_adjacent_timer` | 上一网只有一个末端定时器，工程中未找到它的直接触点，当前网却读了另一个编号。此项仅供人工复核。 |
+
+新工程预览 `inspect_new_gr7_project`、暂存修改预览 `preview_changes` 和传输准备 `prepare_gr7_transfer` 也返回检查摘要。仅归档模式下检查结果为 `null`。`hold_for_review` 提示存在待复核项、启用状态不明的 PB 或未识别的程序段。即使没有提示，调用条件、间接寻址、运行时序和目标机型仍需单独核对。合成用例见 [跨块检查测试](../tests/test_gr7_audit.py)。
+
 ## 复现反向点动
 
 先将下面的 JSON 作为 `simulate_gr7_controller` 的参数。示例使用 `FP0R16`，在第一个程序块的第一网用 X0 驱动 `F172 PLSH DT300, K0`。

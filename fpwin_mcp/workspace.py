@@ -914,6 +914,8 @@ class Workspace:
                 diff_sha256=hash_json([source, p.sha256, sha(text)]),
             )
         if isinstance(self.opened, Gr7File):
+            from .gr7_audit import audit
+
             check(self.changes, "没有 GR7 暂存修改")
             original, current = self.original.native(), self.fpx()
             delta = native_comparison(
@@ -930,6 +932,7 @@ class Workspace:
                     changed=list(self.changes),
                     source_sha256=self.original.sha256,
                     staged_sha256=self.opened.sha256,
+                    definition_audit=audit(current, limit=10),
                     diff_sha256=hash_json([self.original.sha256, self.opened.sha256, text]),
                 )
             )
@@ -1045,6 +1048,11 @@ class Workspace:
 
         self._writable()
         check(isinstance(plan_sha256, str) and plan_sha256, "请先 inspect_new_gr7_project")
+        if "migrate_current" in spec:
+            from .gr7_migration import plan as migrate
+
+            report, project = migrate(self, spec, plan_sha256)
+            return self._publish(name, project, report)
         report, project = plan(spec, provider=self.fpx_provider, plan_sha256=plan_sha256)
         fresh = Workspace(self.roots, self.output)
         fresh.fpx_provider = self.fpx_provider
@@ -1300,7 +1308,9 @@ class Workspace:
             out.write_bytes(p.binary)
             reread = read_file(out)
             check(reread == p.binary, "磁盘回读不一致")
-            native = isinstance(p, Gr7File) and (fresh or self.dirty)
+            native = isinstance(p, Gr7File) and (
+                fresh or self.dirty or result.get("operation") == "migrate_gr7"
+            )
             if result.get("operation") in {
                 "create_pro7_project",
                 "pro7_hardware",

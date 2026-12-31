@@ -27,6 +27,8 @@ GROUPS = {
     "operation": {113, 121, 123, 126, 139, 144, 145, 147, 401, 630},
 }
 SUBGROUPS = {
+    "serial.pc_link": set(range(152, 167)),
+    "ethernet.errors": {498, 499},
     "ethernet.address": set(fp0h.ADDRESS),
     "ethernet.clock": ET_CLOCK,
     "ethernet.connection_count": {596},

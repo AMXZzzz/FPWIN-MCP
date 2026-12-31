@@ -75,6 +75,8 @@ def apply_edits(native, edits):
 
 def preview(spec, edits=None, body_name=""):
     """A spec is portable. Verify the new spec against every regenerated section."""
+    from .gr7_audit import audit
+
     report, native, _ = fpx_project._prepare(spec)
     if edits is not None:
         original = report["plan_sha256"]
@@ -93,6 +95,7 @@ def preview(spec, edits=None, body_name=""):
                 for k in ("body", "code_sha256", "drawing_sha256", "reassembled", "drawing_base")
             },
         )
+    report["definition_audit"] = audit(native, limit=10)
     return report
 
 

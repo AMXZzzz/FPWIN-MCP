@@ -31,6 +31,65 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
         (self.root / name).write_bytes(raw)
         return raw
 
+    def disk(self, file="a.fpx"):
+        return Transfers(self.ws, self.archive, file, simulation_dir=self.base)
+
+    def test_disk_roundtrip_restart_and_stale_after_restore(self):
+        t = self.disk()
+        competitor = self.disk()
+        old = competitor.prepare("b.fpx")
+        p = t.prepare("b.fpx")
+        sent = t.apply(p["plan_id"], True)
+        self.assertTrue(sent["disk_readback_verified"])
+        self.assertEqual(sent["generation"], 1)
+        restarted = self.disk()
+        self.assertTrue(restarted.verify(p["staged_id"])["exact_file_match"])
+        self.assertEqual(restarted.upload()["backup_id"], p["staged_id"])
+        q = restarted.prepare(backup_id=p["backup_id"])
+        self.assertEqual(restarted.apply(q["plan_id"], True)["generation"], 2)
+        # Same hash again, but the pre-restore plan must not be reused.
+        self.assertRaises(ValueError, competitor.apply, old["plan_id"], True)
+        self.assertEqual(t.upload()["backup_id"], p["backup_id"])
+        self.assertEqual(t.status()["generation"], 2)
+        self.assertEqual((self.root / "a.fpx").read_bytes(), self.ref)
+        self.assertEqual((self.root / "b.fpx").read_bytes(), self.next)
+        self.assertRaises(ValueError, self.disk, "b.fpx")
+
+    def test_disk_bad_acceptance_and_tamper(self):
+        t = self.disk()
+        p = t.prepare("b.fpx")
+        case = dict(inputs=dict(bit_values=dict(R2=False)), expect=[dict(R3=False)])
+        self.assertTrue(t.apply(p["plan_id"], True, [case])["rolled_back"])
+        self.assertEqual(self.disk().status()["generation"], 0)
+        p = t.prepare("b.fpx")
+        with patch.object(t.disk, "_publish", side_effect=OSError):
+            self.assertRaises(OSError, t.apply, p["plan_id"], True)
+        self.assertEqual(t.upload()["backup_id"], p["backup_id"])
+        p = t.prepare("b.fpx")
+        t.apply(p["plan_id"], True)
+        image = t.disk.root / "00000001" / (p["staged_id"] + ".fpx")
+        image.write_bytes(self.ref)
+        self.assertRaises(ValueError, t.upload)
+        self.assertRaises(ValueError, self.disk)
+
+    def test_disk_requires_simulator_and_rejects_race(self):
+        self.assertRaises(ValueError, Transfers, self.ws, self.archive, simulation_dir=self.base)
+        t = self.disk()
+        other = self.disk()
+        p = t.prepare("b.fpx")
+        q = other.prepare("b.fpx")
+        publish = t.disk._publish
+
+        def race(*args):
+            other.apply(q["plan_id"], True)
+            publish(*args)
+
+        with patch.object(t.disk, "_publish", side_effect=race):
+            self.assertRaisesRegex(ValueError, "其他会话", t.apply, p["plan_id"], True)
+        self.assertEqual(t.upload()["backup_id"], p["staged_id"])
+        self.assertEqual(t.status()["generation"], 1)
+        self.assertEqual(len(list(t.disk.root.iterdir())), 2)
+
     def test_rollback(self):
         t = self.service
         p = t.prepare("b.fpx")
@@ -60,6 +119,44 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 t.apply(p["plan_id"], True)
 
+    async def test_reserved_start_to_finish(self):
+        server = create_server(self.ws, self.archive)
+        ticket = (await server.call_tool("reserve_gr7_upload", dict(expected_upload="incoming.fpx")))[1]
+        (self.root / "incoming.fpx").write_bytes(self.ref)
+        args = dict(upload_id=ticket["upload_id"], source="b.fpx", expected_readback="after.fpx")
+        p = (await server.call_tool("prepare_gr7_transfer", args))[1]
+        self.assertFalse(p["automatic_download"])
+        self.assertEqual(Path(p["backup_path"]).read_bytes(), self.ref)
+        self.assertEqual(Path(p["staged_path"]).read_bytes(), self.next)
+        (self.root / "after.fpx").write_bytes(self.ref)
+        result = (
+            await server.call_tool(
+                "verify_gr7_transfer", dict(staged_id=p["staged_id"], plan_id=p["plan_id"])
+            )
+        )[1]
+        self.assertEqual(result["review"]["result"], "program_or_model_difference")
+        self.assertTrue(result["review"]["hold_for_review"])
+        self.assertFalse(result["hardware_access"])
+
+    def test_preflight_reject_same_or_unexpected_file(self):
+        svc = Transfers(self.ws, self.archive)
+        ticket = svc.reserve_upload("incoming.fpx")["upload_id"]
+        self.assertRaises(ValueError, svc.handoff, ticket, 0, "incoming.fpx", source="b.fpx")
+        (self.root / "incoming.fpx").write_bytes(self.ref)
+        self.assertRaisesRegex(
+            ValueError,
+            "已保存上载件",
+            svc.handoff,
+            ticket,
+            0,
+            "after.fpx",
+            source="b.fpx",
+            uploaded_sha256="0" * 64,
+        )
+        self.assertIsNone(svc.pending)
+        self.assertIsNone(svc.incoming)
+        self.assertEqual(len(list(self.archive.glob("*.fpx"))), 1)
+
     def test_reject_archive_as_readback(self):
         ws = Workspace([self.base], read_only=True, fpx_profile=self.key)
         t = Transfers(ws, self.archive)
@@ -68,9 +165,33 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "独立另存"):
                 t.verify(p["staged_id"], p[key])
 
+    def test_scan_acceptance_and_rollback(self):
+        t = self.service
+        args = dict(
+            inputs=dict(bit_values={"R2": False}, scans=[{}, {}]), expect=[{"R3": True}, {"R3": True}]
+        )
+        for wrong in (False, 1):
+            plan = t.prepare("b.fpx")
+            result = t.apply(plan["plan_id"], True, [args | dict(expect=[{"R3": True}, {"R3": wrong}])])
+            self.assertTrue(result["rolled_back"])
+            self.assertFalse(result["simulation_verified"])
+            self.assertEqual(result["acceptance"]["point"], "R3")
+            self.assertEqual(t.image.binary, self.ref)
+            self.assertEqual(result["target"]["sha256"], plan["backup_id"])
+        plan = t.prepare("b.fpx")
+        with self.assertRaises(ValueError):
+            t.apply(plan["plan_id"], True, [args | dict(expect=[])])
+        self.assertEqual(t.image.binary, self.ref)
+        second = dict(inputs=dict(bit_values={"R2": True}), expect=[{"R3": False}])
+        result = t.apply(t.prepare("b.fpx")["plan_id"], True, [args, second])
+        self.assertTrue(result["acceptance"]["passed"])
+        self.assertFalse(result["rolled_back"])
+        self.assertEqual(t.image.binary, self.next)
+
     def test_file_handoff(self):
         t = Transfers(self.ws, self.archive)
         p = t.prepare("a.fpx", uploaded="b.fpx")
+        self.assertFalse(p["definition_audit"]["hold_for_review"])
         with self.assertRaises(ValueError):
             t.apply(p["plan_id"], True)
         self.write("up.fpx", body(RUNG, {}))
@@ -86,6 +207,14 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(t.verify(p["staged_id"], "b.fpx")["program_match"])
         copy = Transfers(self.ws, self.archive).prepare(backup_id=p["backup_id"], uploaded="up.fpx")
         self.assertEqual(Path(copy["staged_path"]).read_bytes(), self.next)
+
+    def test_preflight_reviews_proposal_and_preserves_current_file(self):
+        self.write("review.fpx", body(RUNG, RUNG))
+        t = Transfers(self.ws, self.archive)
+        p = t.prepare("review.fpx", uploaded="a.fpx")
+        self.assertEqual(p["definition_audit"]["duplicate_groups"]["coil"], 1)
+        self.assertIn("definition_audit", p["next_step"])
+        self.assertEqual(Path(p["backup_path"]).read_bytes(), self.ref)
 
     def test_not_just_stream(self):
         for data in [
@@ -220,6 +349,7 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(t.status()["program_checks_enabled"])
             self.assertEqual(t.status()["mode"], "archive_only")
             p = t.prepare("b.fpx", uploaded="a.fpx")
+            self.assertIsNone(p["definition_audit"])
             r = t.verify(p["staged_id"], "b.fpx")
             self.assertTrue(r["exact_file_match"])
             self.assertIsNone(r["program_match"])
