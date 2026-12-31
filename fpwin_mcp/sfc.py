@@ -201,7 +201,7 @@ def _condition(node, variables):
     return dict(kind="unresolved", reason="unknown_expression")
 
 
-def read_chart(project, obj, offset=0, limit=100, transitions_only=False):
+def read_chart(project, obj, offset=0, limit=100, transitions_only=False, *, full=False):
     check(obj.get("language") == "SFC", "请选择 SFC 程序")
     check(0 <= offset and 1 <= limit <= 500, "offset 从 0 开始，limit 为 1..500")
     actions = defaultdict(list)
@@ -239,6 +239,8 @@ def read_chart(project, obj, offset=0, limit=100, transitions_only=False):
                 unresolved.append(n["id"])
     rows = (n for n in nodes.values() if not transitions_only or n["type_code"] == 8)
     size = total if transitions_only else len(nodes)
+    if full:
+        offset, limit = 0, size
     return dict(
         name=obj["name"],
         id=obj["id"],

@@ -43,6 +43,7 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         "fpwin",
         log_level="WARNING",
         instructions=(
+            "一次获取工程树、源码、声明、任务、DUT、SFC 用 get_project_snapshot。外部 .pro 无法解析时传 path 给 diagnose_pro7_file。"
             "FPWIN Pro 7.7.4 / 7.7.5 离线 .pro/.sul/.asc/.zip。每条连接独立。只读模式只能查阅。可写时按 open_project、读取、修改、preview_changes、"
             "save_project 的顺序调用。只另存副本。没有 .fpx 也可用 inspect_gr7_program_body 编解码 GR7 程序块。直接读 .fpx 用 get_gr7_program、get_gr7_network。已导入的 LD_GR 用 set_gr7_device 修改标为 device_editable 的元件，redraw_editable 才能用 set_gr7_parallel 重画。"
             "用 simulate_gr7_controller 在内存单步、断点暂停、回放 GR7 程序，不访问实机。"
@@ -82,6 +83,11 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         return register
 
     register_axis_control(tool, read, ws)
+    from .gr7_settings import register as register_gr7_settings
+    from .gr7_timing import register as register_gr7_timing
+
+    register_gr7_settings(tool, read, edit, ws)
+    register_gr7_timing(tool, read, ws)
     if pro7_ide:
         from .pro7_ide import register as register_ide
 
@@ -165,6 +171,25 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         """不传 job_id 检查 Pro7 和组件版本。probe_components=true 用独立 x86 子进程诊断已核验组件和 PxMEWNET。传 ID 等待至多 30 秒，新对话框提前返回。仅启动时用户明确授予的一次性任务可确认首个匹配提示，其他情况核对日志、batch_path、batch_sha256、batch_locked 和实际提示。startup_confirmation=sent 仅表示发出请求。诊断每页 40 条。成功后另行打开 path。"""
         return jobs.status(job_id, wait_seconds, diagnostic_offset, probe_components)
 
+    @tool(read)
+    def inspect_pro7_batch(steps: list[dict[str, str]]) -> dict[str, object]:
+        """预览 1..16 项离线批处理。每项只传 path 和 operation（compile、snapshot、export 或 import_gr7）。绑定每个原件与配套库摘要，不启动 IDE。"""
+        return jobs.batches.preview(steps)
+
+    @tool(read)
+    def list_pro7_jobs(
+        offset: StrictInt = 0, limit: StrictInt = 40, plan_sha256: str = ""
+    ) -> dict[str, object]:
+        """按启动时间倒序查询本会话任务，可用批次摘要筛选。get_pro7_status 查看单项明细。"""
+        return jobs.batches.history(offset, limit, plan_sha256)
+
+    @tool(edit)
+    def advance_pro7_batch(
+        plan_sha256: str, step: StrictInt, previous_job_id: str = ""
+    ) -> dict[str, object]:
+        """经用户同意，仅启动已预览批次中的一项。step 从 1 开始，第二项起传前一步成功的 job_id。不会自动确认后续提示。"""
+        return jobs.batches.advance(plan_sha256, step, previous_job_id)
+
     @tool(edit)
     def import_gr7_project(expected_sha256: str) -> dict[str, object]:
         """使用本机 Pro7 导入当前 .fpx 的临时副本。传入 open_project 的 sha256。确认后查询 get_pro7_status。转换为 .pro，原始 GR7 保持不变。"""
@@ -203,7 +228,7 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         body_name: str = "",
     ) -> dict[str, object]:
         """不读模板且不需要 DLL 的整份 .fpx 预检。spec={} 默认 FP0R_C32CTT23。可用机型见 get_gr7_native_status 的 project_models，另有 FP0R16、FP0R_C32、FP0R_T32、FP0R_F32 和 FP_XH_T。
-        programs 是按执行顺序排列的 PB 数组，每块有 name、可选 enabled 和 networks（同 splice_gr7_networks）。可用 io_comments 传 X/Y/R 地址到注释的映射。
+        programs 是按执行顺序排列的 PB 数组，每块有 name、可选 enabled 和 networks（同 splice_gr7_networks）。可用 io_comments 传 X/Y/R 地址到注释的映射。FP_XH_T 可用 serial_ports 预置 COM0 至 COM3，用 retention 指定保持区起点，如 {"dt_start":32000}。
         迁移当前 .fpx 可只传 {"migrate_current":true,"model":"FP0R_C32"}，完整保留 PB 与注释，硬件配置重置为目标机型默认值。核对地址、机型及未验证事项后用相同 spec 和计划摘要另存。
         FP_XH_T 可用 {"stages":["X0"],"outputs":[{"function":"F384","operands":["H301","K2","K2","DT20"]}]}。还支持 F380、F381、F382、F385 的固定通道形式。请以 trace_gr7_program 的 positioning 和 position_sites 检查轴配置及定位字。新建默认配置未启用脉冲轴。
         直接 DT 支持 F10、F15、F16、F18 与 BCD F40～43、45～48、50～53、55～58、80～83。块范围须不相交，单次仿真最多 256 字。
@@ -211,7 +236,7 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         FP0R16 可用 F171、F172、F173 的直接 DT 与 K 通道，例如 {"stages":["X0"],"outputs":[{"function":"F172","operands":["DT300","K1"]}]}。仅做请求级跟踪。
         整机定义还可用 {"stages":["X0"],"next_process":12}、{"process":12,"coil":"R12"}、{"stages":["X1"],"clear_processes":[12,13]} 和 {"end_processes":true}。NSTL 为电平型，未支持 NSTP。aligned_padding=0 可保留对齐时无尾部填充的格式。
         子程序与循环可用 {"stages":["X0"],"call":5}、{"end_main":true}、{"sub":5}、{"label":7}、{"stages":["R9010"],"loop":7,"counter":"DT310"}、{"return":true}。须完整提供调用及返回结构。子程序最多 5 层，LOOP 仅接受直接 DT。
-        可选 edits 按顺序在内存执行最多 64 项修改，如 [{"operation":"program","action":"rename","name":"PB1","new_name":"Main"}]。操作包括 program、splice、branches、transfer、copy、device、operand、rung、parallel、comment。返回的 spec 与 plan_sha256 一起用于创建。body_name 可导出指定块的独立 body 交给 inspect_gr7_program_body，不需要文件后端。
+        可选 edits 按顺序在内存执行最多 64 项修改，如 [{"operation":"program","action":"rename","name":"PB1","new_name":"Main"}]。操作包括 serial、retention、program、splice、branches、transfer、copy、device、operand、rung、parallel、comment。返回的 spec 与 plan_sha256 一起用于创建。body_name 可导出指定块的独立 body 交给 inspect_gr7_program_body，不需要文件后端。
         例 {"programs":[{"name":"Main","networks":[{"comment":"启动"},{"stages":["X0"],"outputs":[{"coil":"Y0"}]},{}]}]}。"""
         from .fpx_batch import preview
 
@@ -246,6 +271,7 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         limit: StrictInt = 100,
     ) -> dict[str, object]:
         """预检 1..64 项 GR7 edits，不暂存。默认用打开的 .fpx，可传 spec 在内存预检。例 [{"operation":"program","action":"rename","name":"PB1","new_name":"Main"}]。现有工程可将 sha256、batch_sha256 与同一 edits 用于 edit_gr7_batch。
+        FP_XH_T 可预检 [{"operation":"serial","serial_ports":{"COM1":{"baud_rate":115200}}},{"operation":"retention","retention":{"dt_start":32000}}]，检查受影响的寄存器、地址范围和接收区。
         可选 points 和 bit_values 比较修改前后指定点位的末值和实际写入次数。扫描参数、离线模型和串口刺激同 trace_gr7_program。network_range 比较前后相同网号区间，请核对编辑后网号。选定的 PB 名称和顺序须保持一致。定时器从复位状态开始。含边沿时分别传修改前 edge_memory 和修改后 after_edge_memory。"""
         return ws.inspect_fpx_batch(
             edits,
@@ -696,11 +722,22 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         offset: StrictInt = 0,
         limit: StrictInt = 100,
         alignment_offset: StrictInt | None = None,
+        resave_sha256: str | None = None,
+        wait_ms: StrictInt = 0,
     ) -> dict[str, object]:
-        """只读比较两份已保存的 .fpx。严格结果保留所有差异，program_review 单列末尾追加空网。传 alignment_offset=0 另查插删、移动及不可唯一配对的网络，按 alignment.next_offset 继续。需要已配置的文件后端。不连接 PLC，不能据此证明文件来源或可恢复性。"""
+        """只读比较两份 .fpx，列出系统寄存器和程序差异。program_review 单列追加空网。alignment_offset=0 另查插删、移动及不可唯一配对的网络。传 resave_sha256 原件摘要核对独立重存件，可用 wait_ms 等待至多 30 秒。不启动 IDE，不连接 PLC。"""
         from .gr7_readback import compare
 
-        return compare(ws, reference_path, readback_path, offset, limit, alignment_offset)
+        return compare(
+            ws,
+            reference_path,
+            readback_path,
+            offset,
+            limit,
+            alignment_offset,
+            resave_sha256=resave_sha256,
+            wait_ms=wait_ms,
+        )
 
     @tool(read)
     def get_gr7_program(
@@ -1005,6 +1042,27 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         return ws.status()
 
     @tool(read)
+    def get_project_snapshot(path: str = "", sections: list[str] | None = None) -> dict[str, object]:
+        """一次读取 .pro/.asc/.zip/.sul 的完整工程树、源码、声明、任务绑定、DUT 和 SFC。不会切换当前工程。
+        path 留空使用当前草稿。可用 sections 选择 tree、objects、declarations、tasks、sources、duts、sfc、configuration（ASC 配置树）。
+        不截断正文或图。大型工程可按所需部分调用，逐页查询用 inspect_project_structure。"""
+        from .project_snapshot import snapshot
+
+        return snapshot(ws.inspection(path), sections) | dict(
+            origin="disk" if path else "session", dirty=not path and ws.dirty
+        )
+
+    @tool(read)
+    def diagnose_pro7_file(
+        path: str, offset: StrictInt = 0, limit: StrictInt = 100
+    ) -> dict[str, object]:
+        """即使 open_project 失败也能诊断磁盘 .pro。查表目录、正文长度标记、ST 字符数与尾字节，报告对象及记录偏移。只读，不推断原厂可编译性。"""
+        from .pro_diagnostics import diagnose
+
+        check(bool(path), "请提供磁盘 .pro 路径")
+        return diagnose(ws.pro_bytes(path), offset, limit)
+
+    @tool(read)
     def inspect_project_structure(
         path: str = "",
         view: str = "overview",
@@ -1059,7 +1117,8 @@ def create_server(ws, manual_index=None, *, approve_once=None, pro7_ide=False):
         reorder_branches 传分支组 id 和包含全部分支入口 id 的新顺序 order。
         rename_step 用 name，不影响独立标签。rename_label 用标签 id 和 name，同步所有引用。set_actions 用已有动作名数组 actions，set_condition 用 BOOL、常量或位地址 condition，
         redirect_jump 用带已有标签的目标步 target，不能使旧标签失去全部引用。jump_scope 默认 backward，sequence 可同序列前跳，choice 允许跨互斥选择支路，均禁止跨并行支路。swap_branches 用相邻入口 other，insert_pair 用 name、condition 和可选 actions，
-        move_pair 传入转移 id 和 after_step，将转移及下一步整体移至同一段目标步后。move_segment 另传 count，一次移动连续多组转移和步。transfer_segment 指定转移 id、count 和 after_step，可跨同组兄弟支路移动连续的转移与步。reorder_segment 传起始转移 id 和该段所有目标步 id 的 order，转移随步重排。remove_pair 指定转移 id，set_body 用关联的 body_id 和完整 code。检查连线后仅另存副本。"""
+        move_pair 传入转移 id 和 after_step，将转移及下一步整体移至同一段目标步后。move_segment 另传 count，一次移动连续多组转移和步。transfer_segment 指定转移 id、count 和 after_step，可跨同组兄弟支路移动连续的转移与步。
+        exchange_segments 传入兄弟支路两个起始转移 id、other 及各自的组数 count、other_count，交换两段。reorder_segment 传起始转移 id 和该段所有目标步 id 的 order，转移随步重排。remove_pair 指定转移 id，set_body 用关联的 body_id 和完整 code。检查连线后仅另存副本。"""
         return ws.sfc_plan(chart, changes)[0]
 
     @tool(edit)

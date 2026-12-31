@@ -906,8 +906,11 @@ class Native:
         from .fpx_process import redirect
         from .fpx_process import remap as step_map
         from .fpx_project import edit_block
+        from .gr7_settings import set_retention, set_serial
 
         methods = {
+            "serial": set_serial,
+            "retention": set_retention,
             "drawing_device": Native.set_drawing_device,
             "redraw_retained": redraw_retained,
             "rung": Native.set_rung,

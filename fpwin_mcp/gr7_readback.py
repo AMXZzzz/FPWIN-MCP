@@ -1,5 +1,6 @@
 """Compare two already saved GR7 files. No active draft, IDE or hardware access."""
 
+import time
 from collections import Counter
 from hashlib import sha256
 from itertools import chain, zip_longest
@@ -380,13 +381,86 @@ def _program_review(a, b, changed):
     )
 
 
-def compare(ws, reference_path, readback_path, offset=0, limit=100, alignment_offset=None):
+def _resaved(ws, reference_path, readback_path, original, wait_ms):
+    """Wait for a stable independent file. An unchanged copy alone proves no IDE action."""
+    from .gr7 import Gr7File
+    from .workspace import read_file
+
+    left, right = (ws._resolve(name) for name in (reference_path, readback_path))
+    check(right != left and right.suffix.lower() == ".fpx", "重存验证需要独立的 .fpx 副本")
+    deadline = time.monotonic() + wait_ms / 1000
+    while True:
+        check(ws._resolve(readback_path) == right, "等待期间重存路径已变化")
+        try:
+            if right.is_file() and right.stat().st_size:
+                check(right.stat().st_nlink == 1 and not left.samefile(right), "重存验证要求独立文件")
+                first = read_file(right)
+                if digest(first) != original or time.monotonic() >= deadline:
+                    time.sleep(0.15)
+                    check(
+                        ws._resolve(readback_path) == right and right.stat().st_nlink == 1,
+                        "等待期间重存路径已变化",
+                    )
+                    if first == read_file(right):
+                        try:
+                            candidate = Gr7File(first, ws.fpx_provider)
+                            candidate.native()
+                        except ValueError:
+                            if time.monotonic() >= deadline:
+                                raise
+                        else:
+                            check(
+                                ws._resolve(reference_path) == left
+                                and digest(read_file(left)) == original,
+                                "重存期间原文件已变化，请重新建立基准",
+                            )
+                            return candidate
+        except (FileNotFoundError, PermissionError):
+            pass
+        remaining = deadline - time.monotonic()
+        check(remaining > 0, "尚未取得稳定的重存文件，可在 GR7 保存后重新核对")
+        time.sleep(min(0.2, remaining))
+
+
+def compare(
+    ws,
+    reference_path,
+    readback_path,
+    offset=0,
+    limit=100,
+    alignment_offset=None,
+    *,
+    resave_sha256=None,
+    wait_ms=0,
+):
     """Report positional differences without changing the loaded project or claiming provenance."""
     check(type(offset) is int and type(limit) is int, "offset 和 limit 须为整数")
     page((), offset, limit)
     if alignment_offset is not None:
         check(type(alignment_offset) is int and alignment_offset >= 0, "alignment_offset 须为非负整数")
     reference = ws.read(reference_path, gr7=True)
+    check(type(wait_ms) is int and 0 <= wait_ms <= 30000, "wait_ms 范围为 0..30000")
+    if resave_sha256 is not None:
+        check(reference.sha256 == resave_sha256, "重存基准摘要已变化")
+        readback = _resaved(ws, reference_path, readback_path, resave_sha256, wait_ms)
+        report = _compare_files(reference, readback, offset, limit, alignment_offset)
+        if report["same_binary"]:
+            status = "unchanged_copy"
+        elif not report["same_except_timestamps"]:
+            status = "content_changed"
+        elif report["same_timestamp_bytes"]:
+            status = "wrapper_only"
+        else:
+            status = "timestamps_only"
+        report["resave"] = dict(
+            status=status,
+            stable=True,
+            reference_preserved=True,
+            ide_execution_verified=False,
+            note="比较文件证据。副本相同无法证明重存，时间改变也不能证明由哪款软件写入。",
+        )
+        return report
+    check(not wait_ms, "等待重存需要 resave_sha256 基准摘要")
     readback = ws.read(readback_path, gr7=True)
     return _compare_files(reference, readback, offset, limit, alignment_offset)
 
@@ -516,8 +590,11 @@ def _compare_files(reference, readback, offset=0, limit=100, alignment_offset=No
         add(dict(kind="padding", reference=a.padding_bytes, readback=b.padding_bytes))
     if not same_except_times and total == counts["timestamps"]:
         add(dict(kind="file_bytes", reference=reference.sha256, readback=readback.sha256))
+    from .gr7_settings import readback_delta
+
     return dict(
         mode="gr7_readback",
+        system_register_changes=readback_delta(a, b),
         program_review=_program_review(a, b, changed),
         **(
             {"alignment": _alignment(a, b, alignment_offset, limit)}

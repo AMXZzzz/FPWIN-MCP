@@ -1,6 +1,6 @@
 # FPWIN-MCP | Panasonic FPWIN Pro 7 and FPWIN GR7
 
-> FPWIN-MCP v0.24.0 is a local MCP server for Panasonic PLC engineering. It provides offline project editing and a separate, optional MEWTOCOL service for physical PLC monitoring and controlled writes. The Windows x64 portable package includes Python.
+> FPWIN-MCP v0.25.0 is a local MCP server for Panasonic PLC engineering. It provides offline project editing and a separate, optional MEWTOCOL service for physical PLC monitoring and controlled writes. The Windows x64 portable package includes Python.
 > 松下 PLC 工程读写与实机通讯。Pro 7 支持原生 .pro 及未保护的 .sul，GR7 支持 .fpx 工程和 PB 编辑、离线仿真。独立 MEWTOCOL 服务支持实机 DT 读取、触点监视、按授权写入及回读。
 
 - [Capabilities and hardware verification](https://amxzzzz.github.io/FPWIN-MCP/capabilities/) distinguishes bench tests, offline simulation and unsupported operations.
@@ -9,12 +9,15 @@
 
 ## Scope and modes
 
-- [Stable release v0.24.0](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.24.0) includes nine synthetic demos. The Windows x64 portable build bundles Python. Source installs require Python 3.11+ and dependencies.
+- [Stable release v0.25.0](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.25.0) includes nine synthetic demos. The Windows x64 portable build bundles Python. Source installs require Python 3.11+ and dependencies.
 - The local stdio project server uses the name fpwin. Its get_project_status result identifies the active mode. The connected client's tools/list shows the tools available in that session.
-- In v0.24.0, read-only mode (--read-only) exposes 74 tools. Copy mode (--output with a separate directory) exposes 119 total, including the read-only tools. An inspection-only session hides editing tools. The project server does not connect to a PLC.
-- [中文工具索引](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引) · [English guide](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md) · [Synthetic demos](https://github.com/AMXZzzz/FPWIN-MCP/tree/v0.24.0/demo)
+- In v0.25.0, read-only mode (--read-only) exposes 81 tools. Copy mode (--output with a separate directory) exposes 129 total, including the read-only tools. Adding --pro7-ide to copy mode enables 136 tools in total. An inspection-only session hides editing tools. The project server does not connect to a PLC.
+- [中文工具索引](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引) · [English guide](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md) · [Synthetic demos](https://github.com/AMXZzzz/FPWIN-MCP/tree/v0.25.0/demo)
 
 ## FPWIN Pro 7
+
+- [v0.25.0 tool guide](https://github.com/AMXZzzz/FPWIN-MCP/blob/v0.25.0/docs/v025.md) covers get_project_snapshot for the full tree, source, declarations, tasks, DUTs and SFCs in one call. diagnose_pro7_file examines rejected external .pro copies without changing them.
+- inspect_pro7_batch, advance_pro7_batch and list_pro7_jobs manage up to 16 offline steps. The optional IDE workflow previews CSV changes with inspect_pro7_ide_import and submits them with import_pro7_ide_csv. The new confirmation path was tested with simulated windows.
 
 The object tree includes program organization units (POU), global variables (GVL), data unit types (DUT), tasks and sequential function charts (SFC).
 
@@ -28,11 +31,15 @@ The object tree includes program organization units (POU), global variables (GVL
 
 ## FPWIN GR7
 
+- get_gr7_system_registers and check_gr7_communication inspect stored settings and instruction references. On supported FP-XH T 32k copies, set_gr7_serial_ports edits COM0 to COM3 and set_gr7_retention stages retention boundaries. analyze_gr7_timing compares pulses and overwrites across program blocks.
+
 - [Native .fpx projects](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-020.md) — inspect_new_gr7_project plans a project from scratch. create_gr7_project, edit_gr7_program_block, splice_gr7_networks and edit_gr7_network support creation, PB changes and supported ladder edits. get_gr7_native_status reports local support. Complete file access requires a compatible backend. inspect_gr7_program_body can work on program blocks independently.
 - [Offline simulation](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-extra-ops.md) — trace_gr7_program and simulate_gr7_controller support scan traces, stepping, breakpoints and replay for supported instructions. [FP-XH serial simulation](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-offline-xh.md) uses an explicit model. Simulated I/O and timing do not verify hardware behavior.
 - [Readback comparison](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-readback.md) — compare_gr7_readback compares two saved files. Physical whole-project uploads and downloads still use the GR7 IDE.
 
 ## Separate services and local data
+
+- With --watch, monitor_mewtocol_variables accepts DT/SD bit positions and WX/WY/WR/WL words composed of authorized contacts. Its expected argument checks each sample. These additions were verified on the simulator.
 
 - [Manual search](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/offline-manual.md) uses locally indexed Panasonic Pro 7 help and GR7 guides for instructions, model support and source locations.
 - [MEWTOCOL](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/mewtocol.md) runs separately with explicit target and access settings. Depending on the transport and authorization it supports monitoring, DT backups, controlled writes and limited test-bench mode control. Its tools are outside the project server counts.

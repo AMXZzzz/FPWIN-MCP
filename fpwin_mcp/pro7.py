@@ -784,6 +784,9 @@ class Jobs:
         self.approval = Approval(approve_once) if approve_once is not None else None
         self.jobs = {}
         self._dialogs = {}
+        from .pro7_batch import Batches
+
+        self.batches = Batches(self)
 
     def status(self, job_id="", wait_seconds=0, diagnostic_offset=0, probe_components=False):
         check(not (job_id and probe_components), "诊断组件时请省略 job_id")
@@ -853,8 +856,8 @@ class Jobs:
             )
         return result
 
-    def start(self, operation, expected_sha256):
-        ws = self.ws
+    def start(self, operation, expected_sha256, *, workspace=None, batch=None):
+        ws = self.ws if workspace is None else workspace
         ws._writable()
         current = ws.opened
         check(not ws.dirty, "请先保存副本或撤销草稿")
@@ -874,6 +877,7 @@ class Jobs:
         try:
             check(idle(), "检测到正在运行的 Pro7，请先保存并关闭该会话")
             snap = Workspace(ws.roots, ws.output)
+            snap.fpx_provider = ws.fpx_provider
             snap.load(ws.path)
             check(snap.opened.sha256 == expected_sha256 and snap.libs == ws.libs, "源工程或库已变化")
             check(ws.output.resolve() == ws.output, "输出目录已变化")
@@ -905,6 +909,8 @@ class Jobs:
                     batch_plan=script.decode("ascii").splitlines(),
                     batch_locked=False,
                 )
+                if batch:
+                    info.update(batch)
                 future = Future()
                 if self.approval and self.approval.consume(operation, expected_sha256, snap.libs):
                     info["startup_confirmation"] = "armed"

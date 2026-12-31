@@ -116,7 +116,7 @@ def _output_fields(branch):
         or code in DT_STEPS
         or code in PRODUCTS
         or code in FLOAT_DT
-        or code == 11
+        or code in (11, 64, 73, 74, 159)
         or name in fpx_motion.MOTION,
         "该 F 指令尚不支持新建",
     )
@@ -130,6 +130,22 @@ def _output_fields(branch):
     elif code in DT_STEPS:
         parts.extend(_argument(text, 32, 16, ("DT",)) for text in args)
         direct_layout(code, [p[0] for p in parts[1:]])
+    elif code == 159:
+        check(args[2] in ("K0", "K1", "K2", "K3"), "F159 端口请选择 K0..K3")
+        parts.extend(
+            [
+                _argument(args[0], 32, 16, ("DT",)),
+                _argument(args[1], 32, 16, ("K",) if args[1] == "K0" else ("DT",)),
+                _argument(args[2], 32, 16, ("K",)),
+            ]
+        )
+    elif code in (64, 73, 74):
+        from . import fpx_text
+
+        check(all(isinstance(arg, str) for arg in args), "F64/F73/F74 操作数应为字符串")
+        fpx_text.layout(dict(mnemonic=name, operands=args))
+        kinds = (("H",), ("DT", "IDT"), ("DT", "IDT")) if code == 64 else (("DT",), ("H",), ("DT",))
+        parts.extend(_argument(arg, 32, 16, kind) for arg, kind in zip(args, kinds, strict=True))
     elif code == 11:
         parts.append(_argument(args[0], 32, 16, ("K",)))
         start, end = [_argument(arg, 32, 16, ("DT", "WR")) for arg in args[1:]]

@@ -302,7 +302,7 @@ def _text_form(code, cells):
             kinds[0] == (21, 0)
             and kinds[1] in ((21, 0), (40, 0x2000))
             and kinds[2] == (40, 0x2000)
-            and cells[2][0] in (1, 2)
+            and cells[2][0] in (0, 1, 2, 3)
             and (kinds[1][0] == 21 or not cells[1][0])
         )
     return False
@@ -493,7 +493,7 @@ def _ascii_record(group, words, literal):
             operands=["M" + literal, f"DT{dst}"],
             ascii_literal=literal,
             string_index=group[1][0],
-            fields=[],
+            fields=[dict(index=2, cell=2, start=13, size=2)],
         )
 
 
@@ -532,7 +532,9 @@ def _record(group, words=None, *, logic=None, literal=None):
             (
                 d == 21
                 and flags not in (0, 0x100, 0x150)
-                and (name not in ("F0", "CMP") or any(_signed_k16(c[0], c[3], c[5]) for c in group))
+                and (
+                    name not in ("F0", "CMP", "F64") or any(_signed_k16(c[0], c[3], c[5]) for c in group)
+                )
             )
             or (_signed_k16(v, d, flags) and not signed_operand_allowed(name, group))
             or _signed_k32(v, d, flags)
@@ -545,9 +547,19 @@ def _record(group, words=None, *, logic=None, literal=None):
         data.extend(block)
     if len(data) > expected:
         return None
-    if name in ("F64", "F73", "F74", "F159") or (name == "F6" and operands[1] == "H22"):
+    if name in ("F64", "F73", "F74"):
+        from . import fpx_text
+
+        # Unsupported control words can still round-trip verbatim.
+        try:
+            fpx_text.layout(dict(mnemonic=name, operands=operands))
+        except ValueError:
+            spans = []
+    if name == "F6" and operands[1] == "H22":
         spans = []
     if name == "F159":
+        if operands[1] == "K0":
+            spans = [span for span in spans if span["index"] != 2]
         meta.update(port=int(operands[-1][1:]), communication_boundary=True)
     if name == "F6" and operands[1] == "H22":
         meta["execution_limit"] = "源数位超出单字。仅 offline_model=fp_xh 按源字内回绕假设执行"
@@ -974,6 +986,21 @@ def set_operand(native, name, number, offset, index, operand):
         )
     if item["mnemonic"] in ("F32", "F33") and index == 2:
         check(dev not in (40, 42) or value, "F32/F33 常量除数不能为零")
+    if item["mnemonic"] in ("F64", "F73", "F74"):
+        from . import fpx_text
+
+        args = item["operands"].copy()
+        args[index - 1] = field(value, dev, flags)
+        fpx_text.layout(dict(mnemonic=item["mnemonic"], operands=args))
+    if item["mnemonic"] == "F95":
+        from .fpx_motion import PROFILES
+
+        check(
+            value + 6 <= (32765 if native.profile in PROFILES else 65536), "F95 目标需要六个连续 DT 字"
+        )
+    if item["mnemonic"] == "F159" and index == 3:
+        check(0 <= value <= 3, "F159 端口仅允许 K0..K3")
+        item["port"] = value
     if item["mnemonic"] in fpx_catalog.SPECIAL | fpx_catalog.FLOATS:
         args = item["operands"].copy()
         args[index - 1] = field(value, dev, flags)

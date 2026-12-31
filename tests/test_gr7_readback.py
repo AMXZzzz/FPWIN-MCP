@@ -43,6 +43,33 @@ class TestGR7Readback(unittest.TestCase):
             path.write_bytes(_encode(bytes(data), self.ws.fpx_provider))
             self.paths.append(str(path))
 
+    def test_resave_requires_stable_independent_file_and_pinned_source(self):
+        a = body()
+        self.save(a, a)
+        key = self.ws.read(self.paths[0], gr7=True).sha256
+
+        def review():
+            return compare(self.ws, *self.paths, resave_sha256=key)["resave"]
+
+        self.assertEqual(review()["status"], "unchanged_copy")
+        with self.assertRaises(ValueError):
+            compare(self.ws, self.paths[0], self.paths[0], resave_sha256=key)
+        with self.assertRaises(ValueError):
+            compare(self.ws, *self.paths, resave_sha256="wrong")
+        with self.assertRaises(ValueError):
+            compare(self.ws, *self.paths, wait_ms=1)
+        b = a.copy()
+        b[398:416] = b"2026/01/0112:00:00"
+        self.save(a, b)
+        self.assertEqual(review()["status"], "timestamps_only")
+        self.save(a, body(dict(contacts=["R1"], coil="R3")))
+        report = review()
+        self.assertFalse(report["ide_execution_verified"])
+        self.assertEqual(report["status"], "content_changed")
+        Path(self.paths[1]).unlink()
+        with self.assertRaisesRegex(ValueError, "稳定"):
+            review()
+
     def test_identical_and_timestamp_only(self):
         a = body()
         self.save(a, a)

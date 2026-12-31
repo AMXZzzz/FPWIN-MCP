@@ -127,13 +127,21 @@ def inventory(query=""):
             )
         elif code in (64, 73, 74, 95, 159):
             item["note"] = {
-                64: "H 控制字、两个 DT 块，比较结果在 R900B。",
+                64: "H 控制字、两个直接或变址 DT 块，比较结果在 R900B。变址需提供对应 I 寄存器。",
                 73: "DT、H、DT，模拟正向 1..4 字节。",
                 74: "DT、H、DT，模拟正向 2/4/6/8 个字符。",
-                95: "保留 12 个可打印 ASCII 字符和字符串索引，输出 6 个 DT 字。",
-                159: "保留 DT、DT/K0、K1/K2 报文边界。无串口执行或隐式应答。",
+                95: "固定保留 12 个 ASCII 字符及字符串索引，允许修改连续 6 字的 DT 目标起点。",
+                159: "DT、DT/K0、K0..K3。可新建或整网重画，fp_xh 模型离线模拟四个端口，需显式提供应答。",
             }[code]
-            item["editable_operands"] = []
+            if code == 159:
+                item["offline_model"] = True
+                item["requires_offline_model"] = "fp_xh"
+            item["parallel_authoring"] = code != 95
+            item["editable_operands"] = [2] if code == 95 else [1, 2, 3]
+            if code != 95:
+                item["edit_scope"] = (
+                    "只改已核对的同类同宽操作数。F64 保持变址前缀。F159 的固定 K0 长度不可改，以实际网络中返回的可编辑字段为准。"
+                )
         rows.append(item)
     return result | dict(items=rows)
 

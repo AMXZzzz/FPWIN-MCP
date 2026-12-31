@@ -159,19 +159,9 @@ def _source(p, name):
     return obj["id"], obj["name"], obj["language"], p.sources[obj["id"]]
 
 
-def inspect(p, view="overview", name="", offset=0, limit=100):
-    check(view in VIEWS, "未知视图 " + view)
-    entries = list(p.entries.values())
-    details = getattr(p, "task_details", [])
-    info = dict(format=p.format, version=p.version, plc=p.plc, sha256=p.sha256, view=view)
-    if view in ("container", "container_strings"):
-        from .container_report import report
-
-        check(p.format == "pro", "底层容器报告仅适用于 .pro")
-        return info | report(p.binary, offset, limit, strings=view == "container_strings", query=name)
+def task_rows(p):
     if getattr(p, "export_metadata", None):
-        info["configuration"] = p.export_metadata
-        details = [
+        return [
             dict(
                 id=i,
                 name=title,
@@ -183,6 +173,21 @@ def inspect(p, view="overview", name="", offset=0, limit=100):
             )
             for i, (title, (single, interval, priority)) in enumerate(p.exported_tasks.items(), 1)
         ]
+    return getattr(p, "task_details", [])
+
+
+def inspect(p, view="overview", name="", offset=0, limit=100):
+    check(view in VIEWS, "未知视图 " + view)
+    entries = list(p.entries.values())
+    details = task_rows(p)
+    info = dict(format=p.format, version=p.version, plc=p.plc, sha256=p.sha256, view=view)
+    if view in ("container", "container_strings"):
+        from .container_report import report
+
+        check(p.format == "pro", "底层容器报告仅适用于 .pro")
+        return info | report(p.binary, offset, limit, strings=view == "container_strings", query=name)
+    if getattr(p, "export_metadata", None):
+        info["configuration"] = p.export_metadata
     if getattr(p, "configuration_only", False):
         info.update(inspection_only=True, configuration_only=True, has_program_source=False)
         check(

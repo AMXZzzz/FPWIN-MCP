@@ -3,39 +3,12 @@
 import asyncio
 import json
 import os
-import sys
-from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-
 from fpwin_mcp import COPY_MODE_TOOLS, __version__
+from fpwin_mcp._verify import client
 from fpwin_mcp.project import check
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-@asynccontextmanager
-async def client(module, *args):
-    flags = ["-I"] if sys.flags.isolated else []
-    params = StdioServerParameters(
-        command=sys.executable,
-        args=[*flags, "-B", "-X", "utf8", "-m", module, *map(str, args)],
-        cwd=ROOT,
-    )
-    async with stdio_client(params) as io, ClientSession(*io) as session:
-        check((await session.initialize()).serverInfo.version == __version__, "version mismatch")
-        tools = {t.name for t in (await session.list_tools()).tools}
-
-        async def call(name_, **kwargs):
-            result = await session.call_tool(name_, kwargs)
-            if result.isError or result.structuredContent is None:
-                raise RuntimeError(f"{name_}: {result.content}")
-            return result.structuredContent
-
-        yield tools, call
 
 
 async def exercise(root):

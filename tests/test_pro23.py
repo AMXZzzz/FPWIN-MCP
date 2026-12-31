@@ -60,7 +60,7 @@ class Pro23(unittest.TestCase):
             "L(1,3,3,3);",
             "L(5,3,7,3);",
             "L(9,3,19,3);",
-            "B(B_VARIN,,INT#123,",
+            "B(B_VARIN,,123,",
         ]:
             self.assertIn(part, text)
         self.assertEqual(text.count("E_MOVE!"), 3)

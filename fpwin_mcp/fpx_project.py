@@ -339,8 +339,9 @@ def _prepare(spec, provider=None):
     """Build and verify the in-memory project without opening a file backend."""
     check(
         isinstance(spec, dict)
-        and spec.keys() <= {"model", "programs", "io_comments", "aligned_padding"},
-        "只支持 model、programs、io_comments 和 aligned_padding",
+        and spec.keys()
+        <= {"model", "programs", "io_comments", "aligned_padding", "serial_ports", "retention"},
+        "只支持 model、programs、io_comments、serial_ports、retention 和 aligned_padding",
     )
     model = spec.get("model", "FP0R_C32CTT23")
     check(isinstance(model, str) and model in MODELS, "新建机型请选择 " + "、".join(MODELS))
@@ -359,7 +360,16 @@ def _prepare(spec, provider=None):
         blocks.append(block)
     _check_blocks(blocks)
     comments = _address_table(spec.get("io_comments", {}))
-    data = _assemble(profile, blocks, defaults(profile), comments)
+    settings = defaults(profile)
+    if "serial_ports" in spec:
+        from .gr7_settings import configure
+
+        settings[1], _ = configure(profile, settings[1], spec["serial_ports"])
+    if "retention" in spec:
+        from .gr7_settings import configure_retention
+
+        settings[1], retention_report = configure_retention(profile, settings[1], spec["retention"])
+    data = _assemble(profile, blocks, settings, comments)
     alignment = spec.get("aligned_padding", 16)
     check(type(alignment) is int and alignment in (0, 16), "aligned_padding 仅可选 0 或 16")
     if alignment == 0 and len(data) - HEADER - integer(data, 422, 4) == 16:
@@ -409,6 +419,14 @@ def _prepare(spec, provider=None):
         template_required=False,
         note="普通离线工程，使用机型默认设置，仅含指定的注释。需兼容的完整文件后端封装。请在 GR7 核对容量、执行顺序、地址与硬件配置。",
     )
+    if "serial_ports" in spec:
+        from .gr7_settings import typed
+
+        report["serial_ports"] = typed(prepared)
+    if "retention" in spec:
+        report["retention"] = retention_report
+    if "serial_ports" in spec or "retention" in spec:
+        report["note"] = "已应用指定的系统设置，其他设置来自机型默认值。请在 GR7 核对。"
     return report, prepared, data
 
 
@@ -448,6 +466,9 @@ def export_spec(native, *, include_report=False):
         programs.append(dict(name=block.names[0], enabled=block.enabled, networks=networks))
     comments = {addr(*key): value[1][0] for key, value in native.comments.items()}
     spec = dict(model=models[native.profile], programs=programs, io_comments=comments)
+    from .gr7_settings import exported
+
+    spec.update(exported(native, defaults(native.profile)[1]))
     if native.padding_bytes == 0:
         spec["aligned_padding"] = 0
     preview, _ = plan(spec)

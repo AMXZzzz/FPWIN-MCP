@@ -19,6 +19,9 @@ from tests.test_manual import ET, FP7, TOPIC, make_gr7, make_help
 
 ROOT = Path(__file__).resolve().parents[1]
 EDIT = {
+    "advance_pro7_batch",
+    "set_gr7_serial_ports",
+    "set_gr7_retention",
     "save_variable_csv",
     "save_pro7_hardware",
     "create_pro7_project",
@@ -66,6 +69,9 @@ EDIT = {
     "discard_changes",
 }
 READ = {
+    "check_gr7_communication",
+    "get_gr7_system_registers",
+    "analyze_gr7_timing",
     "compare_gr7_readback",
     "inspect_axis_configuration",
     "simulate_axis_motion",
@@ -83,6 +89,8 @@ READ = {
     "inspect_pro7_variables",
     "export_variable_csv",
     "inspect_project_structure",
+    "get_project_snapshot",
+    "diagnose_pro7_file",
     "get_dut_structure",
     "get_sfc_chart",
     "inspect_pro7_downgrade",
@@ -93,6 +101,8 @@ READ = {
     "get_gr7_native_status",
     "get_gr7_steps",
     "get_pro7_status",
+    "list_pro7_jobs",
+    "inspect_pro7_batch",
     "get_gr7_program",
     "inspect_gr7_program_body",
     "inspect_gr7_batch",

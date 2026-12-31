@@ -32,7 +32,7 @@ class ProcessState:
     clearing pass, while held bits and edge history survive a skipped process.
     """
 
-    def __init__(self, program, previous=None):
+    def __init__(self, program, previous=None, *, across_blocks=False):
         self.defined = set()
         targets = set()
         inside = False
@@ -52,17 +52,18 @@ class ProcessState:
                 if m == "SSTP":
                     n = int(op["operands"][0])
                     check(n not in self.defined, "步进起点编号重复")
-                    check(not inside or owner == pb, "步进区域不能跨 PB")
+                    check(across_blocks or not inside or owner == pb, "步进区域不能跨 PB")
                     self.defined.add(n)
                     inside = True
                     owner = pb
                 elif m == "STPE":
-                    check(inside and owner == pb, "STPE 缺少同一 PB 的 SSTP")
+                    check(inside and (across_blocks or owner == pb), "STPE 缺少同一 PB 的 SSTP")
                     inside = False
                 elif m == NEXT:
                     targets.add(int(op["operands"][0]))
         check(not inside and (not has_steps or self.defined), "步进区域未闭合")
-        check(targets <= self.defined, "步进转换目标未定义或不在所选 PB 内")
+        self.unresolved = sorted(targets - self.defined)
+        check(across_blocks or not self.unresolved, "步进转换目标未定义或不在所选 PB 内")
         self.active = set()
         self.pending = set()
         self.initial = set()
@@ -104,6 +105,7 @@ class ProcessState:
     def apply(self, op):
         if op["mnemonic"] == NEXT:
             target = int(op["operands"][0])
+            check(target in self.defined, f"NSTL {target} 无已启用的 SSTP，停止本次扫描")
             if self.current is not None:
                 check(target != self.current, "自跳转的时序尚未核实")
                 self.pending.add(self.current)

@@ -66,7 +66,8 @@ class Conversions(unittest.TestCase):
         self.assertTrue(report["can_save"])
         self.assertEqual(q.version, "7.7.4.0")
         for value in values:
-            self.assertIn(f"B(B_VARIN,,{value},", q.sources[3])
+            expected = "-23" if value == "INT#-23" else value
+            self.assertIn(f"B(B_VARIN,,{expected},", q.sources[3])
         for target in ("ELSE", "TRUE", "END_FOR"):
             report, q, _ = downgrade.plan(Project(sample(mixed(f"{target} := 16#FF;"))), {}, None)
             self.assertFalse(report["can_save"])
@@ -81,6 +82,8 @@ class Conversions(unittest.TestCase):
             "WORD#-1",
             "REAL#1.2E-",
             "INT#1.2",
+            "INT#32768",
+            "INT#-32769",
             "1__0",
             "16#AA,5",
             "f(x)",

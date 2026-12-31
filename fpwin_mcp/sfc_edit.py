@@ -29,6 +29,7 @@ OPS = {
     "move_pair": (8,),
     "move_segment": (8,),
     "transfer_segment": (8,),
+    "exchange_segments": (8,),
     "reorder_segment": (8,),
     "remove_pair": (8,),
     "set_body": (2, 6, 8),
@@ -260,6 +261,53 @@ def _reorder_branches(nodes, split, order):
     return dict(order=order.copy(), before=list(heads.values()), after=[heads[k] for k in order])
 
 
+def _exchange_segments(nodes, first, other, count, other_count):
+    """Exchange complete runs in two sibling branches without moving the buses."""
+    paths = _lane_paths(nodes)
+
+    def run(head, size):
+        check(type(head) is int and head in nodes and nodes[head]["type_code"] == 8, "片段须从转移开始")
+        check(type(size) is int and 1 <= size <= len(nodes) // 2, "请指定有效的片段长度")
+        prev = nodes[head]["previous"]
+        check(prev in nodes and nodes[prev]["type_code"] == 6, "片段前须保留一个支路步")
+        ids = []
+        cur = head
+        for _ in range(size):
+            check(cur in nodes and nodes[cur]["type_code"] == 8, "不能跨分支、标签或汇合点")
+            step = nodes[cur]["next"]
+            check(step in nodes and nodes[step]["type_code"] == 6, "片段需要成对的转移和步")
+            ids.extend((cur, step))
+            cur = nodes[step]["next"]
+        check(cur in nodes and nodes[cur]["type_code"] == 8, "末步后须保留一个支路转移")
+        check(all(paths[n] == paths[head] for n in (prev, *ids, cur)), "不能跨不同的支路")
+        return prev, ids, cur
+
+    a, left, b = run(first, count)
+    c, right, d = run(other, other_count)
+    src, dst = paths[first], paths[other]
+    check(
+        src and dst and src[:-1] == dst[:-1] and src[-1][0] == dst[-1][0] and src[-1][1] != dst[-1][1],
+        "片段必须位于同组不同的兄弟支路",
+    )
+    moved = set(left + right)
+    check(
+        not any(n.get("target") in moved for n in nodes.values() if n["type_code"] in (9, 10)),
+        "不交换被跳转或标签引用的片段",
+    )
+    for prev, run_ids, tail in ((a, right, b), (c, left, d)):
+        nodes[prev]["next"], nodes[run_ids[0]]["previous"] = run_ids[0], prev
+        nodes[run_ids[-1]]["next"], nodes[tail]["previous"] = tail, run_ids[-1]
+    expected = paths | dict.fromkeys(left, dst) | dict.fromkeys(right, src)
+    check(_lane_paths(nodes) == expected, "交换后其他图元所属支路异常")
+    return dict(
+        other=other,
+        split=src[-1][0],
+        lanes=[src[-1][1], dst[-1][1]],
+        before=[left, right],
+        after=[right, left],
+    )
+
+
 def _check_redirect(nodes, jump, scope="backward"):
     """A backward jump must neither enter nor leave a sibling path.
 
@@ -402,6 +450,7 @@ def graph(p, e, changes):
             "move_pair": {"after_step"},
             "move_segment": {"after_step", "count"},
             "transfer_segment": {"after_step", "count"},
+            "exchange_segments": {"other", "count", "other_count"},
             "reorder_segment": {"order"},
             "remove_pair": set(),
             "swap_branches": {"other"},
@@ -509,6 +558,12 @@ def graph(p, e, changes):
                 actions=_actions(p, body, item.get("actions", [])),
             )
             detail.update(transition=a, step=b, after=name, condition=nodes[a]["name"])
+        elif op == "exchange_segments":
+            detail.update(
+                _exchange_segments(
+                    nodes, i, item.get("other"), item.get("count"), item.get("other_count")
+                )
+            )
         elif op == "reorder_segment":
             # Reconnect complete (incoming transition, step) pairs within one linear lane.
             order = item.get("order")

@@ -15,7 +15,7 @@ from .fpx_parallel import CONTACTS
 from .fpx_runtime import TIMED
 from .fpx_trace import COMPARE, DATA, IN_PLACE, _layout, _value
 from .fpx_words import INDEX, INDEXED, WR, dt, relay_bits, signed, span
-from .mewtocol import AUX
+from .mewtocol import AUX, _point
 from .project import check
 
 BIT = re.compile(r"[RXYL][0-9]{0,3}[0-9A-F]")
@@ -619,9 +619,39 @@ def ladder(
     )
 
 
-def variables(monitor, fields, samples=1, interval_ms=500):
+CONTACT_WORD = re.compile(r"W([XYRL])(0|[1-9][0-9]{0,2})")
+WORD_BIT = re.compile(r"((?:DT|SD)(?:0|[1-9][0-9]{0,4}))\.([0-9]|1[0-5])")
+
+
+def _expected_values(expected, mapping):
+    check(
+        isinstance(expected, dict) and expected and expected.keys() <= mapping.keys(),
+        "expected 只能包含已请求的变量，至少一项",
+    )
+    normalized = {}
+    for name, value in expected.items():
+        kind = mapping[name][0]
+        if kind == "BOOL":
+            check(type(value) is bool, "BOOL 期望值须为布尔值")
+        else:
+            check(
+                type(value) is int or (kind == "REAL" and type(value) is float),
+                f"{name} 的期望值类型错误",
+            )
+            fmt = "<" + TYPES[kind]
+            try:
+                value = struct.unpack(fmt, struct.pack(fmt, value))[0]
+            except (OverflowError, struct.error) as exc:
+                raise ValueError(f"{name} 期望值超出 {kind} 范围") from exc
+            check(kind != "REAL" or math.isfinite(value), "REAL 期望值须有限")
+        normalized[name] = value
+    return normalized
+
+
+def variables(monitor, fields, samples=1, interval_ms=500, expected=None):
     check(isinstance(fields, dict) and 1 <= len(fields) <= 64, "需要 1..64 个变量")
     mapping = {}
+    contacts = {}
     for label, pair in fields.items():
         check(
             isinstance(label, str)
@@ -632,7 +662,16 @@ def variables(monitor, fields, samples=1, interval_ms=500):
             "用变量名映射到 [地址,类型]",
         )
         addr, kind = pair
-        if kind == "BOOL":
+        bit = None
+        packed = CONTACT_WORD.fullmatch(addr)
+        if packed:
+            check(kind in ("INT", "UINT"), "触点字仅支持 INT 或 UINT")
+            prefix = packed[1] + (packed[2] if packed[2] != "0" else "")
+            keys = [prefix + digit for digit in "0123456789ABCDEF"]
+        elif part := WORD_BIT.fullmatch(addr):
+            check(kind == "BOOL", "字内位请用 BOOL")
+            keys, bit = [part[1]], int(part[2])
+        elif kind == "BOOL":
             check(BIT.fullmatch(addr) or TIMED_CONTACT.fullmatch(addr), "BOOL 仅支持 X/Y/R/L/T/C")
             keys = [addr]
         elif AUX.fullmatch(addr):
@@ -644,32 +683,57 @@ def variables(monitor, fields, samples=1, interval_ms=500):
             keys = [
                 word[1] + str(int(word[2]) + i) for i in range(struct.calcsize("<" + TYPES[kind]) // 2)
             ]
-        mapping[label] = (kind, keys)
-    points = list(dict.fromkeys(p for _, names in mapping.values() for p in names))
+        if packed or (kind == "BOOL" and bit is None):
+            keys = [contacts.setdefault(_point(key), key) for key in keys]
+        mapping[label] = (kind, keys, bit, bool(packed))
+    if expected is not None:
+        expected = _expected_values(expected, mapping)
+    points = list(dict.fromkeys(p for _, names, _, _ in mapping.values() for p in names))
     trace = monitor.trend(points, samples, interval_ms)
     for sample in trace["samples"]:
         values = sample["values"]
         data = {}
-        for name, (kind, keys) in mapping.items():
-            if kind == "BOOL":
+        for name, (kind, keys, bit, packed) in mapping.items():
+            if packed:
+                word = sum(int(values[key]) << i for i, key in enumerate(keys))
+                data[name] = word - 65536 if kind == "INT" and word >= 32768 else word
+            elif bit is not None:
+                data[name] = bool(values[keys[0]] & (1 << bit))
+            elif kind == "BOOL":
                 data[name] = values[keys[0]]
             else:
                 raw = b"".join(values[k].to_bytes(2, "little") for k in keys)
                 val = struct.unpack("<" + TYPES[kind], raw)[0]
                 data[name] = val if kind != "REAL" or math.isfinite(val) else None
         sample["variables"] = data
+        if expected is not None:
+            sample["differences"] = {
+                key: dict(expected=value, actual=data[key])
+                for key, value in expected.items()
+                if value != data[key]
+            }
+            sample["verified"] = not sample["differences"]
+    if expected is not None:
+        trace.update(
+            expected=expected,
+            verified=bool(trace["samples"]) and all(row["verified"] for row in trace["samples"]),
+        )
     return trace | dict(
-        fields=fields, note="低字在前。保留原始点值，非有限 REAL 显示 null。多帧读数不保证同时。"
+        fields=fields,
+        note="低字在前。字内位按十进制 0..15，触点字由 16 个授权触点分帧合成。REAL 按单精度比较，非有限值显示 null。多帧读数不保证同时。",
     )
 
 
 def register(app, monitor, read):
     @app.tool(annotations=read)
     def monitor_mewtocol_variables(
-        fields: dict[str, list[str]], samples: StrictInt = 1, interval_ms: StrictInt = 500
+        fields: dict[str, list[str]],
+        samples: StrictInt = 1,
+        interval_ms: StrictInt = 500,
+        expected: dict | None = None,
     ) -> dict[str, object]:
-        """变量名映射到 [地址,类型]，支持 BOOL、INT、UINT、DINT、UDINT、REAL。只读取启动时授权范围。"""
-        return variables(monitor, fields, samples, interval_ms)
+        """变量名映射到 [地址,类型]。DT/SD 支持 INT、UINT、DINT、UDINT、REAL 或用 DT100.15 读 BOOL。WX/WY/WR/WL 按 16 个授权触点合成 INT/UINT。SV/EV/I 读单字，X/Y/R/L/T/C 读 BOOL。expected 按变量名逐样本比对。"""
+        return variables(monitor, fields, samples, interval_ms, expected)
 
     if monitor.target.contacts or monitor.target.read_dt or monitor.target.read_aux:
 

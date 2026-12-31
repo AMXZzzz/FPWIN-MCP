@@ -43,6 +43,10 @@ def check_grid(profile, grid):
         name = f"F{cell[0]}"
         if name in XH_MOTION:
             check(profile in PROFILES, "定位指令仅使用 FP-XH 表设置模式")
+        elif name == "F159":
+            check((index + 4) * CELL.size <= len(grid), "F159 缺少端口")
+            port = CELL.unpack_from(grid, (index + 3) * CELL.size)[0]
+            check(port in (1, 2) or profile in PROFILES, "F159 COM0/3 仅在 FP-XH 布局验证")
         elif name in PULSE:
             check((index + 3) * CELL.size <= len(grid), f"{name} 缺少操作数")
             source, channel = (CELL.unpack_from(grid, (index + i) * CELL.size) for i in (1, 2))

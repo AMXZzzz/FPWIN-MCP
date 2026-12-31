@@ -9,6 +9,8 @@ demo/*.asc -text whitespace=cr-at-eol
 *.png binary
 docs/index.html export-ignore
 docs/en export-ignore
+docs/capabilities export-ignore
+docs/llms.txt export-ignore
 docs/assets/* export-ignore
 docs/assets/readme-mark.svg -export-ignore
 docs/assets/readme-header.svg -export-ignore

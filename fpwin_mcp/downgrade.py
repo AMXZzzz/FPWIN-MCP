@@ -36,9 +36,10 @@ LITERAL = re.compile(r"'(?:\$[^\r\n]|[^'\r\n$])*'")
 LABEL = re.compile(r"(?m)^[ \t]*NETWORK_LABEL[ \t]*:=[ \t]*(.*?)[ \t]*;[ \t]*\r?$")
 REFERENCE = r"[^\W\d]\w*(?:(?:\.[^\W\d]\w*)|(?:\[(?:[0-9]+|[^\W\d]\w*)\]))*"
 ASSIGN = re.compile(rf"({REFERENCE})\s*:=\s*(.+)", re.S)
-# Preserve token spelling, base and type in the ladder input field. Reject
-# partial literal prefixes, separators and signs inside unsigned typed values.
+# Preserve typed expressions except for a standalone signed INT literal,
+# which the legacy LD E_MOVE input rejects in its typed decimal spelling.
 DIGITS = r"[0-9](?:_?[0-9])*"
+DECIMAL_INT = re.compile(rf"INT#([+-]?{DIGITS})", re.I)
 NUMBER = rf"{DIGITS}(?:\.{DIGITS})?(?:[Ee][+-]?{DIGITS})?"
 BASED = r"(?:2#[01](?:_?[01])*|8#[0-7](?:_?[0-7])*|16#[a-f0-9](?:_?[a-f0-9])*)"
 ATOM = re.compile(
@@ -95,6 +96,10 @@ def _expression(text, indices=()):
                 continue
             elif atom := ATOM.match(text, pos):
                 if RESERVED.fullmatch(atom[0]) or not _indices(atom[0], indices):
+                    return False
+                if (literal := DECIMAL_INT.fullmatch(atom[0])) and not -32768 <= int(
+                    literal[1]
+                ) <= 32767:
                     return False
                 needs_value = sign = False
                 pos = atom.end()
@@ -155,7 +160,7 @@ def _statements(code, bools, local_names=()):
             branch = re.fullmatch(r"IF\s+(.+?)\s+THEN\s+(.+)", statement, re.I | re.S)
             check(branch, "IF 需要条件和赋值")
             terms = re.split(r"\s+AND\s+", branch[1], flags=re.I)
-            check(len(terms) <= 3, "条件赋值最多串联三个触点")
+            check(len(terms) <= 4, "条件赋值最多串联四个触点")
             for t in terms:
                 term = re.fullmatch(r"(NOT\s+)?([^\W\d]\w*)", t, re.I)
                 check(
@@ -165,6 +170,11 @@ def _statements(code, bools, local_names=()):
                     "条件仅支持本 POU 的 BOOL 或直接 X0..XF、Y0..YF、R0..RF",
                 )
                 guard.append((term[2], "N" if term[1] else ""))
+            if len(guard) == 4:
+                check(
+                    all(key.casefold() in local_names for key, _ in guard),
+                    "四触点条件仅支持未绑定地址的局部 BOOL",
+                )
             statement = branch[2].strip()
             true_arm = [statement]
             false_arm = []
@@ -227,6 +237,8 @@ def _moves(block, number, indices=(), bools=(), local_names=()):
                 ATOM.fullmatch(expr) and "[" not in expr + target,
                 "条件赋值只接受无下标的简单变量或常量，不提前求值表达式",
             )
+        if literal := DECIMAL_INT.fullmatch(expr):
+            expr = str(int(literal[1]))
         contacts = []
         lines = ["L(1,0,1,5);"]
         end = 1
@@ -235,7 +247,9 @@ def _moves(block, number, indices=(), bools=(), local_names=()):
             contacts.append(f"B(B_CONTACT,,{operand},{start},2,{start + 2},4,{flag});")
             lines.append(f"L({end},3,{start},3);")
             end = start + 2
-        lines.append(f"L({end},3,19,3);")
+        # Leave a full slot between the last contact and the data input.
+        x = max(19, end + 6)
+        lines.append(f"L({end},3,{x},3);")
         drawing = "".join(s + "\r\n" for s in contacts)
         wires = "".join(s + "\r\n" for s in lines)
         # Pro7 canonicalises generated titles like "ST 2" to "ST2" on save.
@@ -249,9 +263,9 @@ def _moves(block, number, indices=(), bools=(), local_names=()):
             "        NETWORK_HEIGHT := 5 ;\r\n"
             "        NETWORK_BODY\r\n"
             f"{drawing}"
-            "B(B_F,E_MOVE!,,19,1,25,5,,?DEN?D?AENO?C);\r\n"
-            f"B(B_VARIN,,{expr},17,3,19,5,);\r\n"
-            f"B(B_VAROUT,,{target},25,3,27,5,);\r\n"
+            f"B(B_F,E_MOVE!,,{x},1,{x + 6},5,,?DEN?D?AENO?C);\r\n"
+            f"B(B_VARIN,,{expr},{x - 2},3,{x},5,);\r\n"
+            f"B(B_VAROUT,,{target},{x + 6},3,{x + 8},5,);\r\n"
             f"{wires}"
             "        END_NETWORK_BODY\r\n    END_NET_WORK"
         )

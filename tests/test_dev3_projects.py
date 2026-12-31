@@ -125,7 +125,7 @@ class Charts(unittest.TestCase):
                         continue
                     src = re.search(r"B\(B_VARIN,,([^,]+),", net[0])[1]
                     dst = re.search(r"B\(B_VAROUT,,([^,]+),", net[0])[1]
-                    mem[dst] = int(src[4:]) if src.startswith("INT#") else mem[src]
+                    mem[dst] = int(src) if src.isdecimal() else mem[src]
                     writes.append(dst)
                 passed = (r or a) and not b
                 value = (1 if a else 2) if passed else (3 if r ^ b else 4)

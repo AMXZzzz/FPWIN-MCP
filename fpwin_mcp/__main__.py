@@ -87,7 +87,9 @@ def main():
     parser.add_argument("--output", type=Path, help="副本输出目录，写入模式必需")
     parser.add_argument("--read-only", action="store_true", help="隐藏所有修改和保存工具")
     parser.add_argument(
-        "--pro7-ide", action="store_true", help="在副本模式额外启用隔离的 Pro7 窗口和原生 CSV 导出"
+        "--pro7-ide",
+        action="store_true",
+        help="副本模式额外启用 Pro7 隔离窗口、变量 CSV 导出、预览、导入和复核",
     )
     parser.add_argument(
         "--approve-pro7-once",

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from fpwin_mcp import COPY_MODE_TOOLS, __version__
+from fpwin_mcp import IDE_MODE_TOOLS, __version__
 from fpwin_mcp.new_project import plan
 from fpwin_mcp.project import Project, check
 
@@ -82,7 +82,7 @@ SECTION;PLC_CONFIG
     async with client(
         "fpwin_mcp", "--root", root, "--output", root / "copies", "--pro7-ide", "--fpx-profile", param
     ) as (tools, call):
-        check(len(tools) == COPY_MODE_TOOLS + 5, "IDE tool registration")
+        check(len(tools) == IDE_MODE_TOOLS, "IDE tool registration")
         check((await call("get_pro7_windows"))["state"] == "idle", "unexpected IDE session")
         await call("open_project", path=str(source))
         csv_args = dict(owner="*", csv_path="Vars.csv")

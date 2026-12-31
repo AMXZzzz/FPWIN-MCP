@@ -4,10 +4,9 @@ import re
 
 from .project import check
 
-# The legacy E_MOVE layout has room for three serial contacts.
-# Each bit of an 8-bit mask represents one assignment of three stable guards.
-ALL = 0xFF
-MASKS = (0xF0, 0xCC, 0xAA)
+# One bit per assignment of four stable local guards.
+ALL = 0xFFFF
+MASKS = (0xFF00, 0xF0F0, 0xCCCC, 0xAAAA)
 CONTROL = re.compile(r"\b(?:IF|THEN|ELSIF|ELSE|END_IF)\b|;", re.I)
 TOKEN = re.compile(r"[^\W\d]\w*|[()]")
 
@@ -42,7 +41,7 @@ def _condition(expr, names, allowed):
             "复合条件仅允许未绑定地址的本地 BOOL",
         )
         names.setdefault(key, item)
-        check(len(names) <= 3, "同一条件块最多 3 个局部 BOOL")
+        check(len(names) <= len(MASKS), "同一条件块最多 4 个局部 BOOL")
         return MASKS[list(names).index(key)]
 
     def parse(minimum):
@@ -71,7 +70,7 @@ def _guards(mask, names, domain=ALL, path=()):
             for choice, flag in ((high, ""), (ALL ^ high, "N")):
                 yield from _guards(mask, names, domain & choice, (*path, (name, flag)))
             return
-    raise ValueError("条件无法展开为三个串联触点")
+    raise ValueError("条件无法展开为四个串联触点")
 
 
 def structured_moves(code, bools, local_names, assign):

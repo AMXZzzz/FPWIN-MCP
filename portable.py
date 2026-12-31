@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from fpwin_mcp import COPY_MODE_TOOLS, READ_ONLY_TOOLS, __version__
+from fpwin_mcp import COPY_MODE_TOOLS, IDE_MODE_TOOLS, READ_ONLY_TOOLS, __version__
 from release import BASENAME, DEMO_SHA256, HERE
 
 # Windows embeddable package (64-bit), https://www.python.org/downloads/release/python-31411/
@@ -117,6 +117,8 @@ def stage(folder, runtime, wheel, wheels):
         "verify_v023_session.py",
         "verify_v023_dev2.py",
         "verify_v023_dev3.py",
+        "verify_v025.py",
+        "verify_project_tools.py",
         "verify_gr7_scans.py",
         "verify_gr7_readback.py",
         "verify_gr7_blocks.py",
@@ -148,6 +150,7 @@ def stage(folder, runtime, wheel, wheels):
         "v022.md",
         "v023.md",
         "v024.md",
+        "v025.md",
         "v023-dev0.md",
         "v023-dev1.md",
         "v023-dev2.md",
@@ -171,7 +174,7 @@ def stage(folder, runtime, wheel, wheels):
     if ".dev" in __version__:
         guide = (
             f"# FPWIN-MCP {__version__} Windows x64 开发包\n\n"
-            "[本版使用说明与验收范围](./v023-dev3.md)\n" + guide.split("\n", 1)[1]
+            "[本版使用说明与验收范围](./v025.md)\n" + guide.split("\n", 1)[1]
         )
     (folder / "README.md").write_text(guide.replace("](./", "](docs/"), encoding="utf-8")
     (folder / "demo-check.cmd").write_text(
@@ -289,12 +292,14 @@ def verify(folder):
         ["examples/verify_v023_session.py"],
         ["examples/verify_v023_dev2.py"],
         ["examples/verify_v023_dev3.py"],
+        ["examples/verify_v025.py"],
+        ["examples/verify_project_tools.py"],
     ):
         report = json.loads(
             subprocess.check_output([str(engine), "-I", "-B", "-X", "utf8", *cmd], cwd=folder)
         )
         if report["version"] != __version__ or report["hardware_access"] or report["ide_started"]:
-            raise RuntimeError("Unexpected v0.23 offline result")
+            raise RuntimeError("Unexpected offline result")
         if "--catalog" in cmd:
             if (
                 report["converted_bodies"] != 55
@@ -311,7 +316,7 @@ def verify(folder):
                 raise RuntimeError("Unexpected restricted instruction verification")
         elif cmd[0] == "examples/verify_v023_dev2.py":
             if (
-                report["ide_mode_tools"] != COPY_MODE_TOOLS + 5
+                report["ide_mode_tools"] != IDE_MODE_TOOLS
                 or report["csv_changes"] != 3
                 or report["memory_values"] != 12
                 or not report["restored"]
@@ -329,6 +334,22 @@ def verify(folder):
                 or not report["reopened_and_restored"]
             ):
                 raise RuntimeError("Unexpected v0.23 dev3 transfer or monitoring result")
+        elif cmd[0] == "examples/verify_v025.py":
+            if (
+                report["registers_changed"] != [412, 413, 415]
+                or not report["program_unchanged"]
+                or report["hardware_access"]
+            ):
+                raise RuntimeError("Unexpected GR7 serial verification result")
+        elif cmd[0] == "examples/verify_project_tools.py":
+            if (
+                report["with_ide"] != IDE_MODE_TOOLS
+                or report["sfc_transitions"] != 7
+                or report["hardware_access"]
+                or report["ide_started"]
+                or report["simulated_points"] != 18
+            ):
+                raise RuntimeError("Unexpected project snapshot or simulator result")
         elif report["simulated_words"] != 32765 or not report["event_preview"]:
             raise RuntimeError("Unexpected v0.23 session result")
         print(" ".join(cmd), "verified")

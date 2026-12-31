@@ -9,13 +9,14 @@ from .project import check
 
 # WUME-FPXHPGRG-01 §21.8 and WR913/914. Parentheses in the tables are aliases.
 FLAGS = {
+    "0": {"rx_done": ("R9132", "R903E"), "tx_ready": ("R9133", "R903F")},
     "1": {"rx_done": ("R913A", "R9038"), "tx_ready": ("R913B", "R9039")},
     "2": {"rx_done": ("R9142", "R9048"), "tx_ready": ("R9143", "R9049")},
     "3": {"rx_done": ("R914A",), "tx_ready": ("R914B",)},
 }
 PORT = {bit: p for p, groups in FLAGS.items() for names in groups.values() for bit in names}
 RELAYS = set(PORT)
-REGISTERS = {"1": 416, "2": 418, "3": 422}
+REGISTERS = {"0": 420, "1": 416, "2": 418, "3": 422}
 
 
 def enabled(profile, model):
@@ -39,8 +40,8 @@ def port_config(native, p):
 def check_mtrn(op, native):
     table, n, port = op["operands"]
     check(
-        mem.dt(table) and (mem.dt(n) or n == "K0") and port in ("K1", "K2"),
-        "只模拟已核对的 F159 DT、DT/K0、K1/K2 形式",
+        mem.dt(table) and (mem.dt(n) or n == "K0") and port in ("K0", "K1", "K2", "K3"),
+        "只模拟 F159 DT、DT/K0、K0..K3 形式",
     )
     p = port[1:]
     config = port_config(native, p)
@@ -86,7 +87,7 @@ class Serial:
             return
         state = {} if state is None else state
         check(
-            isinstance(state, dict) and state.keys() <= FLAGS.keys(), "serial_state 需按端口 1..3 提供"
+            isinstance(state, dict) and state.keys() <= FLAGS.keys(), "serial_state 需按端口 0..3 提供"
         )
         # Watching a flag must not change controller state or the replay checksum.
         for frame in self.inputs:

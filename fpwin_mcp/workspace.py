@@ -318,16 +318,18 @@ class Workspace:
         self.path, self.libs = path, libs
         return self.status()
 
-    def container_report(self, filename, offset=0, limit=100, *, strings=False, query=""):
-        from .container_report import report
-
+    def pro_bytes(self, filename):
         if filename:
             path = self._resolve(filename)
             check(path.suffix.lower() == ".pro", "底层容器报告仅适用于 .pro")
-            data = read_file(path)
-        else:
-            check(self.current.format == "pro", "底层容器报告仅适用于 .pro")
-            data = self.current.binary
+            return read_file(path)
+        check(self.current.format == "pro", "底层容器报告仅适用于 .pro")
+        return self.current.binary
+
+    def container_report(self, filename, offset=0, limit=100, *, strings=False, query=""):
+        from .container_report import report
+
+        data = self.pro_bytes(filename)
         return report(data, offset, limit, strings=strings, query=query) | dict(
             format="pro",
             view="container_strings" if strings else "container",

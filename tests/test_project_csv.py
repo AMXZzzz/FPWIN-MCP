@@ -131,6 +131,8 @@ class Variables(unittest.TestCase):
                     "export_pro7_ide_csv",
                     "manage_pro7_window",
                     "verify_pro7_ide_csv",
+                    "inspect_pro7_ide_import",
+                    "import_pro7_ide_csv",
                 },
             )
             self.assertEqual((await enabled.call_tool("get_pro7_windows", {}))[1]["state"], "idle")
@@ -184,6 +186,7 @@ class WindowsMessageTests(unittest.TestCase):
         gui.GetDlgCtrlID.side_effect = {3: 1148, 4: 1, 5: 1001}.__getitem__
         gui.IsWindowVisible.return_value = gui.IsWindowEnabled.return_value = True
         gui.IsIconic.return_value = False
+        gui.GetWindowPlacement.return_value = (0, 1, (0, 0), (0, 0), (0, 0, 640, 480))
         gui.IsChild.return_value = True
         gui.GetWindow.return_value = 1
         self.enterContext(patch("fpwin_mcp.pro7_dialog._read_text", side_effect=self.text.__getitem__))

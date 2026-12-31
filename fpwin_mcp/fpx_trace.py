@@ -708,7 +708,7 @@ def _compile(blocks, cycles, subroutine=None, native=None, offline_model="strict
                     check(dev in (1, 2, 3) and (dev != 2 or num < 8192), "非法 OT 目标")
             program.append((pb, name, number, ops, nodes, outputs))
         check(not active, f"PB{pb} 存在未闭合的 MC")
-    link(program, isolated=subroutine is not None, repeat_timing=extended and subroutine is not None)
+    link(program, isolated=subroutine is not None, repeat_timing=extended, step_calls=extended)
     return program, edge_keys
 
 
@@ -811,6 +811,7 @@ def _scan(
     serial_state=None,
     serial_inputs=None,
     dt_ranges=None,
+    observer=None,
 ):
     page((), offset, limit)
     if debug is not None:
@@ -851,7 +852,7 @@ def _scan(
         set(points or ()) | set(stop_when or ()),
     )
     check(axes.mode == "requests" or elapsed_ms is not None, "匀速或梯形定位模型需逐次指定 elapsed_ms")
-    processes = ProcessState(program, process_state)
+    processes = ProcessState(program, process_state, across_blocks=offline_model == "fp_xh")
     cursor = scan_cursor(scan_state)
     observed = set(points or ()) | set(stop_when or ())
     observed.update(
@@ -887,9 +888,12 @@ def _scan(
         zero_timer_mode,
         debug,
         serial,
+        observer,
     )
     if offline_model != "strict" or zero_timer_mode != "strict" or network_range is not None:
         result["assumptions"] = _assumptions(offline_model, zero_timer_mode, network_range)
+    if processes.unresolved:
+        result["unresolved_steps"] = processes.unresolved
     return result
 
 
@@ -968,6 +972,7 @@ def _run(
     zero_timer_mode,
     debug,
     serial,
+    observer=None,
 ):
     event_index = matches_seen = 0
     stepping = next((k for k in ("step_over", "step_out", "next_network") if debug and k in debug), None)
@@ -979,6 +984,8 @@ def _run(
     budget = [131072, 131072]
     for cycle, frame in enumerate(frames, 1):
         state.update(frame)
+        if observer is not None:
+            observer.begin(cycle, state, words)
         relays = system_image(cursor, durations[cycle - 1])
         writes = {} if points is None else dict.fromkeys(points, 0)
         try:
@@ -1033,6 +1040,12 @@ def _run(
                     for address in _written(event):
                         if address in writes:
                             writes[address] += 1
+                            if observer is not None:
+                                observer.write(
+                                    event, address, _observe(address, state, words, relays, axes)
+                                )
+                    if observer is not None:
+                        observer.read(event)
                     continue
                 if offset <= total < offset + limit:
                     events.append(event)
@@ -1244,7 +1257,7 @@ def _assumptions(model, zero, network_range=None):
             serial="只处理显式接收帧和发送完成事件，按扫描边界更新，未模拟物理帧或远端应答",
             dgt_h22="从 16 位源字按第 2、3、0 数位循环读取",
             mul_id="ID 只保存乘积低字，事件单列未映射高字",
-            subroutine_timing="隔离 SUB 内，DF 和边沿触点每次访问更新历史，定时器每扫仅首次访问计入时间",
+            subroutine_timing="按文件顺序跨 PB 扫描步进区，活动步调用 SUB 后返回。DF 和边沿触点每次访问更新历史，定时器每扫仅首次访问计入时间",
         )
     if zero != "strict":
         values["tmx_k0"] = zero
@@ -1475,7 +1488,7 @@ def requirements(
     """List inputs and writers without inventing edge history or evaluating any rung."""
     blocks = _active(native, programs)
     program, _ = _compile(blocks, 1, subroutine, native, offline_model, network_range)
-    processes = ProcessState(program)
+    processes = ProcessState(program, across_blocks=offline_model == "fp_xh")
     timers = timer_specs(program, zero_timer_mode)
     modeled = Counter("TMX K0" for spec in timers.values() if "zero_timer_mode" in spec)
     channels = set()
@@ -1523,6 +1536,9 @@ def requirements(
                 inside = m == "SSTP"
             if m in ("SUB", "RET"):
                 in_subroutine = m == "SUB"
+                if in_subroutine:
+                    # A CALL may precede a main-program assignment that's physically before SUB.
+                    unconditional.clear()
             if m in STACK:
                 continue
             at = op["offset"]
@@ -1641,6 +1657,7 @@ def requirements(
         zero_timer_mode=zero_timer_mode,
         modeled=dict(modeled),
         processes=sorted(processes.defined),
+        unresolved_steps=processes.unresolved,
         isolated=programs is not None or subroutine is not None or network_range is not None,
         subroutine=subroutine,
         timers=timers,
@@ -1747,6 +1764,7 @@ def trace_project(
     serial_state=None,
     serial_inputs=None,
     dt_ranges=None,
+    observer=None,
 ):
     """Scan active PBs in file order, preserving state shared by blocks and consecutive scans."""
     blocks = _active(native, programs)
@@ -1774,6 +1792,7 @@ def trace_project(
         serial_state=serial_state,
         serial_inputs=serial_inputs,
         dt_ranges=dt_ranges,
+        observer=observer,
     ) | dict(
         offline_model=offline_model,
         network_range=network_range,

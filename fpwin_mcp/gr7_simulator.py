@@ -80,6 +80,7 @@ class Controller:
             hardware_access=False,
             live_verified=False,
             program_sha256=self.program_sha256 if self.native else None,
+            unresolved_steps=list(self.unresolved_steps) if self.native else [],
         )
 
     def _commit(self, image, last=None, cycles=0, duration=0):
@@ -294,6 +295,7 @@ class Controller:
                 raise ValueError("检查点中的程序或扫描参数无效") from exc
             if action == "validate":
                 return self._status() | report
+            self.unresolved_steps = candidate.unresolved_steps
             self.native, self.program_sha256, self.origin = (
                 candidate.native,
                 candidate.program_sha256,
@@ -319,7 +321,7 @@ class Controller:
                 _active(native, programs), 1, subroutine, native, model, network_range
             )
             axes = Axes(program, native, position_state)
-            processes = ProcessState(program, process_state)
+            processes = ProcessState(program, process_state, across_blocks=model == "fp_xh")
             bits, words, edges = initial_state(
                 required,
                 bit_values,
@@ -351,6 +353,7 @@ class Controller:
             if subroutine is not None:
                 origin["subroutine"] = subroutine
             self.program_sha256 = digest(native.data)
+            self.unresolved_steps = tuple(processes.unresolved)
             self.native, self.origin = native, origin
             return self._commit(origin)
         if action == "reset":

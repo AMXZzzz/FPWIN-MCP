@@ -158,7 +158,7 @@ def select_region(blocks, subroutine, *, repeat_timing=False):
     return [n for label in order for n in range(entries[label]["start"], entries[label]["end"] + 1)]
 
 
-def link(program, *, isolated=False, standalone=False, repeat_timing=False):
+def link(program, *, isolated=False, standalone=False, repeat_timing=False, step_calls=False):
     """Annotate a fresh decoded program, never the underlying PB or published layouts."""
     if not any(op["mnemonic"] in BRANCHES for _, _, _, ops, _, _ in program for op in ops):
         return {}
@@ -216,8 +216,10 @@ def link(program, *, isolated=False, standalone=False, repeat_timing=False):
                 check(not ended or sub is not None, "ED 之后只能写完整的 SUB 至 RET")
                 if m in ("CALL", "LOOP"):
                     check(
-                        outputs[op["offset"]] is not None and not inside and not master,
-                        f"{m} 需要控制区外的使能条件",
+                        outputs[op["offset"]] is not None
+                        and (not inside or (step_calls and m == "CALL"))
+                        and not master,
+                        f"PB{pb} 第 {num} 网 {m} 需要控制区外的使能条件",
                     )
                 if m == "CALL":
                     calls.append(op)
