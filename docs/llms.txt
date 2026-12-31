@@ -1,7 +1,11 @@
 # FPWIN-MCP | Panasonic FPWIN Pro 7 and FPWIN GR7
 
-> Local Model Context Protocol server for AI assistants. Create, read and edit native Panasonic PLC projects and user libraries. Save changes as new files, compare revisions, build Pro 7 copies and simulate GR7 logic offline.
-> 松下 PLC 本地 MCP 服务。支持新建、解析、修改和另存原生 .pro 工程、未保护的 .sul 用户库和受支持的 GR7 .fpx 工程。可读对象树、POU、DUT、GVL、任务和 SFC，编辑 ST、梯形图和内嵌 ST。完整 .fpx 读写需要兼容的本地文件后端。
+> FPWIN-MCP v0.24.0 is a local MCP server for Panasonic PLC engineering. It provides offline project editing and a separate, optional MEWTOCOL service for physical PLC monitoring and controlled writes. The Windows x64 portable package includes Python.
+> 松下 PLC 工程读写与实机通讯。Pro 7 支持原生 .pro 及未保护的 .sul，GR7 支持 .fpx 工程和 PB 编辑、离线仿真。独立 MEWTOCOL 服务支持实机 DT 读取、触点监视、按授权写入及回读。
+
+- [Capabilities and hardware verification](https://amxzzzz.github.io/FPWIN-MCP/capabilities/) distinguishes bench tests, offline simulation and unsupported operations.
+- Does it work with a real PLC? Yes. The FP-XH 32k USB bench record covers DT and internal R write, readback and restoration in separate authorized sessions. Physical Y forcing and automatic whole-project transfer are unavailable.
+- Does it edit GR7 files? Yes. Native .fpx project creation and editing require a compatible file backend. Legacy .fp files are outside this support statement.
 
 ## Scope and modes
 
@@ -11,6 +15,8 @@
 - [中文工具索引](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引) · [English guide](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md) · [Synthetic demos](https://github.com/AMXZzzz/FPWIN-MCP/tree/v0.24.0/demo)
 
 ## FPWIN Pro 7
+
+The object tree includes program organization units (POU), global variables (GVL), data unit types (DUT), tasks and sequential function charts (SFC).
 
 - [Project structure](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/native-projects.md) — inspect_project_structure reads the object tree, tasks, variables and source. get_pou_code reads POU bodies. get_dut_structure expands nested types and arrays. get_sfc_chart reads steps, actions, transitions and branches. get_call_graph traces calls. compare_project, compare_libraries and get_object_diff compare projects, library objects and code. Supported inputs include .pro, ASC and ZIP exports.
 - [New native .pro files](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/new-projects.md) — inspect_new_pro7_project and create_pro7_project support selected FP-XH, FP0R and FP0H profiles. Add POUs, global variables, DUTs and task bindings with inspect_pro7_additions and save_pro7_additions.

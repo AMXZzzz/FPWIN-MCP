@@ -22,13 +22,16 @@
   <a href="README.en.md">English</a>
 </p>
 
-**FPWIN-MCP** 是给 Codex 等 AI 助手使用的本地 MCP 服务。AI 可以直接修改受支持的 FPWIN Pro 7.7.4 和 7.7.5 原生 `.pro` 工程，预览差异后另存为新的 `.pro`，无需先导出 ASC。原文件保持不变。
+**FPWIN-MCP v0.24.0** 让 AI 助手编写松下 PLC 工程，也能通过独立的 MEWTOCOL 服务连接实体 PLC。Windows x64 免安装包自带 Python。
 
-*A local MCP server for Panasonic FPWIN Pro 7 and GR7. AI agents can create, read, edit and save native project copies, inspect the object tree and simulate GR7 logic offline.*
+- **原生工程读写**　新建、修改 Pro 7 `.pro`、未保护的 `.sul` 和支持的 GR7 `.fpx`，另存副本。GR7 支持增删改程序块和梯形图网络、离线仿真。完整 `.fpx` 读写需要兼容的本地文件后端。
+- **实机通讯**　读取 DT、监视触点、按授权范围写入并回读。[FP-XH 台架记录](docs/mewtocol.md)包含连续 4 个 DT 字和 2 个 R 点的写入、回读与还原。默认工程服务离线运行，不提供实机 Y 输出强制。
+
+*Panasonic FPWIN Pro 7 and GR7 MCP for AI. Native project editing, offline GR7 simulation and live PLC monitoring via MEWTOCOL. [Capabilities and hardware verification](https://amxzzzz.github.io/FPWIN-MCP/capabilities/).*
 
 **[让 AI 安装](#让-ai-自主安装)** · [试改一个 .pro](#试改原生工程) · [工具索引](#工具索引) · [AI 功能索引](docs/llms.txt) · [v0.24.0 更新](docs/v024.md)
 
-Windows x64 免安装包自带 Python 和 [9 份合成 Demo](demo/README.md)，无需单独安装 Python 或连接 PLC。
+用 [9 份合成 Demo](demo/README.md) 即可离线试用。受支持的 Pro 7.7.4、7.7.5 工程可直接编辑，无需先导出 ASC。预览差异后另存，保留原件。
 
 ## 能力范围
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>FPWIN-MCP · 用 AI 新建和读写松下 FPWIN Pro 7 与 GR7 工程</title>
-  <meta name="description" content="让 AI 新建、读取、修改松下 FPWIN Pro 7 原生 .pro、用户库 .sul 和 GR7 .fpx，另存副本。解析对象树、POU、DUT、GVL、任务和 SFC，编辑 ST 和梯形图，支持离线编译、GR7 仿真与手册检索。">
+  <meta name="description" content="FPWIN-MCP 让 AI 新建和修改松下 Pro 7 .pro、用户库 .sul 和 GR7 .fpx。支持 GR7 离线仿真、MEWTOCOL 实机监视和受控 DT 写入。Windows x64 免安装包自带 Python。">
   <meta name="theme-color" content="#0b1019">
   <link rel="canonical" href="https://amxzzzz.github.io/FPWIN-MCP/">
   <link rel="alternate" hreflang="zh-Hans" href="https://amxzzzz.github.io/FPWIN-MCP/">
@@ -14,11 +14,11 @@
   <meta property="og:site_name" content="FPWIN-MCP">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:title" content="FPWIN-MCP · 用 AI 新建和读写松下 FPWIN Pro 7 与 GR7 工程">
-  <meta property="og:description" content="让 AI 新建、读取、修改松下 FPWIN Pro 7 原生 .pro、用户库 .sul 和 GR7 .fpx，另存副本。解析对象树、POU、DUT、GVL、任务和 SFC，编辑 ST 和梯形图，支持离线编译、GR7 仿真与手册检索。">
+  <meta property="og:description" content="FPWIN-MCP 让 AI 新建和修改松下 Pro 7 .pro、用户库 .sul 和 GR7 .fpx。支持 GR7 离线仿真、MEWTOCOL 实机监视和受控 DT 写入。Windows x64 免安装包自带 Python。">
   <meta property="og:url" content="https://amxzzzz.github.io/FPWIN-MCP/">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="FPWIN-MCP · 用 AI 新建和读写松下 FPWIN Pro 7 与 GR7 工程">
-  <meta name="twitter:description" content="让 AI 新建、读取、修改松下 FPWIN Pro 7 原生 .pro、用户库 .sul 和 GR7 .fpx，另存副本。解析对象树、POU、DUT、GVL、任务和 SFC，编辑 ST 和梯形图，支持离线编译、GR7 仿真与手册检索。">
+  <meta name="twitter:description" content="FPWIN-MCP 让 AI 新建和修改松下 Pro 7 .pro、用户库 .sul 和 GR7 .fpx。支持 GR7 离线仿真、MEWTOCOL 实机监视和受控 DT 写入。Windows x64 免安装包自带 Python。">
   <link rel="icon" href="./assets/readme-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./assets/style.css?v=0.24.0">
   <script type="application/ld+json">
@@ -26,7 +26,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "FPWIN-MCP",
-    "description": "让 AI 新建、读取、修改松下 FPWIN Pro 7 原生 .pro、用户库 .sul 和 GR7 .fpx，另存副本。解析对象树、POU、DUT、GVL、任务和 SFC，编辑 ST 和梯形图，支持离线编译、GR7 仿真与手册检索。",
+    "description": "FPWIN-MCP 让 AI 新建和修改松下 Pro 7 .pro、用户库 .sul 和 GR7 .fpx。支持 GR7 离线仿真、MEWTOCOL 实机监视和受控 DT 写入。Windows x64 免安装包自带 Python。",
     "url": "https://amxzzzz.github.io/FPWIN-MCP/",
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
@@ -47,6 +47,9 @@
       "FP0R",
       "GR7 offline simulation",
       "MEWTOCOL",
+      "Panasonic PLC monitoring",
+      "FP-XH USB",
+      "DT register readback",
       "native .pro editing",
       "GR7 .fpx",
       "POU",
@@ -86,7 +89,7 @@
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
         <h1 id="title">让 <span>AI 助手</span>编写松下 PLC 工程</h1>
-        <p>新建和读写 FPWIN Pro 7 工程 .pro、用户库 .sul 和 GR7 工程 .fpx。<br>展开工程对象树，编辑 ST 和梯形图，预览差异后另存副本。支持 GR7 离线仿真。</p>
+        <p>新建和修改 Pro 7 工程 .pro、用户库 .sul 和 GR7 工程 .fpx，离线仿真梯形图。<br>独立 MEWTOCOL 服务支持实机监视与受控写入。Windows x64 免安装包自带 Python。</p>
         <div class="actions">
           <button class="button primary" type="button" data-copy="install-prompt" data-copied="已复制，发给 AI" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">复制 AI 安装提示词</span></button>
           <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-x64-portable.zip" title="Windows x64 免安装包，内含 Python 运行环境"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>下载 Windows 免安装包</a>
@@ -95,6 +98,7 @@
           <button type="button" aria-controls="install-prompt" aria-expanded="false" hidden>预览提示词<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
           <a href="#start">手动接入</a>
           <a href="#prompt-inline">试改 .pro 副本</a>
+          <a href="./capabilities/#bench">实机验证记录</a>
           <a href="#prompt-2">试跑串口仿真</a>
           <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-demo.zip">下载 9 份 Demo</a>
         </div>

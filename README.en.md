@@ -22,11 +22,14 @@
   <a href="README.md">中文</a>
 </p>
 
-**FPWIN-MCP** is a local Model Context Protocol (MCP) server for Codex and other AI assistants. Edit supported native FPWIN Pro 7.7.4 and 7.7.5 `.pro` files directly, preview the diff and save a new `.pro` copy. The original stays intact. No ASC export is required.
+**FPWIN-MCP v0.24.0** connects AI assistants to Panasonic PLC projects and, through a separate MEWTOCOL service, to physical PLCs. The Windows x64 portable package includes Python.
+
+- **Pro 7 and GR7 files.** Create and edit native `.pro`, unprotected `.sul` and supported `.fpx` copies. Edit GR7 program blocks and ladder networks, then simulate supported logic offline. Complete `.fpx` access requires a compatible local backend.
+- **Live PLC monitoring.** Read DT values, monitor contacts and perform authorized writes with readback. [FP-XH bench results and limits](https://amxzzzz.github.io/FPWIN-MCP/capabilities/) include DT and R restoration. The default project service works offline. Physical Y forcing is unavailable.
 
 **[Ask AI to install](#ask-your-ai-assistant-to-install-fpwin-mcp)** · [Try a native edit](#edit-a-native-pro-file) · [Supported formats](#formats) · [AI reference](docs/llms.txt) · [v0.24.0 notes](docs/v024.md)
 
-The Windows x64 portable package includes Python and [nine synthetic demos](demo/README.md). Try them without a separate Python installation or a PLC.
+Try the [nine synthetic demos](demo/README.md) without a PLC. Edit supported 7.7.4 and 7.7.5 projects directly, preview the diff and save a new native copy. No ASC export is required.
 
 ## What you can ask your AI assistant to do
 

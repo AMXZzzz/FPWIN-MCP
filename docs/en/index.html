@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>FPWIN-MCP · Create and edit Panasonic FPWIN Pro 7 and GR7 projects with AI</title>
-  <meta name="description" content="Local MCP server for Panasonic PLCs. Create and edit native Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Save copies, explore object trees, build and simulate.">
+  <meta name="description" content="FPWIN-MCP for Panasonic PLCs. Create and edit Pro 7 .pro, .sul and GR7 .fpx copies. Simulate GR7 offline or monitor live PLCs via MEWTOCOL. Windows x64 bundles Python.">
   <meta name="theme-color" content="#0b1019">
   <link rel="canonical" href="https://amxzzzz.github.io/FPWIN-MCP/en/">
   <link rel="alternate" hreflang="zh-Hans" href="https://amxzzzz.github.io/FPWIN-MCP/">
@@ -14,11 +14,11 @@
   <meta property="og:site_name" content="FPWIN-MCP">
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="FPWIN-MCP · Create and edit Panasonic FPWIN Pro 7 and GR7 projects with AI">
-  <meta property="og:description" content="Local MCP server for Panasonic PLCs. Create and edit native Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Save copies, explore object trees, build and simulate.">
+  <meta property="og:description" content="FPWIN-MCP for Panasonic PLCs. Create and edit Pro 7 .pro, .sul and GR7 .fpx copies. Simulate GR7 offline or monitor live PLCs via MEWTOCOL. Windows x64 bundles Python.">
   <meta property="og:url" content="https://amxzzzz.github.io/FPWIN-MCP/en/">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="FPWIN-MCP · Create and edit Panasonic FPWIN Pro 7 and GR7 projects with AI">
-  <meta name="twitter:description" content="Local MCP server for Panasonic PLCs. Create and edit native Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Save copies, explore object trees, build and simulate.">
+  <meta name="twitter:description" content="FPWIN-MCP for Panasonic PLCs. Create and edit Pro 7 .pro, .sul and GR7 .fpx copies. Simulate GR7 offline or monitor live PLCs via MEWTOCOL. Windows x64 bundles Python.">
   <link rel="icon" href="../assets/readme-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/style.css?v=0.24.0">
   <script type="application/ld+json">
@@ -26,7 +26,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "FPWIN-MCP",
-    "description": "Local MCP server for Panasonic PLCs. Create and edit native Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Save copies, explore object trees, build and simulate.",
+    "description": "FPWIN-MCP for Panasonic PLCs. Create and edit Pro 7 .pro, .sul and GR7 .fpx copies. Simulate GR7 offline or monitor live PLCs via MEWTOCOL. Windows x64 bundles Python.",
     "url": "https://amxzzzz.github.io/FPWIN-MCP/en/",
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
@@ -47,6 +47,9 @@
       "FP0R",
       "GR7 offline simulation",
       "MEWTOCOL",
+      "Panasonic PLC monitoring",
+      "FP-XH USB",
+      "DT register readback",
       "native .pro editing",
       "GR7 .fpx",
       "POU",
@@ -86,7 +89,7 @@
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
         <h1 id="title">Create and edit Panasonic<br> PLC projects with <span>AI</span></h1>
-        <p>Use your AI assistant to edit FPWIN Pro 7 .pro projects, .sul libraries and GR7 .fpx files.<br> Preview changes and save new copies. Explore the object tree or simulate GR7 logic offline.</p>
+        <p>Create and edit Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Simulate GR7 offline.<br> Monitor a physical PLC with MEWTOCOL. The Windows x64 package includes Python.</p>
         <div class="actions">
           <button class="button primary" type="button" data-copy="install-prompt" data-copied="Copied! Paste into chat" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy AI setup prompt</span></button>
           <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-x64-portable.zip" title="Windows x64 portable package with Python included"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Windows x64 portable</a>
@@ -95,6 +98,7 @@
           <button type="button" aria-controls="install-prompt" aria-expanded="false" hidden>Preview prompt<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
           <a href="#start">Manual setup</a>
           <a href="#prompt-inline">Try a .pro edit</a>
+          <a href="../capabilities/">PLC bench results</a>
           <a href="#prompt-2">Try a serial simulation</a>
           <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-demo.zip">9 demos (ZIP)</a>
         </div>
