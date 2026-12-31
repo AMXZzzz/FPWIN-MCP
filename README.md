@@ -5,8 +5,8 @@
 <h1 align="center">FPWIN-MCP</h1>
 
 <p align="center">
-  <strong>让 AI 助手读写松下 PLC 工程</strong><br>
-  通过本地 MCP 服务，把 FPWIN Pro 7 和 GR7 工程接入 Codex 等 AI 客户端。
+  <strong>让 AI 新建、读取、修改松下 PLC 工程，另存原生副本</strong><br>
+  FPWIN Pro 7 工程 <code>.pro</code> · 用户库 <code>.sul</code> · FPWIN GR7 工程 <code>.fpx</code>
 </p>
 
 <p align="center">
@@ -22,11 +22,26 @@
   <a href="README.en.md">English</a>
 </p>
 
-**[v0.24.0](docs/v024.md) · 让 AI 离线复现 GR7 串口收发**　给 AI 一段模拟回包，逐扫查看接收缓冲区和完成位。也可以指定网络区间，单独复查一段逻辑。默认使用严格模式，模拟串口需选择 `offline_model="fp_xh"`。[试跑两次扫描](docs/gr7-offline-xh.md)
+**FPWIN-MCP** 是给 Codex 等 AI 助手使用的本地 MCP 服务。AI 可以直接修改受支持的 FPWIN Pro 7.7.4 和 7.7.5 原生 `.pro` 工程，预览差异后另存为新的 `.pro`，无需先导出 ASC。原文件保持不变。
 
-[读回件复核](docs/gr7-readback.md) · [GR7 离线仿真](docs/gr7-extra-ops.md) · [FP0R 轴控制字](docs/axis-control.md) · [Pro7 导入网络编辑](docs/pro-edits-extra.md) · [DT 快照核对](docs/dt-recovery.md)
+*A local MCP server for Panasonic FPWIN Pro 7 and GR7. AI agents can create, read, edit and save native project copies, inspect the object tree and simulate GR7 logic offline.*
 
-**首次试用**　[让 AI 安装](#让-ai-自主安装)或[手动接入](#先用-demo-试一次)。免安装包包含 Python 和 [9 份合成 Demo](demo/README.md)，无需连接 PLC。
+**[让 AI 安装](#让-ai-自主安装)** · [试改一个 .pro](#试改原生工程) · [工具索引](#工具索引) · [AI 功能索引](docs/llms.txt) · [v0.24.0 更新](docs/v024.md)
+
+Windows x64 免安装包自带 Python 和 [9 份合成 Demo](demo/README.md)，无需单独安装 Python 或连接 PLC。
+
+## 能力范围
+
+| 交给 AI 的任务 | 支持的操作 |
+| --- | --- |
+| 解析工程结构 | 展开[对象树](docs/native-projects.md)、POU 源码与声明、全局变量 GVL、嵌套 DUT、任务顺序和 SFC 步、动作、转移。对比 `.pro`、ASC、ZIP，追踪 FB 调用到具体梯形图网络。 |
+| 新建和修改 Pro 7 工程 | [从零创建](docs/new-projects.md) FP-XH、FP0R、FP0H 工程。编辑 [ST、LD、FBD、梯形图内嵌 ST](docs/native-edits.md) 和支持的 [SFC 分支](docs/sfc-creation.md)，复制 POU 及依赖，修改变量与任务绑定。 |
+| 维护用户库 | 独立[创建和读写未保护的 `.sul`](docs/sul.md)，增删改 FB、FUN、结构体 DUT，替换 GVL。对比多台整机的库缓存，安装前检查重名。 |
+| 编写和仿真 GR7 | [新建 `.fpx`、增删改 PB 和梯形图网络](#让-ai-从零创建-gr7-工程)，[核对读回件](docs/gr7-readback.md)。支持[离线单步、断点和回放](docs/gr7-extra-ops.md)及 [FP-XH 串口仿真](docs/gr7-offline-xh.md)。完整文件读写需要兼容的本地文件后端。 |
+| 修改配置与编译 | 修改 Pro 7 支持的[串口、以太网、保持区及机型](docs/plc-configuration.md)，检查 [PMX 定位表](docs/pmx.md)和 [FP0R 轴控制字](docs/axis-control.md)。预检 [7.7.5 转 7.7.4](docs/pro7-775.md)，调用已安装的 [Pro 7 全编译](docs/pro7-automation.md)。 |
+| 查手册与监视 PLC | 检索[本机 Pro 7 和 GR7 手册](docs/offline-manual.md)。工程服务不连接 PLC。另行启用并授权 [MEWTOCOL 服务](docs/mewtocol.md)后，可监视变量、备份 DT 和受控写入。 |
+
+**为什么只看到 74 个工具？** v0.24.0 用 `--read-only` 启动时会隐藏写入工具。用 `--output` 指定独立输出目录后，副本模式共 **119 个工具**，含只读工具。用 `get_project_status` 检查当前模式。
 
 ## 让 AI 自主安装
 
@@ -68,23 +83,15 @@ Windows x64 下载 FPWIN-MCP-0.24.0-win-x64-portable.zip 和同版 SHA256SUMS。
 
 [对话示例](#对话示例)　·　[能力范围](#能力范围)　·　[其他安装方式](#快速安装)　·　[工具索引](#工具索引)　·　[验证与限制](#验证与限制)
 
-## 能力范围
+## 试改原生工程
 
-| 让 AI 做什么 | 可以得到什么 | 详细指南 |
-| --- | --- | --- |
-| 读懂工程 | 查看任务顺序、FB 调用位置、嵌套 DUT 和 SFC 转移条件 | [结构解析](docs/native-projects.md) |
-| 从零建工程 | 创建 FP-XH 32k、FP0R 16k/32k、FP0H 32k 工程，编排选择、并行和条件回跳 | [创建工程](docs/new-projects.md) · [SFC](docs/sfc-creation.md) |
-| 修改程序 | 复制 POU 和依赖，更新 ST、LD、声明或梯形图内嵌 ST，预检 7.7.4 兼容副本 | [原生编辑](docs/native-edits.md) · [降版](docs/pro7-775.md) |
-| 管理用户库 | 独立读写未保护的 `.sul`，对照工程内的 FB，安装前检查同名库 | [用户库](docs/sul.md) |
-| 核对 PLC 配置 | 区分电脑参数与 PLC 参数，检查串口、缓冲区、保持区、定位表和换型影响 | [硬件配置](docs/plc-configuration.md) · [PMX](docs/pmx.md) |
-| 编写 GR7 | 无模板规划六组机型，批量修改 PB 和网络。读写完整 `.fpx` 需要兼容的本地文件后端 | [建档与编辑](#让-ai-从零创建-gr7-工程) |
-| 核对 GR7 | 定位首处程序字或网络边界变化，单列网格、注释、启用标志和时间戳差异 | [读回件复核](docs/gr7-readback.md) |
-| 离线仿真 | 按网络区间或子程序扫描，追踪收发事件、断点与分批续跑结果 | [串口示例](docs/gr7-offline-xh.md) · [虚拟控制器](docs/gr7-extra-ops.md) · [定位与定时器](examples/verify_gr7_motion.py) |
-| 分析轴控制 | 解读 FP0R 的 F171、F172 控制字，定位调用，估算单轴脉冲曲线 | [轴控制](docs/axis-control.md) |
-| 查松下手册 | 在本机建立 Pro7 和 GR7 索引，查指令、机型支持和原文位置 | [知识库](docs/offline-manual.md) |
-| 离线编译 | 调用已安装的 Pro7 编译独立副本，读取错误、警告、步数并复核结果 | [编译与导出](docs/pro7-automation.md) |
+在上面的 Demo 配置中，把 `--read-only` 换成 `--output .\copies`，重新生成[副本模式配置](#免安装包)并加载。用 `get_project_status` 确认 `mode` 为 `offline-copy`，再把下面的话交给 AI。
 
-**只读模式 · 74 个工具**　适合查阅和评审。**副本模式 · 119 个工具**　可预览修改、另存并复核。工程服务不连接 PLC。需要设备通信时，单独配置 [MEWTOCOL 服务](docs/mewtocol.md)。
+> 打开随包的 Mixed.pro，只把 Program_1 第 2 网内嵌 ST 中给 DT100 赋的值从 1234 改成 2345。展示差异，等我确认后另存为 Edited.pro。重新打开副本，逐网与原件核对，不连接 PLC。
+
+**核对结果**　副本第 2 网应写着 `DT100 := 2345`，下一句仍是 `DT101 := DT100 + 2`。第 1、3、4 网和原文件保持不变。
+
+调用顺序为 `open_project` → `get_ladder_network` → `set_st_network` → `preview_changes` → `save_project`。保存时传入 `name="Edited"` 和预览返回的 `diff_sha256`。从零新建工程用 `inspect_new_pro7_project` 和 `create_pro7_project`。
 
 > [!IMPORTANT]
 > 写入前请核对计划。跨系列换型会将 PLC 硬件配置、串口站号和保持区重置为目标机型默认值。保存副本后仍需在目标版本 Pro7 中全编译。使用云端 AI 客户端前，请确认允许共享工具返回的代码和路径。

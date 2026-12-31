@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>FPWIN-MCP · Panasonic PLC tools for AI assistants</title>
-  <meta name="description" content="Connect AI assistants to local Panasonic FPWIN Pro 7 and GR7 projects. Simulate FP-XH serial traffic, trace ladder logic and edit inline ST. Includes nine demos.">
+  <title>FPWIN-MCP · Create and edit Panasonic FPWIN Pro 7 and GR7 projects with AI</title>
+  <meta name="description" content="Local MCP server for Panasonic PLCs. Create and edit native Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Save copies, explore object trees, build and simulate.">
   <meta name="theme-color" content="#0b1019">
   <link rel="canonical" href="https://amxzzzz.github.io/FPWIN-MCP/en/">
   <link rel="alternate" hreflang="zh-Hans" href="https://amxzzzz.github.io/FPWIN-MCP/">
@@ -13,12 +13,12 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="FPWIN-MCP">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="FPWIN-MCP · Panasonic PLC tools for AI assistants">
-  <meta property="og:description" content="Connect AI assistants to local Panasonic FPWIN Pro 7 and GR7 projects. Simulate FP-XH serial traffic, trace ladder logic and edit inline ST. Includes nine demos.">
+  <meta property="og:title" content="FPWIN-MCP · Create and edit Panasonic FPWIN Pro 7 and GR7 projects with AI">
+  <meta property="og:description" content="Local MCP server for Panasonic PLCs. Create and edit native Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Save copies, explore object trees, build and simulate.">
   <meta property="og:url" content="https://amxzzzz.github.io/FPWIN-MCP/en/">
   <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="FPWIN-MCP · Panasonic PLC tools for AI assistants">
-  <meta name="twitter:description" content="Connect AI assistants to local Panasonic FPWIN Pro 7 and GR7 projects. Simulate FP-XH serial traffic, trace ladder logic and edit inline ST. Includes nine demos.">
+  <meta name="twitter:title" content="FPWIN-MCP · Create and edit Panasonic FPWIN Pro 7 and GR7 projects with AI">
+  <meta name="twitter:description" content="Local MCP server for Panasonic PLCs. Create and edit native Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Save copies, explore object trees, build and simulate.">
   <link rel="icon" href="../assets/readme-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/style.css?v=0.24.0">
   <script type="application/ld+json">
@@ -26,7 +26,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "FPWIN-MCP",
-    "description": "Connect AI assistants to local Panasonic FPWIN Pro 7 and GR7 projects. Simulate FP-XH serial traffic, trace ladder logic and edit inline ST. Includes nine demos.",
+    "description": "Local MCP server for Panasonic PLCs. Create and edit native Pro 7 .pro projects, .sul libraries and GR7 .fpx files. Save copies, explore object trees, build and simulate.",
     "url": "https://amxzzzz.github.io/FPWIN-MCP/en/",
     "codeRepository": "https://github.com/AMXZzzz/FPWIN-MCP",
     "programmingLanguage": "Python",
@@ -47,6 +47,13 @@
       "FP0R",
       "GR7 offline simulation",
       "MEWTOCOL",
+      "native .pro editing",
+      "GR7 .fpx",
+      "POU",
+      "DUT",
+      "GVL",
+      "SFC",
+      "FBD",
       ".sul",
       "Structured Text",
       "ladder logic"
@@ -78,8 +85,8 @@
   <main id="main">
     <div class="opening">
       <section class="hero wrap" aria-labelledby="title">
-        <h1 id="title">Connect your <span>AI assistant</span> <br>to Panasonic PLC projects</h1>
-        <p>Use Codex or another MCP client with local FPWIN Pro 7 and GR7 files.<br>In v0.24.0, simulate FP-XH serial traffic and inspect buffers and flags after each scan.</p>
+        <h1 id="title">Create and edit Panasonic<br> PLC projects with <span>AI</span></h1>
+        <p>Use your AI assistant to edit FPWIN Pro 7 .pro projects, .sul libraries and GR7 .fpx files.<br> Preview changes and save new copies. Explore the object tree or simulate GR7 logic offline.</p>
         <div class="actions">
           <button class="button primary" type="button" data-copy="install-prompt" data-copied="Copied! Paste into chat" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy AI setup prompt</span></button>
           <a class="button" href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-win-x64-portable.zip" title="Windows x64 portable package with Python included"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Windows x64 portable</a>
@@ -87,6 +94,7 @@
         <div class="install-links">
           <button type="button" aria-controls="install-prompt" aria-expanded="false" hidden>Preview prompt<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
           <a href="#start">Manual setup</a>
+          <a href="#prompt-inline">Try a .pro edit</a>
           <a href="#prompt-2">Try a serial simulation</a>
           <a href="https://github.com/AMXZzzz/FPWIN-MCP/releases/download/v0.24.0/FPWIN-MCP-0.24.0-demo.zip">9 demos (ZIP)</a>
         </div>
@@ -136,9 +144,9 @@ the client, tell me what remains unverified.</pre>
           </section>
           <section id="prompt-inline" data-panel>
             <h3>Inline ST</h3>
-            <p class="question" data-text>Use fpwin to open Mixed.pro and check that network 2 in Program_1 is ST. Change only the DT100 assignment to 2345. Show the diff and wait for approval before saving and verifying a copy.</p>
+            <p class="question" data-text>Use fpwin in copy mode. Open Mixed.pro and change only the inline ST assignment to DT100 in Program_1, network 2, from 1234 to 2345. Show the diff. After I approve, save Edited.pro, reopen it and confirm networks 1, 3 and 4 match the original.</p>
             <div class="panel-foot">
-              <div class="tools"><span class="needs-copy">Copy mode required</span><code>get_ladder_network</code><code>set_st_network</code><code>preview_changes</code></div>
+              <div class="tools"><span class="needs-copy">Copy mode required</span><code>get_ladder_network</code><code>set_st_network</code><code>preview_changes</code><code>save_project</code></div>
               <button class="copy" type="button" data-copy hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 4.8A2 2 0 0 0 13 3H5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.8 2"/></svg><span aria-live="polite">Copy prompt</span></button>
             </div>
           </section>
@@ -198,15 +206,30 @@ the client, tell me what remains unverified.</pre>
       <div class="heading">
         <div>
           <h2 id="tools-title">What can your AI assistant do?</h2>
-          <p>The project server offers <strong>74</strong> tools in read-only mode and <strong>119</strong> in copy mode. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/v024.md">v0.24.0 validation · 935 tests passed</a></p>
+          <p>The project server offers <strong>74</strong> tools in read-only mode and <strong>119</strong> in copy mode. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/v024.md">v0.24.0 validation · 935 tests passed</a> · <a href="../llms.txt" lang="en">AI reference</a></p>
         </div>
         <a class="text-link" href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引" hreflang="zh-Hans">Full tool index<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
       <div class="catalog">
         <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18M21 3v18M3 8h5m4 0h9M8 5.5v5m4-5v5M3 16h8m4 0h6m-10-2.5v5m4-5v5m0-5-4 5"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#native-additions-and-monitoring">Create and edit Pro 7 projects<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>Create native .pro files. Edit ST, LD, FBD, inline ST and supported SFC branches. Copy POUs with dependencies, change variables, bind tasks and save a new copy.</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="4" height="16" rx="1"/><path d="M3 8h4M11 4v16m4-15 3-1 4 15-3 1z"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#native-pro7-user-libraries">Create and edit libraries<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>Create and edit unprotected .sul libraries in formats 99 and 101 without Pro 7. Compare cached definitions and check for duplicate installations before installing.</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><rect x="15" y="3" width="6" height="5" rx="1"/><path d="M9 5.5h6M6 8v8a2.5 2.5 0 0 0 2.5 2.5H15"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-portable.md">Create and edit GR7 projects<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>Start with one of six FP0R and FP-XH profiles. Create .fpx projects, add or remove PBs and edit networks and supported branches. Full file access needs a compatible local backend.</p>
+        </article>
+        <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M7 12l3 3 7-7"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-readback.md">Compare GR7 readbacks<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Compare program words, grids, comments and timestamps in two saved .fpx files. Align unique matches after insertions or deletions and flag duplicate networks.</p>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/native-projects.md">Explore project structure and changes<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>Inspect the object tree, POU source and declarations, DUTs, GVLs, tasks and SFCs. Diff .pro, ASC and ZIP files and trace calls to ladder networks. <a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-readback.md">Compare GR7 readbacks</a>.</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
@@ -215,38 +238,23 @@ the client, tell me what remains unverified.</pre>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18M6 4v4M13 10v4M18 16v4"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/mewtocol.md">Monitor variables and ladder contacts<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Map authorized samples to ladder coordinates. A short RUN and return to PROG were tested on an FP-XH bench. Physical project transfers still use GR7.</p>
-        </article>
-        <article>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18M21 3v18M3 8h5m4 0h9M8 5.5v5m4-5v5M3 16h8m4 0h6m-10-2.5v5m4-5v5m0-5-4 5"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/pro-edits-extra.md">Inspect Pro7 projects<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Trace calls in .pro, .asc and ZIP projects. Edit inline ST and supported LD_GR fields while preserving existing wires and pins.</p>
-        </article>
-        <article>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="4" height="16" rx="1"/><path d="M3 8h4M11 4v16m4-15 3-1 4 15-3 1z"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#native-pro7-user-libraries">Maintain user libraries<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Read and write unprotected .sul files in formats 99 and 101 without Pro7. Check for duplicate registrations before installation to avoid C5042.</p>
-        </article>
-        <article>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><rect x="15" y="3" width="6" height="5" rx="1"/><path d="M9 5.5h6M6 8v8a2.5 2.5 0 0 0 2.5 2.5H15"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-portable.md">Build GR7 projects<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Plan projects for six FP0R and FP-XH profiles in memory. Full .fpx access requires a compatible local backend. Manage PBs, edit branches and redraw supported zero-step networks.</p>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/mewtocol.md">Monitor variables and ladder logic<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>A separate MEWTOCOL service monitors authorized points, backs up DT data and supports controlled writes. A short RUN and return to PROG were tested on FP-XH. Physical project transfers still use GR7.</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h3m5 0h10M3 12h10m5 0h3M3 18h5m5 0h8"/><circle cx="8.5" cy="6" r="2.4"/><circle cx="15.5" cy="12" r="2.4"/><circle cx="10.5" cy="18" r="2.4"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/plc-configuration.md">Check PLC settings<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Check PC and PLC settings separately. Edit serial ports on FP-XH, FP0R and FP0H. Review Ethernet connections and receive buffers on FP-XH ET and FP0H ET.</p>
-        </article>
-        <article>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c-2-2-6-2.5-10-1.5v14c4-1.1 8-.5 10 1.5 2-2 6-2.6 10-1.5v-14C18 3.5 14 4 12 6Zm0 0v14"/></svg>
-          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#manuals">Search local manuals<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
-          <p>Index installed Pro7 help and GR7 guides. Find instruction parameters and model restrictions with links to the source topics or page numbers.</p>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/plc-configuration.md">Configure PLCs and migrate projects<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>Edit supported Pro 7 serial, Ethernet, retention and positioning settings. Review target defaults before switching CPU models. Inspect PC and PLC settings separately.</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m6 9 3 3-3 3m6-2 2 2 4-5"/></svg>
           <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#local-import-and-offline-build">Build with Pro7<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
           <p>Import GR7 or run a full build in Pro7 7.7.4 or 7.7.5 on Windows. Confirm the batch prompt in Pro7. Rebuild compatibility copies in 7.7.4.</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c-2-2-6-2.5-10-1.5v14c4-1.1 8-.5 10 1.5 2-2 6-2.6 10-1.5v-14C18 3.5 14 4 12 6Zm0 0v14"/></svg>
+          <h3><a href="https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#manuals">Search local manuals<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></h3>
+          <p>Index installed Pro7 help and GR7 guides. Find instruction parameters and model restrictions with links to the source topics or page numbers.</p>
         </article>
       </div>
     </section>

@@ -5,8 +5,8 @@
 <h1 align="center">FPWIN-MCP</h1>
 
 <p align="center">
-  <strong>Panasonic PLC projects for AI assistants</strong><br>
-  A local MCP server for FPWIN Pro 7 and GR7, built for Codex and other AI clients.
+  <strong>Let AI assistants create, read and edit native Panasonic PLC projects</strong><br>
+  FPWIN Pro 7 projects <code>.pro</code> · User libraries <code>.sul</code> · FPWIN GR7 projects <code>.fpx</code>
 </p>
 
 <p align="center">
@@ -22,11 +22,24 @@
   <a href="README.md">中文</a>
 </p>
 
-**[v0.24.0](docs/v024.md) · Simulate GR7 serial traffic offline.** Ask your AI assistant to replay a response, inspect the receive buffer and flags after each scan, or isolate a range of networks. Strict mode remains the default. Select `offline_model="fp_xh"` for the [two-scan example](docs/gr7-offline-xh.md).
+**FPWIN-MCP** is a local Model Context Protocol (MCP) server for Codex and other AI assistants. Edit supported native FPWIN Pro 7.7.4 and 7.7.5 `.pro` files directly, preview the diff and save a new `.pro` copy. The original stays intact. No ASC export is required.
 
-[Readback checks](docs/gr7-readback.md) · [GR7 simulation](docs/gr7-extra-ops.md) · [FP0R motion](docs/axis-control.md) · [Imported Pro7 networks](docs/pro-edits-extra.md) · [DT snapshot comparison](docs/dt-recovery.md)
+**[Ask AI to install](#ask-your-ai-assistant-to-install-fpwin-mcp)** · [Try a native edit](#edit-a-native-pro-file) · [Supported formats](#formats) · [AI reference](docs/llms.txt) · [v0.24.0 notes](docs/v024.md)
 
-**First run**　[Ask your assistant to install](#ask-your-ai-assistant-to-install-fpwin-mcp) or [connect manually](#demo). The portable package includes Python and [nine synthetic demos](demo/README.md). No PLC is required.
+The Windows x64 portable package includes Python and [nine synthetic demos](demo/README.md). Try them without a separate Python installation or a PLC.
+
+## What you can ask your AI assistant to do
+
+| Task | Supported operations |
+| --- | --- |
+| Inspect a project | Explore the [object tree](docs/native-projects.md), POU source and declarations, global variables (GVL), nested DUTs, tasks and SFC steps, actions and transitions. Compare `.pro`, ASC and ZIP files and trace an FB call to its ladder network. |
+| Create and edit Pro 7 projects | [Start from scratch](docs/new-projects.md) on supported FP-XH, FP0R and FP0H models. Edit [ST, LD, FBD and inline ST](docs/native-edits.md) and supported [SFC branches](docs/sfc-creation.md). Copy POUs with dependencies, edit variables and bind programs to tasks. |
+| Maintain libraries | [Create, read and edit unprotected `.sul` files](docs/sul.md). Add, replace or remove FBs, functions and structure DUTs, replace the GVL, compare cached definitions and check for duplicate installations. |
+| Write and simulate GR7 logic | [Create `.fpx` files and edit PBs and networks](#native-gr7-projects), [compare readbacks](docs/gr7-readback.md), [step through scans and replay breakpoints](docs/gr7-extra-ops.md) or [simulate FP-XH serial traffic](docs/gr7-offline-xh.md). Full file access requires a compatible local backend. |
+| Configure and build | Edit supported Pro 7 [serial, Ethernet, retention and model settings](docs/plc-configuration.md). Inspect [PMX tables](docs/pmx.md) and [FP0R motion](docs/axis-control.md). Check [7.7.5 to 7.7.4 conversion](docs/pro7-775.md) and [build a copy](docs/pro7-automation.md) with an installed Pro 7 IDE. |
+| Search manuals and monitor a PLC | Search [local Pro 7 and GR7 manuals](docs/offline-manual.md). The project server stays offline. A separately authorized [MEWTOCOL service](docs/mewtocol.md) supports monitoring, DT backups and controlled writes. |
+
+**Why do I see only 74 tools?** In v0.24.0, `--read-only` hides editing tools. Use `--output` with a separate destination for **119 tools in copy mode**, including the read-only tools. Check the active mode with `get_project_status`.
 
 ## Ask your AI assistant to install FPWIN-MCP
 
@@ -73,23 +86,15 @@ Try the first prompt with `Mixed.pro`. It works without Panasonic software or a 
 
 [Connect](#connect) · [Example prompts](#example-prompts) · [Native editing](#native-additions-and-monitoring) · [Formats](#formats) · [Manuals](#manuals) · [Saving a copy](#saving-a-copy)
 
-## What you can ask your AI assistant to do
+## Edit a native .pro file
 
-| Task | What you can check | Guide |
-| --- | --- | --- |
-| Explore projects | Tasks, FB calls, nested DUT fields and SFC transitions | [Project structure](docs/native-projects.md) |
-| Create Pro7 projects | Eight model groups across FP-XH, FP0R and FP0H, with nested SFC branches and conditional jumps | [New projects](docs/new-projects.md) · [SFCs](docs/sfc-creation.md) |
-| Edit code | Copy POUs with dependencies, change ST, LD or inline ST, prepare a 7.7.4 copy | [Editing](docs/native-edits.md) · [Compatibility](docs/pro7-775.md) |
-| Manage libraries | Read and write unprotected `.sul` files and check for duplicate installations | [User libraries](docs/sul.md) |
-| Review configuration | Serial ports, retention, positioning tables and the impact of changing PLC models | [PLC settings](docs/plc-configuration.md) · [PMX](docs/pmx.md) |
-| Write GR7 projects | Plan projects for six model groups. Use a compatible local backend to open and save complete `.fpx` files | [Native GR7](#native-gr7-projects) |
-| Compare GR7 files | Identify the first program or boundary change and check drawings, comments, enable flags and timestamps | [Readback](docs/gr7-readback.md) |
-| Simulate offline | Supply initial values and inputs, step through scans, use breakpoints and compare replay results | [Virtual controller](docs/gr7-extra-ops.md) · [Motion and timer example](examples/verify_gr7_motion.py) |
-| Inspect FP0R motion | Decode F171 and F172 control words, locate calls and estimate a single-axis pulse profile | [Axis controls](docs/axis-control.md) |
-| Search local manuals | Instructions, supported models and original help pages | [Offline reference](docs/offline-manual.md) |
-| Build offline | Errors, warnings and step counts for a project copy using an installed Pro7 IDE | [Build and export](docs/pro7-automation.md) |
+Replace `--read-only` with `--output .\copies` in the demo command above. [Regenerate the configuration](#connect) and reload the server. Check that `get_project_status` reports `offline-copy`, then try this prompt.
 
-**Read-only · 74 tools** for inspection and review. **Copy mode · 119 tools** for planning, editing and verifying new files. The project server has no PLC connection. [MEWTOCOL](docs/mewtocol.md) runs as a separate service.
+> Open Mixed.pro from the demo folder. In Program_1, network 2, change only the inline ST assignment to DT100 from 1234 to 2345. Show the diff. After I approve, save Edited.pro, reopen it and compare all four networks with the original. Stay offline.
+
+**Expected result**　Network 2 in the new copy contains `DT100 := 2345` followed by the unchanged `DT101 := DT100 + 2`. Networks 1, 3 and 4 and the original file stay intact.
+
+The edit uses `open_project` → `get_ladder_network` → `set_st_network` → `preview_changes` → `save_project`. Pass `name="Edited"` and the preview's `diff_sha256` to save. To start from scratch, use `inspect_new_pro7_project` and `create_pro7_project`.
 
 > [!IMPORTANT]
 > Check the plan before saving. Switching PLC families resets the hardware configuration, serial station and retention settings to the target defaults. Rebuild copies in the target Pro7 version. Check what project code and paths your AI client may share with a cloud model.

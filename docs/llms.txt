@@ -1,0 +1,32 @@
+# FPWIN-MCP | Panasonic FPWIN Pro 7 and FPWIN GR7
+
+> Local Model Context Protocol server for AI assistants. Create, read and edit native Panasonic PLC projects and user libraries. Save changes as new files, compare revisions, build Pro 7 copies and simulate GR7 logic offline.
+> 松下 PLC 本地 MCP 服务。支持新建、解析、修改和另存原生 .pro 工程、未保护的 .sul 用户库和受支持的 GR7 .fpx 工程。可读对象树、POU、DUT、GVL、任务和 SFC，编辑 ST、梯形图和内嵌 ST。完整 .fpx 读写需要兼容的本地文件后端。
+
+## Scope and modes
+
+- [Stable release v0.24.0](https://github.com/AMXZzzz/FPWIN-MCP/releases/tag/v0.24.0) includes nine synthetic demos. The Windows x64 portable build bundles Python. Source installs require Python 3.11+ and dependencies.
+- The local stdio project server uses the name fpwin. Its get_project_status result identifies the active mode. The connected client's tools/list shows the tools available in that session.
+- In v0.24.0, read-only mode (--read-only) exposes 74 tools. Copy mode (--output with a separate directory) exposes 119 total, including the read-only tools. An inspection-only session hides editing tools. The project server does not connect to a PLC.
+- [中文工具索引](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.md#工具索引) · [English guide](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md) · [Synthetic demos](https://github.com/AMXZzzz/FPWIN-MCP/tree/v0.24.0/demo)
+
+## FPWIN Pro 7
+
+- [Project structure](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/native-projects.md) — inspect_project_structure reads the object tree, tasks, variables and source. get_pou_code reads POU bodies. get_dut_structure expands nested types and arrays. get_sfc_chart reads steps, actions, transitions and branches. get_call_graph traces calls. compare_project, compare_libraries and get_object_diff compare projects, library objects and code. Supported inputs include .pro, ASC and ZIP exports.
+- [New native .pro files](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/new-projects.md) — inspect_new_pro7_project and create_pro7_project support selected FP-XH, FP0R and FP0H profiles. Add POUs, global variables, DUTs and task bindings with inspect_pro7_additions and save_pro7_additions.
+- [Native editing](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/native-edits.md) — supported 7.7.4 and 7.7.5 layouts can be edited directly without an ASC export. set_pou_code edits Structured Text (ST). set_ladder_network edits supported LD and FBD networks. inspect_pro7_sfc and save_pro7_sfc handle supported Sequential Function Chart changes.
+- [Reproducible write example](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/README.en.md#edit-a-native-pro-file) — in copy mode, open_project on demo/Mixed.pro, then get_ladder_network on Program_1, network 2. set_st_network stages the inline ST edit from 1234 to 2345 using the network digest. preview_changes returns the diff digest for save_project. Reopening Edited.pro shows the updated value and unchanged networks 1, 3 and 4. The source file stays intact.
+- [User libraries](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/sul.md) — create_sul_library, get_sul_object and edit_sul_object work with standalone, unprotected Unicode .sul formats 99 and 101. Project library caches are read-only. check_sul_install identifies duplicates before IDE installation.
+- [PLC settings](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/plc-configuration.md) — supported Pro 7 project settings include serial ports, Ethernet, system registers and retention. Model migration depends on the profile and may require a template. [PMX positioning](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/pmx.md) and [FP0R axis controls](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/axis-control.md) have dedicated tools.
+- [Version conversion](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/pro7-775.md) — inspect_pro7_downgrade checks whether a 7.7.5 project can be saved as a 7.7.4 copy. Unsupported constructs can block conversion. [Offline builds](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/pro7-automation.md) with compile_project require an installed Pro 7 IDE on Windows. Saving a file does not compile it.
+
+## FPWIN GR7
+
+- [Native .fpx projects](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-020.md) — inspect_new_gr7_project plans a project from scratch. create_gr7_project, edit_gr7_program_block, splice_gr7_networks and edit_gr7_network support creation, PB changes and supported ladder edits. get_gr7_native_status reports local support. Complete file access requires a compatible backend. inspect_gr7_program_body can work on program blocks independently.
+- [Offline simulation](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-extra-ops.md) — trace_gr7_program and simulate_gr7_controller support scan traces, stepping, breakpoints and replay for supported instructions. [FP-XH serial simulation](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-offline-xh.md) uses an explicit model. Simulated I/O and timing do not verify hardware behavior.
+- [Readback comparison](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/gr7-readback.md) — compare_gr7_readback compares two saved files. Physical whole-project uploads and downloads still use the GR7 IDE.
+
+## Separate services and local data
+
+- [Manual search](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/offline-manual.md) uses locally indexed Panasonic Pro 7 help and GR7 guides for instructions, model support and source locations.
+- [MEWTOCOL](https://github.com/AMXZzzz/FPWIN-MCP/blob/main/docs/mewtocol.md) runs separately with explicit target and access settings. Depending on the transport and authorization it supports monitoring, DT backups, controlled writes and limited test-bench mode control. Its tools are outside the project server counts.
